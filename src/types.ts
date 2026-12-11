@@ -94,11 +94,13 @@ export interface Order {
   discount: number;
   shippingFee: number;
   total: number;
-  paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod';
+  paymentMethod: 'upi' | 'card' | 'netbanking' | 'razorpay' | 'cod';
   paymentStatus: 'paid' | 'pending' | 'failed';
   orderStatus: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled';
   trackingNumber?: string;
   courierName?: string;
+  fshipOrderId?: string;
+  pickupRegistered?: boolean;
   transactionRef?: string;
   notes?: string;
   statusHistory?: Array<{
@@ -109,6 +111,9 @@ export interface Order {
     done: boolean;
   }>;
 }
+
+export type FshipEnvironment = 'staging' | 'production';
+export type FshipPaymentModeAllowance = 'cod_only' | 'cod_and_prepaid';
 
 export interface StoreSettings {
   storeName: string;
@@ -126,4 +131,15 @@ export interface StoreSettings {
   prepaidDiscountEnabled?: boolean;
   prepaidDiscountPercent?: number;
   announcement: string;
+  // Plug-and-play Payment Methods (stored in public /settings/store + localStorage)
+  enableCod?: boolean;
+  enableUpiQr?: boolean;
+  enableRazorpay?: boolean;
+  razorpayKeyId?: string;
+  // Fship Courier API V1.2.3.2 non-secret settings (signature key is stored separately in admin-only /settings/fshipSecrets)
+  fshipEnabled?: boolean;
+  fshipEnv?: FshipEnvironment;
+  fshipPickupAddressId?: string;
+  fshipSourcePincode?: string;
+  fshipPaymentModeAllowance?: FshipPaymentModeAllowance;
 }

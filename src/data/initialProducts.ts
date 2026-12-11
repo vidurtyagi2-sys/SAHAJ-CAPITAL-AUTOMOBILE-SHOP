@@ -23,6 +23,15 @@ export const INITIAL_SETTINGS: StoreSettings = {
   prepaidDiscountEnabled: true,
   prepaidDiscountPercent: 10,
   announcement: "⚡ Sahaj Capital Automobile | Instant 10% OFF on Prepaid Orders | Fast All-India Delivery & UPI/COD",
+  enableCod: true,
+  enableUpiQr: true,
+  enableRazorpay: false,
+  razorpayKeyId: "",
+  fshipEnabled: false,
+  fshipEnv: "staging",
+  fshipPickupAddressId: "",
+  fshipSourcePincode: "201009",
+  fshipPaymentModeAllowance: "cod_only",
 };
 
 export const INITIAL_CATEGORIES: string[] = [

@@ -36,6 +36,7 @@ export interface DelhiveryTrackScan {
 export interface DelhiveryTrackResult {
   found: boolean;
   waybill: string;
+  provider?: 'fship' | 'delhivery';
   orderRef?: string;
   status?: string;
   location?: string;

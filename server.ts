@@ -831,6 +831,535 @@ async function startServer() {
   });
 
   // --------------------------------------------------------------------------
+  // 5b. Fship API V1.2.3.2 Dedicated Proxy Routes
+  //     Strictly allowlisted hosts: https://capi.fship.in & https://capi-qc.fship.in
+  // --------------------------------------------------------------------------
+  async function callFShipV1(
+    apiPath: string,
+    payload: Record<string, unknown>,
+    opts: { env?: string; clientKey?: string }
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    data: Record<string, unknown>;
+    usedEnv: 'production' | 'staging';
+    missingKey?: boolean;
+  }> {
+    const cfg = getCourierConfig();
+    const effectiveKey = cleanSecret(opts.clientKey) || cleanSecret(process.env.FSHIP_API_KEY) || cfg.token;
+    const requestedEnv = (opts.env || '').trim().toLowerCase();
+    const usedEnv: 'production' | 'staging' =
+      requestedEnv === 'production'
+        ? 'production'
+        : requestedEnv === 'staging'
+          ? 'staging'
+          : cfg.env;
+
+    if (!effectiveKey) {
+      return { ok: false, status: 503, data: { error: 'Fship API signature key is not configured.' }, usedEnv, missingKey: true };
+    }
+
+    const host = FSHIP_HOSTS[usedEnv];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+
+    try {
+      const resp = await fetch(`${host}${apiPath}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          signature: effectiveKey,
+        },
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+
+      const text = await resp.text();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        parsed = { raw: text.slice(0, 200) };
+      }
+
+      return { ok: resp.ok, status: resp.status, data: parsed, usedEnv };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function extractFshipClientKey(req: Request): string {
+    const fromHeader = typeof req.headers['x-fship-signature'] === 'string' ? req.headers['x-fship-signature'] : '';
+    const fromBody = typeof req.body?.clientKey === 'string' ? req.body.clientKey : '';
+    return cleanSecret(fromHeader || fromBody);
+  }
+
+  // Fship 1: Pincode Serviceability -> POST /api/pincodeserviceability
+  app.post('/api/fship/pincode', async (req: Request, res: Response) => {
+    const cfg = getCourierConfig();
+    const sourcePin =
+      typeof req.body?.source_Pincode === 'string' && /^\d{6}$/.test(req.body.source_Pincode.trim())
+        ? req.body.source_Pincode.trim()
+        : cfg.sourcePincode;
+    const destPin = typeof req.body?.destination_Pincode === 'string' ? req.body.destination_Pincode.trim() : '';
+
+    if (!/^\d{6}$/.test(destPin)) {
+      res.status(400).json({ error: 'Valid 6-digit destination_Pincode is required.' });
+      return;
+    }
+
+    try {
+      const result = await callFShipV1(
+        '/api/pincodeserviceability',
+        { source_Pincode: sourcePin, destination_Pincode: destPin },
+        { env: typeof req.body?.env === 'string' ? req.body.env : undefined, clientKey: extractFshipClientKey(req) }
+      );
+
+      if (result.missingKey) {
+        res.status(503).json({ configured: false, error: 'Fship API signature key is not configured.' });
+        return;
+      }
+
+      if (!result.ok || result.status === 401 || result.status === 403) {
+        res.status(result.status === 401 || result.status === 403 ? 401 : 502).json({
+          serviceable: false,
+          pincode: destPin,
+          error: String(result.data?.response || result.data?.message || `Fship pincode check failed (HTTP ${result.status}).`),
+        });
+        return;
+      }
+
+      const d = result.data;
+      const okStatus = d.status === true || isAffirmative(d.status);
+      const prepaid = isAffirmative(d.prepaid);
+      const cod = isAffirmative(d.cod);
+      const pickup = isAffirmative(d.pickup);
+      const serviceable = okStatus && (prepaid || cod || !('prepaid' in d && 'cod' in d));
+
+      res.json({
+        serviceable,
+        pincode: destPin,
+        provider: 'fship',
+        env: result.usedEnv,
+        city: String(d.destination || d.city || ''),
+        stateCode: String(d.state || ''),
+        prepaid: 'prepaid' in d ? prepaid : serviceable,
+        cod: 'cod' in d ? cod : false,
+        pickup,
+        remarks: String(d.response || ''),
+        message: serviceable
+          ? `Serviceable via Fship (${result.usedEnv})`
+          : String(d.response || `Pincode ${destPin} is not serviceable.`),
+      });
+    } catch {
+      res.status(502).json({ serviceable: false, pincode: destPin, error: 'Unable to reach Fship servers right now.' });
+    }
+  });
+
+  // Fship 2: Rate Calculator -> POST /api/ratecalculator (payment_Mode: "COD" or "P")
+  app.post('/api/fship/rates', async (req: Request, res: Response) => {
+    const cfg = getCourierConfig();
+    const sourcePin =
+      typeof req.body?.source_Pincode === 'string' && /^\d{6}$/.test(req.body.source_Pincode.trim())
+        ? req.body.source_Pincode.trim()
+        : cfg.sourcePincode;
+    const destPin = typeof req.body?.destination_Pincode === 'string' ? req.body.destination_Pincode.trim() : '';
+    const paymentModeRaw = String(req.body?.payment_Mode || 'COD').trim().toUpperCase();
+    const paymentMode = paymentModeRaw === 'P' || paymentModeRaw === 'PREPAID' ? 'P' : 'COD';
+    const amount = Math.max(0, Math.min(10000000, Number(req.body?.amount ?? req.body?.order_Amount) || 500));
+    const weightKg = Math.max(0.1, Math.min(50, Number(req.body?.shipment_Weight) || 0.5));
+    const length = Math.max(1, Math.min(200, Number(req.body?.shipment_Length) || 15));
+    const width = Math.max(1, Math.min(200, Number(req.body?.shipment_Width) || 15));
+    const height = Math.max(1, Math.min(200, Number(req.body?.shipment_Height) || 12));
+    const expressType = String(req.body?.express_Type || 'surface').toLowerCase() === 'air' ? 'air' : 'surface';
+
+    if (!/^\d{6}$/.test(destPin)) {
+      res.status(400).json({ error: 'Valid 6-digit destination_Pincode is required.' });
+      return;
+    }
+
+    try {
+      const result = await callFShipV1(
+        '/api/ratecalculator',
+        {
+          source_Pincode: sourcePin,
+          destination_Pincode: destPin,
+          payment_Mode: paymentMode,
+          amount,
+          express_Type: expressType,
+          shipment_Weight: weightKg,
+          shipment_Length: length,
+          shipment_Width: width,
+          shipment_Height: height,
+          volumetric_Weight: Number(((length * width * height) / 5000).toFixed(2)),
+        },
+        { env: typeof req.body?.env === 'string' ? req.body.env : undefined, clientKey: extractFshipClientKey(req) }
+      );
+
+      if (result.missingKey) {
+        res.status(503).json({ configured: false, error: 'Fship API signature key is not configured.' });
+        return;
+      }
+
+      if (!result.ok || result.status === 401 || result.status === 403) {
+        res.status(result.status === 401 || result.status === 403 ? 401 : 502).json({
+          success: false,
+          error: String(result.data?.response || result.data?.message || `Fship rate calculation failed (HTTP ${result.status}).`),
+        });
+        return;
+      }
+
+      const rates = Array.isArray(result.data?.shipment_rates)
+        ? result.data.shipment_rates
+        : Array.isArray(result.data?.data)
+          ? result.data.data
+          : [];
+
+      res.json({
+        success: true,
+        env: result.usedEnv,
+        paymentMode,
+        rates,
+        raw: result.data,
+      });
+    } catch {
+      res.status(502).json({ success: false, error: 'Unable to reach Fship rate calculator right now.' });
+    }
+  });
+
+  // Fship 3: Create Forward Order -> POST /api/createforwardorder (Admin Authorized Only)
+  app.post('/api/fship/create-order', requireAdminAuth, async (req: Request, res: Response) => {
+    const cfg = getCourierConfig();
+    const body = req.body || {};
+
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim().slice(0, 64) : '';
+    const customerName = typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 120) : '';
+    const customerEmail =
+      typeof body.customerEmail === 'string' && body.customerEmail.trim()
+        ? body.customerEmail.trim().slice(0, 120)
+        : 'customer@sahajautomobile.in';
+    const phone = typeof body.phone === 'string' ? body.phone.replace(/\D/g, '').slice(-10) : '';
+    const address = typeof body.address === 'string' ? body.address.trim().slice(0, 300) : '';
+    const city = typeof body.city === 'string' && body.city.trim() ? body.city.trim().slice(0, 100) : 'Ghaziabad';
+    const state = typeof body.state === 'string' && body.state.trim() ? body.state.trim().slice(0, 100) : 'Uttar Pradesh';
+    const pincode = typeof body.pincode === 'string' ? body.pincode.trim() : '';
+
+    if (!orderId || !customerName || !/^\d{10}$/.test(phone) || !address || !/^\d{6}$/.test(pincode)) {
+      res.status(400).json({
+        success: false,
+        error: 'Valid orderId, customerName, 10-digit phone, address, and 6-digit pincode are required.',
+      });
+      return;
+    }
+
+    const rawMode = body.paymentMode;
+    const isCod =
+      rawMode === 1 ||
+      rawMode === '1' ||
+      String(rawMode || '').trim().toLowerCase() === 'cod';
+    const paymentModeCode = isCod ? 1 : 2; // Fship V1.2.3.2: 1 = COD, 2 = PREPAID
+
+    const orderAmount = Math.max(0, Math.min(10000000, Number(body.orderAmount ?? body.totalAmount) || 0));
+    const codAmount = isCod ? orderAmount : 0;
+    const weightKg = Math.max(0.1, Math.min(50, Number(body.shipmentWeightKg) || (Number(body.weightGrams) || 500) / 1000));
+    const length = Math.max(1, Math.min(200, Number(body.length) || 15));
+    const width = Math.max(1, Math.min(200, Number(body.width) || 15));
+    const height = Math.max(1, Math.min(200, Number(body.height) || 12));
+    const expressType = String(body.expressType || 'surface').toLowerCase() === 'air' ? 'air' : 'surface';
+
+    const rawPickId = String(body.pickAddressId ?? body.pick_Address_ID ?? cfg.pickupAddressId ?? '').trim();
+    const numericPickId = rawPickId && /^\d+$/.test(rawPickId) ? Number(rawPickId) : rawPickId;
+
+    const rawProducts = Array.isArray(body.products) ? body.products : [];
+    const products =
+      rawProducts.length > 0
+        ? rawProducts.slice(0, 50).map((item: Record<string, unknown>, idx: number) => {
+            const name = String(item.productName || item.name || `Spare Part ${idx + 1}`).trim().slice(0, 150);
+            const sku = String(item.sku || item.partNumber || `PART-${orderId}-${idx + 1}`).trim().slice(0, 64);
+            const qty = Math.max(1, Math.min(1000, Math.floor(Number(item.quantity) || 1)));
+            const unitPrice = Math.max(0, Math.min(10000000, Number(item.unitPrice ?? item.price) || 0));
+            return {
+              productName: name,
+              sku,
+              quantity: qty,
+              unitPrice,
+              productCategory: String(item.category || 'Automotive Parts').slice(0, 60),
+              hsnCode: String(item.hsnCode || '87141090').slice(0, 20),
+              taxRate: 18,
+            };
+          })
+        : [
+            {
+              productName: 'Motorcycle Spare Parts',
+              sku: `PART-${orderId}`,
+              quantity: 1,
+              unitPrice: orderAmount,
+              productCategory: 'Automotive Parts',
+              hsnCode: '87141090',
+              taxRate: 18,
+            },
+          ];
+
+    const fshipPayload: Record<string, unknown> = {
+      customer_Name: customerName,
+      customer_Mobile: phone,
+      customer_Emailid: customerEmail,
+      customer_Address: address,
+      customer_Pincode: pincode,
+      customer_City: city,
+      customer_State: state,
+      orderId,
+      invoice_Number: `INV-${orderId}`,
+      payment_Mode: paymentModeCode,
+      express_Type: expressType,
+      is_document: 0,
+      order_Amount: orderAmount,
+      total_Amount: orderAmount,
+      cod_Amount: codAmount,
+      shipment_Weight: Number(weightKg.toFixed(2)),
+      shipment_Length: length,
+      shipment_Width: width,
+      shipment_Height: height,
+      volumetric_Weight: Number(((length * width * height) / 5000).toFixed(2)),
+      products,
+    };
+
+    if (numericPickId) {
+      fshipPayload.pick_Address_ID = numericPickId;
+      fshipPayload.return_Address_ID = numericPickId;
+    }
+
+    try {
+      const result = await callFShipV1('/api/createforwardorder', fshipPayload, {
+        env: typeof body.env === 'string' ? body.env : undefined,
+        clientKey: extractFshipClientKey(req),
+      });
+
+      if (result.missingKey) {
+        res.status(503).json({
+          success: false,
+          configured: false,
+          error: 'Fship API signature key is not configured. Add it in Admin Settings or FSHIP_API_KEY secret.',
+        });
+        return;
+      }
+
+      if (result.status === 401 || result.status === 403) {
+        res.status(401).json({
+          success: false,
+          error: 'Fship API rejected the signature key. Verify your Staging/Production environment and Fship API signature.',
+        });
+        return;
+      }
+
+      const d = result.data;
+      const waybill = String(d.waybill || d.awb || d.trackingNumber || '').trim();
+      const apiorderid = String(d.apiorderid || d.apiOrderId || d.orderId || '').trim();
+
+      if (result.ok && (d.status === true || waybill)) {
+        res.json({
+          success: true,
+          provider: 'fship',
+          env: result.usedEnv,
+          waybill: waybill || apiorderid || orderId,
+          apiorderid: apiorderid || orderId,
+          courierName: String(d.courierName || d.courier_name || `Fship ${expressType === 'air' ? 'Air' : 'Surface'}`),
+          status: String(d.response || 'Manifested'),
+        });
+        return;
+      }
+
+      res.status(400).json({
+        success: false,
+        error: String(
+          d.response ||
+            d.message ||
+            d.error ||
+            'Fship could not create the order. Check pick_Address_ID, customer pincode, and Fship account balance.'
+        ),
+      });
+    } catch {
+      res.status(502).json({ success: false, error: 'Unable to reach Fship order booking servers right now.' });
+    }
+  });
+
+  // Fship 4: Register Pickup -> POST /api/registerpickup (Admin Authorized Only)
+  app.post('/api/fship/register-pickup', requireAdminAuth, async (req: Request, res: Response) => {
+    const waybill = typeof req.body?.waybill === 'string' ? req.body.waybill.trim() : '';
+    const waybillsInput = Array.isArray(req.body?.waybills)
+      ? req.body.waybills.map((w: unknown) => String(w || '').trim()).filter((w: string) => /^[A-Za-z0-9_-]{4,40}$/.test(w))
+      : [];
+    const waybills = waybillsInput.length > 0 ? waybillsInput : /^[A-Za-z0-9_-]{4,40}$/.test(waybill) ? [waybill] : [];
+
+    if (waybills.length === 0) {
+      res.status(400).json({ success: false, error: 'Valid waybill is required to register pickup.' });
+      return;
+    }
+
+    try {
+      const result = await callFShipV1(
+        '/api/registerpickup',
+        { waybills },
+        { env: typeof req.body?.env === 'string' ? req.body.env : undefined, clientKey: extractFshipClientKey(req) }
+      );
+
+      if (result.missingKey) {
+        res.status(503).json({ success: false, configured: false, error: 'Fship API signature key is not configured.' });
+        return;
+      }
+
+      const d = result.data;
+      if (result.ok && d.status !== false) {
+        res.json({
+          success: true,
+          env: result.usedEnv,
+          waybills,
+          message: String(d.response || d.message || 'Pickup registered successfully on Fship.'),
+          raw: d,
+        });
+        return;
+      }
+
+      res.status(result.status === 401 || result.status === 403 ? 401 : 400).json({
+        success: false,
+        error: String(d.response || d.message || 'Fship pickup registration failed.'),
+      });
+    } catch {
+      res.status(502).json({ success: false, error: 'Unable to reach Fship pickup registration endpoint.' });
+    }
+  });
+
+  // Fship 5: Live Tracking -> POST /api/trackinghistory & /api/shipmentsummary
+  app.post('/api/fship/track', async (req: Request, res: Response) => {
+    const waybill = typeof req.body?.waybill === 'string' ? req.body.waybill.trim() : '';
+    if (!/^[A-Za-z0-9_-]{4,40}$/.test(waybill)) {
+      res.status(400).json({ found: false, error: 'Please provide a valid Waybill / AWB number.' });
+      return;
+    }
+
+    const opts = {
+      env: typeof req.body?.env === 'string' ? req.body.env : undefined,
+      clientKey: extractFshipClientKey(req),
+    };
+
+    try {
+      const [historyRes, summaryRes] = await Promise.all([
+        callFShipV1('/api/trackinghistory', { waybill }, opts),
+        callFShipV1('/api/shipmentsummary', { waybill }, opts),
+      ]);
+
+      if (historyRes.missingKey && summaryRes.missingKey) {
+        res.status(503).json({ found: false, configured: false, waybill, error: 'Fship API signature key is not configured.' });
+        return;
+      }
+
+      if (
+        (historyRes.status === 401 || historyRes.status === 403) &&
+        (summaryRes.status === 401 || summaryRes.status === 403)
+      ) {
+        res.status(401).json({ found: false, waybill, error: 'Fship API rejected the configured signature key.' });
+        return;
+      }
+
+      const hData = historyRes.data || {};
+      const sData = summaryRes.data || {};
+      const hSummary = (hData.summary && typeof hData.summary === 'object' ? hData.summary : {}) as Record<string, unknown>;
+      const sSummary = (sData.summary && typeof sData.summary === 'object' ? sData.summary : sData) as Record<string, unknown>;
+      const rawScans = Array.isArray(hData.scans)
+        ? (hData.scans as Array<Record<string, unknown>>)
+        : Array.isArray(hData.trackingdata)
+          ? (hData.trackingdata as Array<Record<string, unknown>>)
+          : [];
+
+      const scans = rawScans.map((s) => ({
+        status: String(s.status || s.scan || s.Scan || s.activity || ''),
+        location: String(s.location || s.scannedLocation || s.ScannedLocation || s.city || ''),
+        timestamp: String(s.date || s.scanDateTime || s.ScanDateTime || s.timestamp || ''),
+        instructions: String(s.remark || s.instructions || s.Instructions || s.description || ''),
+      }));
+
+      const hasData =
+        scans.length > 0 ||
+        Boolean(hSummary.status || hSummary.currentStatus || sSummary.status || sSummary.currentStatus);
+
+      if (!hasData) {
+        res.status(404).json({
+          found: false,
+          waybill,
+          provider: 'fship',
+          error: String(hData.response || sData.response || `No live Fship shipment found for waybill ${waybill}.`),
+        });
+        return;
+      }
+
+      res.json({
+        found: true,
+        provider: 'fship',
+        env: historyRes.usedEnv,
+        waybill: String(hSummary.waybill || sSummary.waybill || hSummary.awb || waybill),
+        orderRef: String(hSummary.orderid || sSummary.orderid || hSummary.orderId || ''),
+        status: String(sSummary.status || sSummary.currentStatus || hSummary.status || hSummary.currentStatus || scans[0]?.status || 'In Transit'),
+        location: String(sSummary.location || hSummary.location || scans[0]?.location || ''),
+        statusTime: String(sSummary.statusDateTime || hSummary.statusDateTime || scans[0]?.timestamp || ''),
+        instructions: String(sSummary.remark || hSummary.remark || hData.response || ''),
+        origin: String(sSummary.origin || hSummary.origin || sSummary.pickupCity || ''),
+        destination: String(sSummary.destination || hSummary.destination || sSummary.deliveryCity || ''),
+        expectedDelivery: String(sSummary.expectedDeliveryDate || hSummary.expectedDeliveryDate || sSummary.edd || ''),
+        scans,
+      });
+    } catch {
+      res.status(502).json({ found: false, waybill, error: 'Unable to reach Fship tracking servers right now.' });
+    }
+  });
+
+  // Fship 6: Cancel Shipment -> POST /api/cancelorder (Admin Authorized Only)
+  app.post('/api/fship/cancel', requireAdminAuth, async (req: Request, res: Response) => {
+    const waybill = typeof req.body?.waybill === 'string' ? req.body.waybill.trim() : '';
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim().slice(0, 200)
+        : 'Cancelled by seller';
+
+    if (!/^[A-Za-z0-9_-]{4,40}$/.test(waybill)) {
+      res.status(400).json({ success: false, error: 'Valid waybill is required to cancel order.' });
+      return;
+    }
+
+    try {
+      const result = await callFShipV1(
+        '/api/cancelorder',
+        { waybill, reason },
+        { env: typeof req.body?.env === 'string' ? req.body.env : undefined, clientKey: extractFshipClientKey(req) }
+      );
+
+      if (result.missingKey) {
+        res.status(503).json({ success: false, configured: false, error: 'Fship API signature key is not configured.' });
+        return;
+      }
+
+      const d = result.data;
+      if (result.ok && d.status !== false) {
+        res.json({
+          success: true,
+          env: result.usedEnv,
+          waybill,
+          message: String(d.response || d.message || 'Shipment cancelled on Fship.'),
+        });
+        return;
+      }
+
+      res.status(result.status === 401 || result.status === 403 ? 401 : 400).json({
+        success: false,
+        error: String(d.response || d.message || 'Fship order cancellation failed.'),
+      });
+    } catch {
+      res.status(502).json({ success: false, error: 'Unable to reach Fship cancellation endpoint.' });
+    }
+  });
+
+  // --------------------------------------------------------------------------
   // 6. Order Confirmation Webhook Proxy (Server-side Make.com dispatch)
   // --------------------------------------------------------------------------
   const ALLOWED_WEBHOOK_HOSTS = new Set([

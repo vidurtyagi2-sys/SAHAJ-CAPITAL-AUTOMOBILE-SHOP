@@ -1,5 +1,5 @@
 import React from 'react';
-import { CartItem, CustomerUser, ShippingAddress } from '../../types';
+import { CartItem, CustomerUser, Order, ShippingAddress } from '../../types';
 import { DelhiveryServiceabilityResult } from '../../utils/delhiveryApi';
 import { estimateDeliveryByPincode } from '../../utils/shippingEstimator';
 import { Truck, QrCode, Sparkles, Banknote, ArrowRight } from 'lucide-react';
@@ -16,9 +16,12 @@ interface CheckoutAddressStepProps {
   setPincodeResult: React.Dispatch<React.SetStateAction<DelhiveryServiceabilityResult | null>>;
   setDeliveryPincode: (pin: string) => void;
   onCheckPincode: (pinToCheck?: string) => void;
-  paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod';
-  setPaymentMethod: (method: 'upi' | 'card' | 'netbanking' | 'cod') => void;
+  paymentMethod: Order['paymentMethod'];
+  setPaymentMethod: (method: Order['paymentMethod']) => void;
   setPreferredPaymentType: (type: 'prepaid' | 'cod') => void;
+  enableCod: boolean;
+  enableUpiQr: boolean;
+  enableRazorpay: boolean;
   isPrepaidSelected: boolean;
   prepaidDiscountActive: boolean;
   prepaidPercent: number;
@@ -48,6 +51,9 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
   paymentMethod,
   setPaymentMethod,
   setPreferredPaymentType,
+  enableCod,
+  enableUpiQr,
+  enableRazorpay,
   isPrepaidSelected,
   prepaidDiscountActive,
   prepaidPercent,
@@ -61,6 +67,12 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
   onSubmit,
   onClose,
 }) => {
+  const hasAnyPrepaidEnabled = enableUpiQr || enableRazorpay;
+  const effectiveCod = enableCod || !hasAnyPrepaidEnabled;
+  const firstPrepaidMethod: Order['paymentMethod'] = enableUpiQr ? 'upi' : 'razorpay';
+  const prepaidSubtitle = [enableUpiQr ? 'Google Pay / UPI QR' : null, enableRazorpay ? 'Razorpay' : null]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <form onSubmit={onSubmit} className="p-6 space-y-4">
       {currentUser && (
@@ -250,98 +262,103 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  if (paymentMethod === 'cod') setPaymentMethod('upi');
-                  setPreferredPaymentType('prepaid');
-                }}
-                className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                  isPrepaidSelected
-                    ? 'bg-emerald-50 border-emerald-600 shadow-xs'
-                    : 'bg-white border-slate-200 hover:border-emerald-300'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                    <QrCode className="w-4 h-4 text-emerald-600" />
-                    Prepaid Order (Online)
-                  </span>
-                  {prepaidDiscountActive && prepaidPercent > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black">
-                      {prepaidPercent}% OFF
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-600 mt-1">
-                  UPI / Google Pay / Card / NetBanking
-                </p>
-                <div className="mt-2 pt-1.5 border-t border-emerald-200/70 flex items-center justify-between">
-                  <span className="text-sm font-black text-emerald-700 tabular-nums">
-                    ₹{prepaidTotalPreview.toLocaleString('en-IN')}
-                  </span>
-                  {potentialPrepaidSavings > 0 && (
-                    <span className="text-[10px] font-extrabold text-emerald-700 flex items-center gap-0.5">
-                      <Sparkles className="w-3 h-3" />
-                      Save ₹{potentialPrepaidSavings.toLocaleString('en-IN')}
-                    </span>
-                  )}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPaymentMethod('cod');
-                  setPreferredPaymentType('cod');
-                }}
-                className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
-                  !isPrepaidSelected
-                    ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                    : 'bg-white border-slate-200 hover:border-slate-400 text-slate-900'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black flex items-center gap-1.5">
-                    <Banknote
-                      className={`w-4 h-4 ${!isPrepaidSelected ? 'text-amber-400' : 'text-slate-600'}`}
-                    />
-                    Cash on Delivery (COD)
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                      !isPrepaidSelected ? 'bg-white/15 text-slate-200' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    No Discount
-                  </span>
-                </div>
-                <p
-                  className={`text-[11px] mt-1 ${!isPrepaidSelected ? 'text-slate-300' : 'text-slate-500'}`}
-                >
-                  डिलीवरी के समय नकद / QR भुगतान
-                </p>
-                <div
-                  className={`mt-2 pt-1.5 border-t flex items-center justify-between ${
-                    !isPrepaidSelected ? 'border-white/15' : 'border-slate-100'
+            <div
+              className={`grid grid-cols-1 ${hasAnyPrepaidEnabled && effectiveCod ? 'sm:grid-cols-2' : ''} gap-2.5`}
+            >
+              {hasAnyPrepaidEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (paymentMethod === 'cod') setPaymentMethod(firstPrepaidMethod);
+                    setPreferredPaymentType('prepaid');
+                  }}
+                  className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    isPrepaidSelected
+                      ? 'bg-emerald-50 border-emerald-600 shadow-xs'
+                      : 'bg-white border-slate-200 hover:border-emerald-300'
                   }`}
                 >
-                  <span className="text-sm font-black tabular-nums">
-                    ₹{codTotalPreview.toLocaleString('en-IN')}
-                  </span>
-                  <span
-                    className={`text-[10px] font-semibold ${!isPrepaidSelected ? 'text-amber-300' : 'text-slate-400'}`}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 text-emerald-600" />
+                      Prepaid Order (Online)
+                    </span>
+                    {prepaidDiscountActive && prepaidPercent > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black">
+                        {prepaidPercent}% OFF
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1">{prepaidSubtitle}</p>
+                  <div className="mt-2 pt-1.5 border-t border-emerald-200/70 flex items-center justify-between">
+                    <span className="text-sm font-black text-emerald-700 tabular-nums">
+                      ₹{prepaidTotalPreview.toLocaleString('en-IN')}
+                    </span>
+                    {potentialPrepaidSavings > 0 && (
+                      <span className="text-[10px] font-extrabold text-emerald-700 flex items-center gap-0.5">
+                        <Sparkles className="w-3 h-3" />
+                        Save ₹{potentialPrepaidSavings.toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              )}
+
+              {effectiveCod && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('cod');
+                    setPreferredPaymentType('cod');
+                  }}
+                  className={`p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    !isPrepaidSelected
+                      ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                      : 'bg-white border-slate-200 hover:border-slate-400 text-slate-900'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black flex items-center gap-1.5">
+                      <Banknote
+                        className={`w-4 h-4 ${!isPrepaidSelected ? 'text-amber-400' : 'text-slate-600'}`}
+                      />
+                      Cash on Delivery (COD)
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        !isPrepaidSelected ? 'bg-white/15 text-slate-200' : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      No Discount
+                    </span>
+                  </div>
+                  <p
+                    className={`text-[11px] mt-1 ${!isPrepaidSelected ? 'text-slate-300' : 'text-slate-500'}`}
                   >
-                    Full Price (0% Off)
-                  </span>
-                </div>
-              </button>
+                    डिलीवरी के समय नकद / QR भुगतान
+                  </p>
+                  <div
+                    className={`mt-2 pt-1.5 border-t flex items-center justify-between ${
+                      !isPrepaidSelected ? 'border-white/15' : 'border-slate-100'
+                    }`}
+                  >
+                    <span className="text-sm font-black tabular-nums">
+                      ₹{codTotalPreview.toLocaleString('en-IN')}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold ${!isPrepaidSelected ? 'text-amber-300' : 'text-slate-400'}`}
+                    >
+                      Full Price (0% Off)
+                    </span>
+                  </div>
+                </button>
+              )}
             </div>
 
             {!isPrepaidSelected && subtotal < 300 && (
               <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950">
-                Note: For COD orders below ₹300, our team confirms the order via Call/WhatsApp before dispatch. Choose Prepaid UPI for instant dispatch.
+                Note: For COD orders below ₹300, our team confirms the order via Call/WhatsApp before dispatch.
+                {hasAnyPrepaidEnabled ? ' Choose Prepaid for instant dispatch.' : ''}
               </div>
             )}
           </div>

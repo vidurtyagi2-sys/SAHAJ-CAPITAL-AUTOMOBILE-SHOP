@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Order } from '../types';
+import { useStore } from '../context/StoreContext';
+import { trackFshipShipment } from '../utils/fshipApi';
 import { trackDelhiveryWaybill, DelhiveryTrackResult } from '../utils/delhiveryApi';
 import {
   X,
@@ -21,6 +23,7 @@ interface AdminTrackOrderModalProps {
 }
 
 export const AdminTrackOrderModal: React.FC<AdminTrackOrderModalProps> = ({ order, onClose }) => {
+  const { settings, fshipApiSignature } = useStore();
   const [liveData, setLiveData] = useState<DelhiveryTrackResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
@@ -30,8 +33,32 @@ export const AdminTrackOrderModal: React.FC<AdminTrackOrderModalProps> = ({ orde
     if (!order.trackingNumber) return;
     setLoading(true);
     try {
+      const fshipRes = await trackFshipShipment(order.trackingNumber, {
+        env: settings.fshipEnv || 'staging',
+        clientKey: fshipApiSignature || undefined,
+      });
+      if (fshipRes.found) {
+        setLiveData({
+          found: true,
+          waybill: fshipRes.waybill,
+          status: fshipRes.status,
+          location: fshipRes.location,
+          expectedDelivery: fshipRes.expectedDelivery,
+          scans: fshipRes.scans,
+        });
+        return;
+      }
+
       const res = await trackDelhiveryWaybill(order.trackingNumber);
-      setLiveData(res);
+      setLiveData(
+        res.found
+          ? res
+          : {
+              found: false,
+              waybill: order.trackingNumber,
+              error: fshipRes.error || res.error,
+            }
+      );
     } catch {
       setLiveData({
         found: false,

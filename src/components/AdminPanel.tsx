@@ -26,6 +26,7 @@ import {
   DelhiveryStatus,
   DelhiveryServiceabilityResult,
 } from '../utils/delhiveryApi';
+import { checkFshipPincodeServiceability } from '../utils/fshipApi';
 import { matchesProductSearch } from '../utils/bikeCompatibility';
 
 interface AdminPanelProps {
@@ -57,6 +58,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     editOrder,
     deleteOrder,
     updateSettings,
+    fshipApiSignature,
+    updateFshipApiSignature,
     resetToDefaults,
   } = useStore();
 
@@ -227,12 +230,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     setTestPincodeLoading(true);
     setTestPincodeResult(null);
     try {
-      setTestPincodeResult(await checkDelhiveryServiceability(clean));
+      const res = settings.fshipEnabled
+        ? await checkFshipPincodeServiceability(clean, {
+            env: settings.fshipEnv || 'staging',
+            clientKey: fshipApiSignature,
+            sourcePincode: settings.fshipSourcePincode || '201009',
+          })
+        : await checkDelhiveryServiceability(clean);
+      setTestPincodeResult(res);
     } catch {
       setTestPincodeResult({
         serviceable: false,
         pincode: clean,
-        error: 'Could not reach Delhivery server route.',
+        error: 'Could not reach courier serviceability route.',
       });
     } finally {
       setTestPincodeLoading(false);
@@ -375,6 +385,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           <AdminSettingsTab
             settings={settings}
             updateSettings={updateSettings}
+            fshipApiSignature={fshipApiSignature}
+            updateFshipApiSignature={updateFshipApiSignature}
             resetToDefaults={resetToDefaults}
             delhiveryStatus={delhiveryStatus}
             delhiveryStatusLoading={delhiveryStatusLoading}
@@ -411,6 +423,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         <AdminDispatchModal
           key={dispatchTargetOrder.id}
           order={dispatchTargetOrder}
+          settings={settings}
+          fshipApiSignature={fshipApiSignature}
           initialTrackingNumber={shippingPrompt.initialTracking}
           delhiveryStatus={delhiveryStatus}
           serverAdminToken={serverAdminToken}
@@ -421,14 +435,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             updateOrderStatus(orderId, 'shipped', courierPartner, trackingNumber);
             setShippingPrompt(null);
           }}
-          onDelhiveryBooked={(orderId, courierName, waybill) => {
+          onFshipBooked={(orderId, courierName, waybill, fshipOrderId) => {
             updateOrderStatus(orderId, 'shipped', courierName, waybill);
-            setShippingPrompt(null);
+            if (fshipOrderId) {
+              editOrder(orderId, { fshipOrderId });
+            }
             showToast(
-              `Delhivery AWB Generated: ${waybill}`,
-              `Order ${orderId} booked live via ${courierName}`,
+              `Fship AWB Generated: ${waybill}`,
+              `Order ${orderId} booked via ${courierName}. You can now register pickup.`,
               undefined,
               5000
+            );
+          }}
+          onPickupRegistered={(orderId, waybill) => {
+            editOrder(orderId, { pickupRegistered: true });
+            showToast(
+              `Fship Pickup Registered`,
+              `Pickup scheduled for AWB ${waybill} (Order ${orderId})`,
+              undefined,
+              4500
             );
           }}
           onClose={() => setShippingPrompt(null)}

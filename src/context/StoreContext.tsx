@@ -52,6 +52,8 @@ import {
   countPendingLocalChanges,
   loadInitialProducts,
   loadInitialSettings,
+  loadLocalFshipSignature,
+  saveLocalFshipSignature,
   loadInitialSelectedBike,
   loadInitialCategories,
   mergeCategoriesWithProducts,
@@ -66,6 +68,7 @@ import {
   persistOrderDoc,
   deleteOrderDoc,
   persistSettingsDoc,
+  persistFshipSecretsDoc,
   syncAllLocalDataToFirestore,
 } from '../utils/storeHelpers';
 
@@ -154,7 +157,7 @@ interface StoreContextType {
   toggleWishlist: (partId: string) => void;
   placeOrder: (
     customer: ShippingAddress,
-    paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod',
+    paymentMethod: Order['paymentMethod'],
     transactionRef?: string,
     shippingFeeOverride?: number,
     discountOverride?: number
@@ -170,6 +173,8 @@ interface StoreContextType {
   deleteOrder: (orderId: string) => void;
   bulkDeleteProducts: (productIds: string[]) => void;
   updateSettings: (newSettings: Partial<StoreSettings>) => void;
+  fshipApiSignature: string;
+  updateFshipApiSignature: (signature: string) => void;
   resetToDefaults: () => void;
 }
 
@@ -179,6 +184,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [products, setProducts] = useState<SparePart[]>(loadInitialProducts);
   const [orders, setOrders] = useState<Order[]>(() => safeReadLocalJson('sahaj_moto_orders', INITIAL_ORDERS));
   const [settings, setSettings] = useState<StoreSettings>(loadInitialSettings);
+  const [fshipApiSignature, setFshipApiSignature] = useState<string>(loadLocalFshipSignature);
   const [customerAccounts, setCustomerAccounts] = useState<CustomerAccount[]>(() =>
     safeReadLocalJson('sahaj_customer_accounts', INITIAL_ACCOUNTS)
   );
@@ -404,6 +410,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     return () => unsub();
   }, []);
+
+  // 3b. Admin-Only Real-Time Listener: Fship API Signature (/settings/fshipSecrets)
+  useEffect(() => {
+    if (!firebaseAuthReady || !isFirebaseAdmin) return;
+    const unsub = onSnapshot(
+      doc(db, 'settings', 'fshipSecrets'),
+      (snap) => {
+        if (snap.exists()) {
+          const sig = typeof snap.data()?.fshipApiSignature === 'string' ? snap.data().fshipApiSignature.trim() : '';
+          setFshipApiSignature(sig);
+          saveLocalFshipSignature(sig);
+        }
+      },
+      () => {
+        // Ignore if admin has not created /settings/fshipSecrets yet
+      }
+    );
+    return () => unsub();
+  }, [firebaseAuthReady, isFirebaseAdmin]);
 
   // 4. Authenticated Real-Time Listener: Orders (/orders)
   useEffect(() => {
@@ -934,7 +959,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const placeOrder = (
     customer: ShippingAddress,
-    paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod',
+    paymentMethod: Order['paymentMethod'],
     transactionRef?: string,
     shippingFeeOverride?: number,
     discountOverride?: number
@@ -1028,6 +1053,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void persistSettingsToFirestore(merged, effectiveCategories);
   };
 
+  const updateFshipApiSignature = (signature: string) => {
+    const clean = signature.trim();
+    setFshipApiSignature(clean);
+    saveLocalFshipSignature(clean);
+    if (isFirebaseAdmin) {
+      void persistFshipSecretsDoc(clean, isFirebaseAdmin).then((ok) => {
+        if (ok) markSyncedNow();
+      });
+    }
+  };
+
   const resetToDefaults = () => {
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
@@ -1108,6 +1144,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteOrder,
         bulkDeleteProducts,
         updateSettings,
+        fshipApiSignature,
+        updateFshipApiSignature,
         resetToDefaults,
       }}
     >

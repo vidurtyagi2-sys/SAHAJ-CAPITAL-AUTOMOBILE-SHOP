@@ -1,15 +1,29 @@
 import React, { useState, useRef } from 'react';
-import { ShippingAddress } from '../../types';
+import { Order, ShippingAddress } from '../../types';
 import { GooglePayQrCard } from '../GooglePayQrCard';
-import { QrCode, CreditCard, Building2, Truck, ShieldCheck, AlertCircle, CheckCircle2, PhoneCall } from 'lucide-react';
+import {
+  QrCode,
+  CreditCard,
+  Truck,
+  ShieldCheck,
+  AlertCircle,
+  CheckCircle2,
+  PhoneCall,
+  Lock,
+} from 'lucide-react';
 
 interface CheckoutPaymentStepProps {
   customer: ShippingAddress;
-  paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod';
-  setPaymentMethod: (method: 'upi' | 'card' | 'netbanking' | 'cod') => void;
+  paymentMethod: Order['paymentMethod'];
+  setPaymentMethod: (method: Order['paymentMethod']) => void;
   setPreferredPaymentType: (type: 'prepaid' | 'cod') => void;
+  enableCod: boolean;
+  enableUpiQr: boolean;
+  enableRazorpay: boolean;
+  razorpayKeyId: string;
   utrNumber: string;
   setUtrNumber: (val: string) => void;
+  paymentError?: string | null;
   isPrepaidSelected: boolean;
   prepaidDiscountActive: boolean;
   prepaidPercent: number;
@@ -28,8 +42,13 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
   paymentMethod,
   setPaymentMethod,
   setPreferredPaymentType,
+  enableCod,
+  enableUpiQr,
+  enableRazorpay,
+  razorpayKeyId,
   utrNumber,
   setUtrNumber,
+  paymentError,
   isPrepaidSelected,
   prepaidDiscountActive,
   prepaidPercent,
@@ -42,17 +61,59 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
   onBack,
   onExecutePayment,
 }) => {
-  const [selectedBank, setSelectedBank] = useState('SBI');
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
-  const [cardName, setCardName] = useState('');
   const [utrError, setUtrError] = useState('');
   const utrInputRef = useRef<HTMLInputElement | null>(null);
+
+  const effectiveCod = enableCod || (!enableUpiQr && !enableRazorpay);
+  const firstPrepaidMethod: Order['paymentMethod'] | null = enableUpiQr
+    ? 'upi'
+    : enableRazorpay
+      ? 'razorpay'
+      : null;
+
+  const enabledTabs: Array<{
+    id: Order['paymentMethod'];
+    label: string;
+    sublabel: string;
+    isPrepaid: boolean;
+  }> = [];
+
+  if (enableUpiQr) {
+    enabledTabs.push({
+      id: 'upi',
+      label: 'Google Pay / UPI QR',
+      sublabel: prepaidDiscountActive && prepaidPercent > 0 ? `${prepaidPercent}% OFF` : 'Instant UPI',
+      isPrepaid: true,
+    });
+  }
+  if (enableRazorpay) {
+    enabledTabs.push({
+      id: 'razorpay',
+      label: 'Razorpay Online',
+      sublabel: prepaidDiscountActive && prepaidPercent > 0 ? `${prepaidPercent}% OFF` : 'Cards / UPI / Bank',
+      isPrepaid: true,
+    });
+  }
+  if (effectiveCod) {
+    enabledTabs.push({
+      id: 'cod',
+      label: 'Cash on Delivery',
+      sublabel: 'No Off',
+      isPrepaid: false,
+    });
+  }
 
   const cleanUtr = utrNumber.replace(/\D/g, '').slice(0, 12);
   const isUtrValid = /^\d{12}$/.test(cleanUtr);
   const isCodUnder300 = paymentMethod === 'cod' && subtotal < 300;
+  const hasRazorpayKey = razorpayKeyId.trim().length > 0;
+
+  const gridColsClass =
+    enabledTabs.length === 1
+      ? 'grid-cols-1'
+      : enabledTabs.length === 2
+        ? 'grid-cols-2'
+        : 'grid-cols-3';
 
   const handleConfirmClick = () => {
     if (paymentMethod === 'upi' && !isUtrValid) {
@@ -101,112 +162,57 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
         </div>
       </div>
 
-      {/* Payment Method Selector Tabs */}
-      <div className="grid grid-cols-4 gap-2 p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs">
-        <button
-          type="button"
-          onClick={() => {
-            setPaymentMethod('upi');
-            setPreferredPaymentType('prepaid');
-            setUtrError('');
-          }}
-          className={`py-2 px-1.5 rounded-lg font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
-            paymentMethod === 'upi'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <div className="flex items-center gap-1">
-            <QrCode className="w-3.5 h-3.5" />
-            <span>UPI</span>
-          </div>
-          {prepaidDiscountActive && prepaidPercent > 0 && (
-            <span
-              className={`text-[9px] font-black ${paymentMethod === 'upi' ? 'text-emerald-100' : 'text-emerald-600'}`}
+      {/* Dynamic Enabled Payment Method Selector Tabs */}
+      <div className={`grid ${gridColsClass} gap-2 p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs`}>
+        {enabledTabs.map((tab) => {
+          const isActive = paymentMethod === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setPaymentMethod(tab.id);
+                setPreferredPaymentType(tab.isPrepaid ? 'prepaid' : 'cod');
+                setUtrError('');
+              }}
+              className={`py-2.5 px-2 rounded-lg font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
+                isActive
+                  ? tab.id === 'cod'
+                    ? 'bg-red-600 text-white shadow-xs'
+                    : tab.id === 'razorpay'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              {prepaidPercent}% OFF
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setPaymentMethod('card');
-            setPreferredPaymentType('prepaid');
-            setUtrError('');
-          }}
-          className={`py-2 px-1.5 rounded-lg font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
-            paymentMethod === 'card'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <div className="flex items-center gap-1">
-            <CreditCard className="w-3.5 h-3.5" />
-            <span>Cards</span>
-          </div>
-          {prepaidDiscountActive && prepaidPercent > 0 && (
-            <span
-              className={`text-[9px] font-black ${paymentMethod === 'card' ? 'text-emerald-100' : 'text-emerald-600'}`}
-            >
-              {prepaidPercent}% OFF
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setPaymentMethod('netbanking');
-            setPreferredPaymentType('prepaid');
-            setUtrError('');
-          }}
-          className={`py-2 px-1.5 rounded-lg font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
-            paymentMethod === 'netbanking'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <div className="flex items-center gap-1">
-            <Building2 className="w-3.5 h-3.5" />
-            <span>Bank</span>
-          </div>
-          {prepaidDiscountActive && prepaidPercent > 0 && (
-            <span
-              className={`text-[9px] font-black ${paymentMethod === 'netbanking' ? 'text-emerald-100' : 'text-emerald-600'}`}
-            >
-              {prepaidPercent}% OFF
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setPaymentMethod('cod');
-            setPreferredPaymentType('cod');
-            setUtrError('');
-          }}
-          className={`py-2 px-1.5 rounded-lg font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
-            paymentMethod === 'cod'
-              ? 'bg-red-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <div className="flex items-center gap-1">
-            <Truck className="w-3.5 h-3.5" />
-            <span>COD</span>
-          </div>
-          <span
-            className={`text-[9px] font-semibold ${paymentMethod === 'cod' ? 'text-red-100' : 'text-slate-400'}`}
-          >
-            No Off
-          </span>
-        </button>
+              <div className="flex items-center gap-1.5">
+                {tab.id === 'upi' && <QrCode className="w-3.5 h-3.5" />}
+                {tab.id === 'razorpay' && <CreditCard className="w-3.5 h-3.5" />}
+                {tab.id === 'cod' && <Truck className="w-3.5 h-3.5" />}
+                <span>{tab.label}</span>
+              </div>
+              <span
+                className={`text-[9px] font-black ${
+                  isActive
+                    ? tab.id === 'cod'
+                      ? 'text-red-100'
+                      : tab.id === 'razorpay'
+                        ? 'text-sky-100'
+                        : 'text-emerald-100'
+                    : tab.isPrepaid
+                      ? 'text-emerald-600'
+                      : 'text-slate-400'
+                }`}
+              >
+                {tab.sublabel}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {paymentMethod === 'upi' && (
+      {/* GOOGLE PAY / UPI QR PANEL */}
+      {paymentMethod === 'upi' && enableUpiQr && (
         <div className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2">
@@ -230,12 +236,10 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
             </div>
           </div>
 
-          {/* The Exact Google Pay Standee Card */}
           <div className="flex justify-center py-1">
             <GooglePayQrCard amount={grandTotal} />
           </div>
 
-          {/* Required 12-Digit UTR Reference & Transaction details */}
           <div
             className={`bg-white p-3.5 rounded-xl border space-y-2.5 transition-colors ${
               utrError
@@ -306,87 +310,39 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
         </div>
       )}
 
-      {paymentMethod === 'card' && (
-        <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-4">
-          <div>
-            <label className="block text-xs text-slate-700 font-bold mb-1">
-              Card Number (कार्ड नंबर)
-            </label>
-            <input
-              type="text"
-              value={cardNumber}
-              onChange={(e) => setCardNumber(e.target.value)}
-              placeholder="4532 ···· ···· 8921"
-              maxLength={19}
-              className="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-red-600 font-mono"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-700 font-bold mb-1">
-                Valid Thru (MM/YY)
-              </label>
-              <input
-                type="text"
-                value={cardExpiry}
-                onChange={(e) => setCardExpiry(e.target.value)}
-                placeholder="12/28"
-                maxLength={5}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-red-600 font-mono"
-              />
+      {/* RAZORPAY ONLINE PAYMENT PANEL (rendered only when enabled in Admin Settings) */}
+      {paymentMethod === 'razorpay' && enableRazorpay && (
+        <div className="bg-sky-50/70 p-5 rounded-2xl border border-sky-200 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sky-900 font-extrabold text-sm">
+              <CreditCard className="w-5 h-5 text-sky-600" />
+              <span>Razorpay Secure Online Payment</span>
             </div>
-            <div>
-              <label className="block text-xs text-slate-700 font-bold mb-1">CVV (3 Digits)</label>
-              <input
-                type="password"
-                value={cardCvv}
-                onChange={(e) => setCardCvv(e.target.value)}
-                placeholder="•••"
-                maxLength={3}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-red-600 font-mono"
-              />
-            </div>
+            <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-bold flex items-center gap-1">
+              <Lock className="w-3 h-3" />
+              256-Bit SSL
+            </span>
           </div>
-
-          <div>
-            <label className="block text-xs text-slate-700 font-bold mb-1">
-              Cardholder Name (कार्ड पर नाम)
-            </label>
-            <input
-              type="text"
-              value={cardName}
-              onChange={(e) => setCardName(e.target.value)}
-              placeholder="Name as printed on card"
-              className="w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-red-600"
-            />
+          <p className="text-xs text-slate-700 leading-relaxed">
+            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> securely using UPI, Debit/Credit Card, NetBanking, or Wallets via Razorpay Checkout.
+          </p>
+          {!hasRazorpayKey && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                Razorpay Live Key ID is not configured yet in Admin Settings. Please add your Razorpay Key ID or choose another payment method.
+              </span>
+            </div>
+          )}
+          <div className="flex items-center gap-2 text-[11px] text-emerald-700 font-semibold">
+            <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600" />
+            <span>Instant Order Confirmation · Automatic Payment Receipt</span>
           </div>
         </div>
       )}
 
-      {paymentMethod === 'netbanking' && (
-        <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-3">
-          <span className="text-xs text-slate-600 font-medium">Choose your banking partner:</span>
-          <div className="grid grid-cols-3 gap-2">
-            {['SBI', 'HDFC', 'ICICI', 'Axis', 'PNB', 'Kotak'].map((bank) => (
-              <button
-                key={bank}
-                type="button"
-                onClick={() => setSelectedBank(bank)}
-                className={`p-3 rounded-lg border text-xs font-bold text-center transition-all ${
-                  selectedBank === bank
-                    ? 'border-red-600 bg-red-50 text-red-700 shadow-xs'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                }`}
-              >
-                {bank} Bank
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {paymentMethod === 'cod' && (
+      {/* CASH ON DELIVERY PANEL */}
+      {paymentMethod === 'cod' && effectiveCod && (
         <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-red-600 font-extrabold text-sm">
@@ -403,7 +359,6 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
             <strong className="text-slate-900">{customer.phone}</strong> before shipping.
           </p>
 
-          {/* COD Confirmation Note for Orders Below ₹300 */}
           {isCodUnder300 && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
               <PhoneCall className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -413,18 +368,19 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
                 </p>
                 <p className="text-[11px] text-amber-900 leading-relaxed">
                   ₹300 से कम के COD ऑर्डर को डिस्पैच करने से पहले हमारी टीम आपके नंबर{' '}
-                  <strong>{customer.phone}</strong> पर Call या WhatsApp से कन्फर्म करेगी। बिना इंतज़ार तुरंत डिस्पैच
-                  {prepaidDiscountActive && prepaidPercent > 0 ? ` और ${prepaidPercent}% छूट` : ''} के लिए UPI चुनें।
+                  <strong>{customer.phone}</strong> पर Call या WhatsApp से कन्फर्म करेगी।
+                  {firstPrepaidMethod
+                    ? ` बिना इंतज़ार तुरंत डिस्पैच${prepaidDiscountActive && prepaidPercent > 0 ? ` और ${prepaidPercent}% छूट` : ''} के लिए Prepaid चुनें।`
+                    : ''}
                 </p>
               </div>
             </div>
           )}
 
-          {prepaidDiscountActive && potentialPrepaidSavings > 0 && (
+          {firstPrepaidMethod && prepaidDiscountActive && potentialPrepaidSavings > 0 && (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <p className="text-[11px] font-bold text-emerald-900">
-                COD par {prepaidPercent}% prepaid discount nahi milta. Prepaid (UPI/Card) chunein aur
-                turant{' '}
+                COD par {prepaidPercent}% prepaid discount nahi milta. Prepaid chunein aur turant{' '}
                 <span className="text-emerald-700 underline">
                   ₹{potentialPrepaidSavings.toLocaleString('en-IN')} bachayein
                 </span>
@@ -433,7 +389,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setPaymentMethod('upi');
+                  setPaymentMethod(firstPrepaidMethod);
                   setPreferredPaymentType('prepaid');
                 }}
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black whitespace-nowrap transition-colors shrink-0"
@@ -442,6 +398,13 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
               </button>
             </div>
           )}
+        </div>
+      )}
+
+      {paymentError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs font-semibold text-rose-700 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{paymentError}</span>
         </div>
       )}
 
@@ -457,9 +420,13 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
 
         <button
           type="button"
-          disabled={isProcessing}
+          disabled={isProcessing || (paymentMethod === 'razorpay' && !hasRazorpayKey)}
           onClick={handleConfirmClick}
-          className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-black text-sm rounded-xl transition-all flex items-center gap-2 shadow-lg shadow-red-600/20 active:scale-[0.99] disabled:opacity-50"
+          className={`px-6 py-3 text-white font-black text-sm rounded-xl transition-all flex items-center gap-2 shadow-lg active:scale-[0.99] disabled:opacity-50 ${
+            paymentMethod === 'razorpay'
+              ? 'bg-sky-600 hover:bg-sky-700 shadow-sky-600/20'
+              : 'bg-red-600 hover:bg-red-700 shadow-red-600/20'
+          }`}
         >
           {isProcessing ? (
             <span>Processing Secure Payment...</span>
@@ -469,7 +436,9 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
               <span>
                 {paymentMethod === 'cod'
                   ? `Confirm COD Order ₹${grandTotal.toLocaleString('en-IN')}`
-                  : `Confirm & Pay ₹${grandTotal.toLocaleString('en-IN')}`}
+                  : paymentMethod === 'razorpay'
+                    ? `Pay ₹${grandTotal.toLocaleString('en-IN')} with Razorpay`
+                    : `Confirm & Pay ₹${grandTotal.toLocaleString('en-IN')}`}
               </span>
             </>
           )}

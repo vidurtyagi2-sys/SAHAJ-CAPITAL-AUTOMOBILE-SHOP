@@ -103,7 +103,8 @@ service cloud.firestore {
           'id', 'customerUid', 'date', 'customerId', 'customer', 'items',
           'subtotal', 'discount', 'shippingFee', 'total',
           'paymentMethod', 'paymentStatus', 'orderStatus',
-          'trackingNumber', 'courierName', 'transactionRef', 'notes', 'statusHistory',
+          'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
+          'transactionRef', 'notes', 'statusHistory',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -117,11 +118,13 @@ service cloud.firestore {
         && data.discount is number && data.discount >= 0 && data.discount <= 10000000
         && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 100000
         && data.total is number && data.total >= 0 && data.total <= 10000000
-        && data.paymentMethod in ['upi', 'card', 'netbanking', 'cod']
+        && data.paymentMethod in ['upi', 'card', 'netbanking', 'razorpay', 'cod']
         && data.paymentStatus in ['paid', 'pending', 'failed']
         && data.orderStatus in ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled']
         && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
         && (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 100))
+        && (!('fshipOrderId' in data) || (data.fshipOrderId is string && data.fshipOrderId.size() <= 80))
+        && (!('pickupRegistered' in data) || data.pickupRegistered is bool)
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 20))
@@ -139,7 +142,10 @@ service cloud.firestore {
           'storeName', 'tagline', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email', 'address',
           'upiId', 'merchantName', 'freeShippingAbove', 'standardShippingFee',
           'prepaidDiscountEnabled', 'prepaidDiscountPercent',
-          'announcement', 'categories', 'updatedAt'
+          'announcement',
+          'enableCod', 'enableUpiQr', 'enableRazorpay', 'razorpayKeyId',
+          'fshipEnabled', 'fshipEnv', 'fshipPickupAddressId', 'fshipSourcePincode', 'fshipPaymentModeAllowance',
+          'categories', 'updatedAt'
         ])
         && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 150
         && data.tagline is string && data.tagline.size() <= 200
@@ -156,8 +162,24 @@ service cloud.firestore {
         && (!('prepaidDiscountEnabled' in data) || data.prepaidDiscountEnabled is bool)
         && (!('prepaidDiscountPercent' in data) || (data.prepaidDiscountPercent is number && data.prepaidDiscountPercent >= 0 && data.prepaidDiscountPercent <= 50))
         && data.announcement is string && data.announcement.size() <= 300
+        && (!('enableCod' in data) || data.enableCod is bool)
+        && (!('enableUpiQr' in data) || data.enableUpiQr is bool)
+        && (!('enableRazorpay' in data) || data.enableRazorpay is bool)
+        && (!('razorpayKeyId' in data) || (data.razorpayKeyId is string && data.razorpayKeyId.size() <= 100))
+        && (!('fshipEnabled' in data) || data.fshipEnabled is bool)
+        && (!('fshipEnv' in data) || data.fshipEnv in ['staging', 'production'])
+        && (!('fshipPickupAddressId' in data) || (data.fshipPickupAddressId is string && data.fshipPickupAddressId.size() <= 64))
+        && (!('fshipSourcePincode' in data) || (data.fshipSourcePincode is string && data.fshipSourcePincode.size() <= 12))
+        && (!('fshipPaymentModeAllowance' in data) || data.fshipPaymentModeAllowance in ['cod_only', 'cod_and_prepaid'])
         && data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 50
         && data.categories[0] is string && data.categories[0].size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFshipSecrets(data) {
+      return data.keys().hasAll(['fshipApiSignature', 'updatedAt'])
+        && data.keys().hasOnly(['fshipApiSignature', 'updatedAt'])
+        && data.fshipApiSignature is string && data.fshipApiSignature.size() <= 300
         && data.updatedAt is timestamp;
     }
 
@@ -245,7 +267,8 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'customer', 'items', 'subtotal', 'discount', 'shippingFee', 'total',
               'paymentMethod', 'paymentStatus', 'orderStatus',
-              'trackingNumber', 'courierName', 'transactionRef', 'notes', 'statusHistory',
+              'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
+              'transactionRef', 'notes', 'statusHistory',
               'updatedAt'
             ])
           )
@@ -265,20 +288,18 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection 3: /settings/{settingId} (Single 'store' Config Doc)
+    // Collection 3: /settings/store (Public Store Config, Admin-Only Writes)
     // =========================================================================
-    match /settings/{settingId} {
-      allow get: if settingId == 'store';
+    match /settings/store {
+      allow get: if true;
       allow list: if false;
 
       allow create: if isVerifiedSignedIn()
-        && settingId == 'store'
         && isValidStoreSettings(incoming())
         && incoming().updatedAt == request.time
         && isAdmin();
 
       allow update: if isVerifiedSignedIn()
-        && settingId == 'store'
         && isValidStoreSettings(incoming())
         && incoming().updatedAt == request.time
         && isAdmin()
@@ -286,8 +307,32 @@ service cloud.firestore {
           'storeName', 'tagline', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email', 'address',
           'upiId', 'merchantName', 'freeShippingAbove', 'standardShippingFee',
           'prepaidDiscountEnabled', 'prepaidDiscountPercent',
-          'announcement', 'categories', 'updatedAt'
+          'announcement',
+          'enableCod', 'enableUpiQr', 'enableRazorpay', 'razorpayKeyId',
+          'fshipEnabled', 'fshipEnv', 'fshipPickupAddressId', 'fshipSourcePincode', 'fshipPaymentModeAllowance',
+          'categories', 'updatedAt'
         ]);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Collection 3b: /settings/fshipSecrets (Strictly Admin-Only API Signature)
+    // =========================================================================
+    match /settings/fshipSecrets {
+      allow get: if isVerifiedSignedIn() && isAdmin();
+      allow list: if false;
+
+      allow create: if isVerifiedSignedIn()
+        && isValidFshipSecrets(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidFshipSecrets(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fshipApiSignature', 'updatedAt']);
 
       allow delete: if false;
     }

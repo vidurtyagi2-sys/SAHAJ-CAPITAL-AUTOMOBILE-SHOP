@@ -145,7 +145,7 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["upi", "card", "netbanking", "cod"]
+          "enum": ["upi", "card", "netbanking", "razorpay", "cod"]
         },
         "paymentStatus": {
           "type": "string",
@@ -162,6 +162,13 @@
         "courierName": {
           "type": "string",
           "maxLength": 100
+        },
+        "fshipOrderId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "pickupRegistered": {
+          "type": "boolean"
         },
         "transactionRef": {
           "type": "string",
@@ -202,7 +209,7 @@
     },
     "StoreSettings": {
       "title": "StoreSettings",
-      "description": "Global storefront settings, UPI details, GSTIN, shipping fees, and part categories.",
+      "description": "Global storefront settings, UPI details, GSTIN, payment method toggles, Fship non-secret configuration, shipping fees, and part categories.",
       "type": "object",
       "properties": {
         "storeName": {
@@ -254,7 +261,7 @@
         },
         "prepaidDiscountEnabled": {
           "type": "boolean",
-          "description": "Whether instant prepaid discount is active for UPI/Card/NetBanking orders."
+          "description": "Whether instant prepaid discount is active for UPI/Razorpay/Card/NetBanking orders."
         },
         "prepaidDiscountPercent": {
           "type": "number",
@@ -263,6 +270,47 @@
         "announcement": {
           "type": "string",
           "maxLength": 300
+        },
+        "enableCod": {
+          "type": "boolean",
+          "description": "Enable Cash on Delivery at checkout (default true)."
+        },
+        "enableUpiQr": {
+          "type": "boolean",
+          "description": "Enable Google Pay / UPI QR at checkout (default true)."
+        },
+        "enableRazorpay": {
+          "type": "boolean",
+          "description": "Enable Razorpay Online Payment at checkout (default false)."
+        },
+        "razorpayKeyId": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Publishable Razorpay Live/Test Key ID."
+        },
+        "fshipEnabled": {
+          "type": "boolean",
+          "description": "Enable Fship Courier API V1.2.3.2 integration (default false)."
+        },
+        "fshipEnv": {
+          "type": "string",
+          "enum": ["staging", "production"],
+          "description": "Fship API target environment."
+        },
+        "fshipPickupAddressId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Fship warehouse pick_Address_ID."
+        },
+        "fshipSourcePincode": {
+          "type": "string",
+          "maxLength": 12,
+          "description": "6-digit pickup origin pincode (default 201009)."
+        },
+        "fshipPaymentModeAllowance": {
+          "type": "string",
+          "enum": ["cod_only", "cod_and_prepaid"],
+          "description": "Which order payment modes are allowed to be booked via Fship."
         },
         "categories": {
           "type": "array",
@@ -288,6 +336,22 @@
         "categories",
         "updatedAt"
       ]
+    },
+    "FshipSecrets": {
+      "title": "FshipSecrets",
+      "description": "Admin-only Fship API signature client key document isolated from public store settings.",
+      "type": "object",
+      "properties": {
+        "fshipApiSignature": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fshipApiSignature", "updatedAt"]
     },
     "AdminUser": {
       "title": "AdminUser",
@@ -327,11 +391,17 @@
       },
       "description": "Customer orders containing shipping PII; isolated to the owning customer or store admin."
     },
-    "/settings/{settingId}": {
+    "/settings/store": {
       "schema": {
         "$ref": "#/entities/StoreSettings"
       },
-      "description": "Publicly readable store configuration document (store) writable only by store admins."
+      "description": "Publicly readable store configuration document writable only by store admins."
+    },
+    "/settings/fshipSecrets": {
+      "schema": {
+        "$ref": "#/entities/FshipSecrets"
+      },
+      "description": "Admin-only Fship API client signature key document (never readable by storefront visitors)."
     },
     "/admins/{adminId}": {
       "schema": {

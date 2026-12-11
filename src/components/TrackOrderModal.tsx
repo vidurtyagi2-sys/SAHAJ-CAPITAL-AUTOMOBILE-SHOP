@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { Order } from '../types';
 import { trackDelhiveryWaybill, DelhiveryTrackResult } from '../utils/delhiveryApi';
+import { trackFshipShipment } from '../utils/fshipApi';
 import { X, Search, CheckCircle2, PackageCheck, Truck, MapPin, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface TrackOrderModalProps {
@@ -10,7 +11,7 @@ interface TrackOrderModalProps {
 }
 
 export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClose }) => {
-  const { orders } = useStore();
+  const { orders, settings } = useStore();
   const [searchInput, setSearchInput] = useState('');
   const [matchedOrder, setMatchedOrder] = useState<Order | null>(orders[0] || null);
   const [searched, setSearched] = useState(false);
@@ -20,12 +21,30 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
 
   if (!isOpen) return null;
 
-  const fetchDelhiveryLive = async (waybill: string) => {
+  const fetchLiveCourierStatus = async (waybill: string) => {
     setLoadingLive(true);
     setLiveTracking(null);
     try {
-      const result = await trackDelhiveryWaybill(waybill);
-      setLiveTracking(result);
+      // 1. Query Fship V1.2.3.2 tracking proxy first
+      const fshipResult = await trackFshipShipment(waybill, {
+        env: settings.fshipEnv || 'staging',
+      });
+      if (fshipResult.found) {
+        setLiveTracking(fshipResult);
+        return;
+      }
+
+      // 2. If backend proxy exists but Fship didn't find scans, try legacy Delhivery route
+      if (fshipResult.configured !== false) {
+        const fallbackResult = await trackDelhiveryWaybill(waybill);
+        if (fallbackResult.found) {
+          setLiveTracking(fallbackResult);
+          return;
+        }
+      }
+
+      // 3. Otherwise store result (gracefully suppressed when matchedOrder timeline is shown)
+      setLiveTracking(fshipResult);
     } finally {
       setLoadingLive(false);
     }
@@ -36,7 +55,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
     const query = searchInput.trim();
     const upper = query.toUpperCase();
     const found = orders.find(
-      o =>
+      (o) =>
         o.id.toUpperCase() === upper ||
         o.customer.phone.includes(query) ||
         (o.trackingNumber && o.trackingNumber.toUpperCase() === upper)
@@ -45,10 +64,10 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
     setSearched(true);
     setLiveTracking(null);
 
-    // If order has a tracking number OR user typed a direct Delhivery AWB waybill, query Delhivery live API
-    const waybillToCheck = found?.trackingNumber || (/^[A-Za-z0-9_-]{6,40}$/.test(query) && !found ? query : '');
+    const waybillToCheck =
+      found?.trackingNumber || (/^[A-Za-z0-9_-]{6,40}$/.test(query) && !found ? query : '');
     if (waybillToCheck) {
-      await fetchDelhiveryLive(waybillToCheck);
+      await fetchLiveCourierStatus(waybillToCheck);
     }
   };
 
@@ -73,7 +92,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
         <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div>
             <h2 className="text-base sm:text-lg font-black text-slate-900">Track Motorcycle Parts Shipment</h2>
-            <p className="text-xs text-slate-500">Order ID, Mobile Number या Delhivery Waybill / AWB डालें</p>
+            <p className="text-xs text-slate-500">Order ID, Mobile Number या Fship / Courier Waybill (AWB) डालें</p>
           </div>
           <button
             onClick={onClose}
@@ -92,7 +111,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Order ID, Mobile, or Delhivery Waybill / AWB..."
+                placeholder="Order ID, Mobile, or Fship Waybill / AWB..."
                 className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-medium"
               />
             </div>
@@ -105,7 +124,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
             </button>
           </form>
 
-          {/* Live Delhivery API Tracking Result (skip unconfigured warning when Firestore order record is already displayed) */}
+          {/* Live Fship / Courier API Tracking Result (gracefully skipped if unconfigured & order timeline is visible) */}
           {liveTracking && (liveTracking.found || !matchedOrder || liveTracking.configured !== false) && (
             <div
               className={`rounded-xl border p-4 text-xs space-y-3 ${
@@ -119,7 +138,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 pb-2.5">
                     <div>
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
-                        Live Delhivery Courier Status
+                        Live {(liveTracking.provider || 'fship').toUpperCase()} Courier Status
                       </span>
                       <p className="text-sm font-black text-slate-900 mt-0.5">
                         {liveTracking.status}
@@ -176,7 +195,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
                 <div className="flex items-start gap-2 text-amber-900">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-bold">Delhivery Live Lookup ({liveTracking.waybill})</p>
+                    <p className="font-bold">Live Courier Lookup ({liveTracking.waybill})</p>
                     <p className="text-[11px] text-amber-800 mt-0.5">{liveTracking.error}</p>
                   </div>
                 </div>
@@ -184,7 +203,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
             </div>
           )}
 
-          {/* Local Order Record Result */}
+          {/* Local / Firestore Order Record Result */}
           {matchedOrder ? (
             <div className="space-y-5">
               {/* Order Info Bar */}
@@ -212,7 +231,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
                   <div
                     className="absolute left-0 top-1/2 -translate-y-1/2 h-1 bg-red-600 transition-all duration-500 z-0"
                     style={{
-                      width: `${Math.max(0, ((currentStep - 1) / 3) * 100)}%`
+                      width: `${Math.max(0, ((currentStep - 1) / 3) * 100)}%`,
                     }}
                   />
 
@@ -258,22 +277,51 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
               {matchedOrder.trackingNumber && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-red-900 font-bold">
-                    <span>Courier Partner: {matchedOrder.courierName || 'Delhivery Surface'}</span>
+                    <span>Courier Partner: {matchedOrder.courierName || 'Fship Courier'}</span>
                     <span>Waybill: <strong className="font-mono">{matchedOrder.trackingNumber}</strong></span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[11px] text-slate-600">
-                      Fetch live transit scans directly from Delhivery API.
+                      Fetch live transit scans from Fship courier tracking.
                     </p>
                     <button
                       type="button"
                       disabled={loadingLive}
-                      onClick={() => fetchDelhiveryLive(matchedOrder.trackingNumber!)}
+                      onClick={() => fetchLiveCourierStatus(matchedOrder.trackingNumber!)}
                       className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-[11px] rounded-lg flex items-center gap-1.5 transition-colors shrink-0"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${loadingLive ? 'animate-spin' : ''}`} />
-                      <span>Live Delhivery Status</span>
+                      <span>Live Fship Status</span>
                     </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Order Status Timeline (always available from Firestore/local order record) */}
+              {Array.isArray(matchedOrder.statusHistory) && matchedOrder.statusHistory.length > 0 && (
+                <div className="border border-slate-200 rounded-xl p-3.5 bg-white space-y-2.5 text-xs">
+                  <span className="font-bold text-slate-900 block">Order Timeline:</span>
+                  <div className="space-y-2">
+                    {matchedOrder.statusHistory.map((step, idx) => (
+                      <div key={`${step.status}-${idx}`} className="flex items-start gap-2.5">
+                        <span
+                          className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
+                            step.done ? 'bg-emerald-600' : 'bg-slate-300'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`font-bold ${step.done ? 'text-slate-900' : 'text-slate-500'}`}>
+                              {step.title}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                              {step.timestamp}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">{step.description}</p>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -282,7 +330,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
               <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 text-xs">
                 <span className="font-bold text-slate-900 block mb-2">Package Items:</span>
                 <div className="space-y-1.5">
-                  {matchedOrder.items.map(item => (
+                  {matchedOrder.items.map((item) => (
                     <div key={item.id} className="flex justify-between text-slate-600">
                       <span className="text-slate-900 font-medium truncate max-w-xs">
                         {item.name} <span className="text-slate-500 font-mono">({item.partNumber})</span>

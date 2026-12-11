@@ -66,15 +66,32 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [pincodeCheckLoading, setPincodeCheckLoading] = useState(false);
   const [pincodeResult, setPincodeResult] = useState<DelhiveryServiceabilityResult | null>(null);
 
+  // Dynamic Payment Settings from StoreSettings (COD & UPI QR default ON, Razorpay default OFF)
+  const enableUpiQr = settings.enableUpiQr !== false;
+  const enableRazorpay = settings.enableRazorpay === true;
+  const enableCod = settings.enableCod !== false || (!enableUpiQr && !enableRazorpay);
+  const razorpayKeyId = (settings.razorpayKeyId || '').trim();
+
+  const resolveEnabledMethod = (pref: 'prepaid' | 'cod'): Order['paymentMethod'] => {
+    if (pref === 'cod' && enableCod) return 'cod';
+    if (enableUpiQr) return 'upi';
+    if (enableRazorpay) return 'razorpay';
+    return 'cod';
+  };
+
   // Payment coordination state
-  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'card' | 'netbanking' | 'cod'>('upi');
+  const [paymentMethod, setPaymentMethod] = useState<Order['paymentMethod']>(() =>
+    resolveEnabledMethod(preferredPaymentType)
+  );
   const [isProcessing, setIsProcessing] = useState(false);
   const [utrNumber, setUtrNumber] = useState('');
+  const [paymentError, setPaymentError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setUtrNumber('');
-    setPaymentMethod(preferredPaymentType === 'cod' ? 'cod' : 'upi');
+    setPaymentError(null);
+    setPaymentMethod(resolveEnabledMethod(preferredPaymentType));
     if (currentUser) {
       setCustomer((prev) => ({
         ...prev,
@@ -97,6 +114,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     // Intentionally only sync when modal opens or logged-in user changes so typing/backspacing pincode is never overwritten
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, isOpen]);
+
+  // Keep paymentMethod valid if Admin toggles payment methods while modal is open
+  useEffect(() => {
+    const isCurrentAllowed =
+      (paymentMethod === 'cod' && enableCod) ||
+      (paymentMethod === 'upi' && enableUpiQr) ||
+      (paymentMethod === 'razorpay' && enableRazorpay);
+    if (!isCurrentAllowed) {
+      setPaymentMethod(resolveEnabledMethod(preferredPaymentType));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enableCod, enableUpiQr, enableRazorpay]);
 
   if (!isOpen) return null;
 
@@ -181,39 +210,120 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   };
 
-  const handleExecutePayment = () => {
+  const finalizePlacedOrder = (method: Order['paymentMethod'], transactionRef?: string) => {
+    const normalizedPhone = normalizePhoneToE164(customer.phone) || customer.phone.trim();
+    const normalizedCustomer: ShippingAddress = {
+      ...customer,
+      phone: normalizedPhone,
+    };
+    const newOrder = placeOrder(
+      normalizedCustomer,
+      method,
+      transactionRef,
+      shippingFee,
+      activePrepaidDiscount
+    );
+
+    setIsProcessing(false);
+    setUtrNumber('');
+    setPaymentError(null);
+    setCreatedOrder(newOrder);
+    setStep('success');
+    onOrderSuccess(newOrder);
+
+    // Automatically trigger Make.com webhook & EmailJS order confirmation email in the background
+    sendOrderConfirmationWebhook(newOrder);
+    void sendOrderConfirmationEmail(newOrder);
+  };
+
+  const loadRazorpayCheckoutScript = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if ((window as unknown as { Razorpay?: unknown }).Razorpay) {
+        resolve(true);
+        return;
+      }
+      const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(true), { once: true });
+        existing.addEventListener('error', () => resolve(false), { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  const handleExecutePayment = async () => {
     if (isProcessing) return;
-    const cleanUtr = utrNumber.replace(/\D/g, '').trim();
-    if (paymentMethod === 'upi' && !/^\d{12}$/.test(cleanUtr)) {
+    setPaymentError(null);
+
+    if (paymentMethod === 'upi') {
+      const cleanUtr = utrNumber.replace(/\D/g, '').trim();
+      if (!/^\d{12}$/.test(cleanUtr)) {
+        return;
+      }
+      setIsProcessing(true);
+      setTimeout(() => finalizePlacedOrder('upi', `UTR: ${cleanUtr}`), 800);
       return;
     }
+
+    if (paymentMethod === 'razorpay') {
+      if (!enableRazorpay || !razorpayKeyId) {
+        setPaymentError('Razorpay is not configured yet. Please select another payment method.');
+        return;
+      }
+      setIsProcessing(true);
+      const loaded = await loadRazorpayCheckoutScript();
+      const RazorpayCtor = (window as unknown as { Razorpay?: new (opts: Record<string, unknown>) => { open: () => void; on: (evt: string, cb: (res: unknown) => void) => void } }).Razorpay;
+      if (!loaded || !RazorpayCtor) {
+        setIsProcessing(false);
+        setPaymentError('Could not load Razorpay Checkout. Please check your internet connection or use UPI QR / COD.');
+        return;
+      }
+      try {
+        const rzp = new RazorpayCtor({
+          key: razorpayKeyId,
+          amount: Math.round(grandTotal * 100),
+          currency: 'INR',
+          name: settings.storeName || 'Sahaj Capital Automobile',
+          description: `Spare Parts Booking (${cart.reduce((s, i) => s + i.quantity, 0)} items)`,
+          prefill: {
+            name: customer.fullName,
+            email: customer.email || settings.email,
+            contact: customer.phone.replace(/\D/g, '').slice(-10),
+          },
+          theme: { color: '#dc2626' },
+          handler: (response: { razorpay_payment_id?: string }) => {
+            const ref = response?.razorpay_payment_id
+              ? `RZP: ${response.razorpay_payment_id}`
+              : `RZP: ${Date.now()}`;
+            finalizePlacedOrder('razorpay', ref);
+          },
+          modal: {
+            ondismiss: () => {
+              setIsProcessing(false);
+            },
+          },
+        });
+        rzp.on('payment.failed', () => {
+          setIsProcessing(false);
+          setPaymentError('Razorpay payment was cancelled or failed. You can retry or switch payment mode.');
+        });
+        rzp.open();
+      } catch {
+        setIsProcessing(false);
+        setPaymentError('Unable to launch Razorpay Checkout. Please verify the Razorpay Key ID in Admin Settings.');
+      }
+      return;
+    }
+
+    // COD flow
     setIsProcessing(true);
-
-    setTimeout(() => {
-      const normalizedPhone = normalizePhoneToE164(customer.phone) || customer.phone.trim();
-      const normalizedCustomer: ShippingAddress = {
-        ...customer,
-        phone: normalizedPhone,
-      };
-      const transactionRef = paymentMethod === 'upi' ? `UTR: ${cleanUtr}` : undefined;
-      const newOrder = placeOrder(
-        normalizedCustomer,
-        paymentMethod,
-        transactionRef,
-        shippingFee,
-        activePrepaidDiscount
-      );
-
-      setIsProcessing(false);
-      setUtrNumber('');
-      setCreatedOrder(newOrder);
-      setStep('success');
-      onOrderSuccess(newOrder);
-
-      // Automatically trigger Make.com webhook & EmailJS order confirmation email in the background
-      sendOrderConfirmationWebhook(newOrder);
-      void sendOrderConfirmationEmail(newOrder);
-    }, 1200);
+    setTimeout(() => finalizePlacedOrder('cod', undefined), 700);
   };
 
   return (
@@ -276,6 +386,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             paymentMethod={paymentMethod}
             setPaymentMethod={setPaymentMethod}
             setPreferredPaymentType={setPreferredPaymentType}
+            enableCod={enableCod}
+            enableUpiQr={enableUpiQr}
+            enableRazorpay={enableRazorpay}
             isPrepaidSelected={isPrepaidSelected}
             prepaidDiscountActive={prepaidDiscountActive}
             prepaidPercent={prepaidPercent}
@@ -298,8 +411,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             paymentMethod={paymentMethod}
             setPaymentMethod={setPaymentMethod}
             setPreferredPaymentType={setPreferredPaymentType}
+            enableCod={enableCod}
+            enableUpiQr={enableUpiQr}
+            enableRazorpay={enableRazorpay}
+            razorpayKeyId={razorpayKeyId}
             utrNumber={utrNumber}
             setUtrNumber={setUtrNumber}
+            paymentError={paymentError}
             isPrepaidSelected={isPrepaidSelected}
             prepaidDiscountActive={prepaidDiscountActive}
             prepaidPercent={prepaidPercent}

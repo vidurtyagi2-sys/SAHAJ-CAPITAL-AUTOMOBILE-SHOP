@@ -185,7 +185,7 @@ export function sanitizeOrderForFirestore(
       imageUrl: clampStr(item.imageUrl, 1000),
     }));
 
-  const paymentMethod = (['upi', 'card', 'netbanking', 'cod'] as const).includes(order.paymentMethod)
+  const paymentMethod = (['upi', 'card', 'netbanking', 'razorpay', 'cod'] as const).includes(order.paymentMethod)
     ? order.paymentMethod
     : 'cod';
   const paymentStatus = (['paid', 'pending', 'failed'] as const).includes(order.paymentStatus)
@@ -218,6 +218,8 @@ export function sanitizeOrderForFirestore(
   if (order.customerId) payload.customerId = clampStr(order.customerId, 128);
   if (order.trackingNumber) payload.trackingNumber = clampStr(order.trackingNumber, 80);
   if (order.courierName) payload.courierName = clampStr(order.courierName, 100);
+  if (order.fshipOrderId) payload.fshipOrderId = clampStr(order.fshipOrderId, 80);
+  if (typeof order.pickupRegistered === 'boolean') payload.pickupRegistered = order.pickupRegistered;
   if (order.transactionRef) payload.transactionRef = clampStr(order.transactionRef, 120);
   if (order.notes) payload.notes = clampStr(order.notes, 500);
   if (Array.isArray(order.statusHistory) && order.statusHistory.length > 0) {
@@ -242,6 +244,11 @@ export function sanitizeSettingsForFirestore(
     .filter(Boolean)
     .slice(0, 50);
 
+  const safeFshipEnv = settings.fshipEnv === 'production' ? 'production' : 'staging';
+  const safeFshipAllowance =
+    settings.fshipPaymentModeAllowance === 'cod_and_prepaid' ? 'cod_and_prepaid' : 'cod_only';
+  const rawSourcePin = clampStr(settings.fshipSourcePincode || '201009', 12).replace(/\D/g, '').slice(0, 6);
+
   const payload: Record<string, unknown> = {
     storeName: clampStr(settings.storeName, 150, 'Sahaj Capital Automobile'),
     tagline: clampStr(settings.tagline, 200),
@@ -259,6 +266,15 @@ export function sanitizeSettingsForFirestore(
       Math.min(50, typeof settings.prepaidDiscountPercent === 'number' ? settings.prepaidDiscountPercent : 10)
     ),
     announcement: clampStr(settings.announcement, 300),
+    enableCod: settings.enableCod !== false,
+    enableUpiQr: settings.enableUpiQr !== false,
+    enableRazorpay: settings.enableRazorpay === true,
+    razorpayKeyId: clampStr(settings.razorpayKeyId || '', 100),
+    fshipEnabled: settings.fshipEnabled === true,
+    fshipEnv: safeFshipEnv,
+    fshipPickupAddressId: clampStr(settings.fshipPickupAddressId || '', 64),
+    fshipSourcePincode: rawSourcePin.length === 6 ? rawSourcePin : '201009',
+    fshipPaymentModeAllowance: safeFshipAllowance,
     categories: safeCats,
     updatedAt: serverTimestamp(),
   };
@@ -271,4 +287,11 @@ export function sanitizeSettingsForFirestore(
   }
 
   return payload;
+}
+
+export function sanitizeFshipSecretsForFirestore(fshipApiSignature: string): Record<string, unknown> {
+  return {
+    fshipApiSignature: clampStr(fshipApiSignature, 300),
+    updatedAt: serverTimestamp(),
+  };
 }

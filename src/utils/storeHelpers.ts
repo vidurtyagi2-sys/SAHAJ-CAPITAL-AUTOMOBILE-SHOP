@@ -31,6 +31,7 @@ import {
   sanitizeProductForFirestore,
   sanitizeOrderForFirestore,
   sanitizeSettingsForFirestore,
+  sanitizeFshipSecretsForFirestore,
 } from '../firebase';
 
 export const DEMO_SEED_PRODUCT_IDS = new Set([
@@ -187,12 +188,48 @@ export function loadInitialSettings(): StoreSettings {
           typeof parsed.prepaidDiscountPercent === 'number'
             ? Math.max(0, Math.min(50, parsed.prepaidDiscountPercent))
             : 10,
+        enableCod: typeof parsed.enableCod === 'boolean' ? parsed.enableCod : true,
+        enableUpiQr: typeof parsed.enableUpiQr === 'boolean' ? parsed.enableUpiQr : true,
+        enableRazorpay: typeof parsed.enableRazorpay === 'boolean' ? parsed.enableRazorpay : false,
+        razorpayKeyId: typeof parsed.razorpayKeyId === 'string' ? parsed.razorpayKeyId : '',
+        fshipEnabled: typeof parsed.fshipEnabled === 'boolean' ? parsed.fshipEnabled : false,
+        fshipEnv: parsed.fshipEnv === 'production' ? 'production' : 'staging',
+        fshipPickupAddressId: typeof parsed.fshipPickupAddressId === 'string' ? parsed.fshipPickupAddressId : '',
+        fshipSourcePincode:
+          typeof parsed.fshipSourcePincode === 'string' && /^\d{6}$/.test(parsed.fshipSourcePincode.trim())
+            ? parsed.fshipSourcePincode.trim()
+            : '201009',
+        fshipPaymentModeAllowance:
+          parsed.fshipPaymentModeAllowance === 'cod_and_prepaid' ? 'cod_and_prepaid' : 'cod_only',
       };
     }
   } catch {
     // ignore
   }
   return INITIAL_SETTINGS;
+}
+
+const FSHIP_SIGNATURE_STORAGE_KEY = 'sahaj_fship_admin_signature_v1';
+
+export function loadLocalFshipSignature(): string {
+  try {
+    return (localStorage.getItem(FSHIP_SIGNATURE_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveLocalFshipSignature(signature: string): void {
+  try {
+    const clean = signature.trim();
+    if (clean) {
+      localStorage.setItem(FSHIP_SIGNATURE_STORAGE_KEY, clean);
+    } else {
+      localStorage.removeItem(FSHIP_SIGNATURE_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
 }
 
 export function loadInitialSelectedBike(): SelectedBike | null {
@@ -327,6 +364,8 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
     orderStatus: d.orderStatus as Order['orderStatus'],
     trackingNumber: d.trackingNumber ? String(d.trackingNumber) : undefined,
     courierName: d.courierName ? String(d.courierName) : undefined,
+    fshipOrderId: d.fshipOrderId ? String(d.fshipOrderId) : undefined,
+    pickupRegistered: typeof d.pickupRegistered === 'boolean' ? d.pickupRegistered : undefined,
     transactionRef: d.transactionRef ? String(d.transactionRef) : undefined,
     notes: d.notes ? String(d.notes) : undefined,
     statusHistory: Array.isArray(d.statusHistory) ? (d.statusHistory as Order['statusHistory']) : undefined,
@@ -339,6 +378,8 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
     !remoteEmail || remoteEmail.toLowerCase() === 'sahajcapitalautomobile@zohomail.in'
       ? INITIAL_SETTINGS.email
       : remoteEmail;
+
+  const rawSourcePin = typeof d.fshipSourcePincode === 'string' ? d.fshipSourcePincode.replace(/\D/g, '').slice(0, 6) : '';
 
   return {
     ...prev,
@@ -359,6 +400,19 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
     prepaidDiscountPercent:
       typeof d.prepaidDiscountPercent === 'number' ? d.prepaidDiscountPercent : prev.prepaidDiscountPercent,
     announcement: String(d.announcement || prev.announcement),
+    enableCod: typeof d.enableCod === 'boolean' ? d.enableCod : prev.enableCod !== false,
+    enableUpiQr: typeof d.enableUpiQr === 'boolean' ? d.enableUpiQr : prev.enableUpiQr !== false,
+    enableRazorpay: typeof d.enableRazorpay === 'boolean' ? d.enableRazorpay : prev.enableRazorpay === true,
+    razorpayKeyId: typeof d.razorpayKeyId === 'string' ? d.razorpayKeyId : prev.razorpayKeyId || '',
+    fshipEnabled: typeof d.fshipEnabled === 'boolean' ? d.fshipEnabled : prev.fshipEnabled === true,
+    fshipEnv: d.fshipEnv === 'production' || d.fshipEnv === 'staging' ? d.fshipEnv : prev.fshipEnv || 'staging',
+    fshipPickupAddressId:
+      typeof d.fshipPickupAddressId === 'string' ? d.fshipPickupAddressId : prev.fshipPickupAddressId || '',
+    fshipSourcePincode: rawSourcePin.length === 6 ? rawSourcePin : prev.fshipSourcePincode || '201009',
+    fshipPaymentModeAllowance:
+      d.fshipPaymentModeAllowance === 'cod_and_prepaid' || d.fshipPaymentModeAllowance === 'cod_only'
+        ? d.fshipPaymentModeAllowance
+        : prev.fshipPaymentModeAllowance || 'cod_only',
   };
 }
 
@@ -371,7 +425,7 @@ export function buildNewOrderRecord(params: {
   customer: ShippingAddress;
   currentUser: CustomerUser | null;
   settings: StoreSettings;
-  paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod';
+  paymentMethod: Order['paymentMethod'];
   transactionRef?: string;
   shippingFeeOverride?: number;
   discountOverride?: number;
@@ -652,6 +706,22 @@ export async function persistSettingsDoc(
     const payload = sanitizeSettingsForFirestore(nextSettings, mergedCats);
     await setDoc(doc(db, 'settings', 'store'), payload);
     writePendingLocalCategories([]);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
+}
+
+export async function persistFshipSecretsDoc(
+  fshipApiSignature: string,
+  isFirebaseAdmin: boolean
+): Promise<boolean> {
+  if (!isFirebaseAdmin) return false;
+  const path = 'settings/fshipSecrets';
+  try {
+    const payload = sanitizeFshipSecretsForFirestore(fshipApiSignature);
+    await setDoc(doc(db, 'settings', 'fshipSecrets'), payload);
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
