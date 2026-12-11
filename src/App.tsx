@@ -20,6 +20,7 @@ import { PoliciesModal } from './components/PoliciesModal';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { SparePart, Order } from './types';
 import { ShoppingBag, ArrowUp } from 'lucide-react';
+import { resolvePublicAssetUrl } from './utils/imageUrl';
 
 function StorefrontApp() {
   const { adminMode, setAdminMode, cart, settings, currentUser, firebaseState } = useStore();
@@ -190,7 +191,7 @@ function StorefrontApp() {
           title="WhatsApp Support"
         >
           <img
-            src="/assets/aistudio/whatsapp_bd62bb68.png"
+            src={resolvePublicAssetUrl('/assets/aistudio/whatsapp_bd62bb68.png')}
             alt="WhatsApp Support"
             loading="lazy"
             decoding="async"

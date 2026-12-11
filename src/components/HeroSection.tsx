@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { BIKE_BRANDS } from '../data/initialProducts';
 import { useStore } from '../context/StoreContext';
+import { resolvePublicAssetUrl } from '../utils/imageUrl';
 import {
   Search,
   CheckCircle2,
@@ -129,7 +130,7 @@ export const HeroSection: React.FC = () => {
       {/* Background Hero Image with clean measured scrim */}
       <div className="absolute inset-0 z-0">
         <img
-          src="/assets/aistudio/hero_motorcycle_workshop.webp"
+          src={resolvePublicAssetUrl('/assets/aistudio/hero_motorcycle_workshop.webp')}
           alt="Motorcycle spare parts workshop"
           loading="lazy"
           decoding="async"

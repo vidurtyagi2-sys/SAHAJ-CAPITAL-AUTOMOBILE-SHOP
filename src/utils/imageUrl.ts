@@ -1,9 +1,28 @@
 import type React from 'react';
 
-const DISC_BRAKE_WEBP = '/assets/aistudio/fallback_disc_brake_rotor.webp';
-const ENGINE_PISTON_WEBP = '/assets/aistudio/fallback_engine_piston.webp';
-const DRIVE_CHAIN_WEBP = '/assets/aistudio/fallback_drive_chain.webp';
-const WORKSHOP_HERO_WEBP = '/assets/aistudio/hero_motorcycle_workshop.webp';
+/**
+ * Resolves a public asset path (e.g. "/assets/aistudio/logo.png") against Vite's configured
+ * BASE_URL so images load cleanly both at "/" and on GitHub Pages subpaths like
+ * "/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/".
+ */
+export function resolvePublicAssetUrl(path: string): string {
+  if (!path) return '';
+  if (/^(https?:|data:|blob:)/i.test(path)) return path;
+
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+
+  if (base && (normalizedPath === base || normalizedPath.startsWith(`${base}/`))) {
+    return normalizedPath;
+  }
+
+  return `${base}${normalizedPath}`;
+}
+
+const DISC_BRAKE_WEBP = resolvePublicAssetUrl('/assets/aistudio/fallback_disc_brake_rotor.webp');
+const ENGINE_PISTON_WEBP = resolvePublicAssetUrl('/assets/aistudio/fallback_engine_piston.webp');
+const DRIVE_CHAIN_WEBP = resolvePublicAssetUrl('/assets/aistudio/fallback_drive_chain.webp');
+const WORKSHOP_HERO_WEBP = resolvePublicAssetUrl('/assets/aistudio/hero_motorcycle_workshop.webp');
 
 const LEGACY_LOCAL_ASSET_MAP: Record<string, string> = {
   '/src/assets/images/product_disc_brake_rotor_1792011135564.jpg': DISC_BRAKE_WEBP,
@@ -20,7 +39,7 @@ export const DEFAULT_PART_IMAGE = DISC_BRAKE_WEBP;
  * - Compressed WebP / AVIF / PNG / JPEG URLs (Cloudinary, ImgBB i.ibb.co, Amazon, Flipkart, IndiaMART)
  * - Cloudinary auto-optimization (`f_auto,q_auto`) preserved cleanly
  * - Data URLs (data:image/...) copied via "Copy image address"
- * - Local paths (/src/assets/..., /assets/...) mapped to bundled Vite asset URLs
+ * - Local paths (/src/assets/..., /assets/...) mapped to Vite BASE_URL-aware asset URLs
  * - Google Images redirect links (google.com/imgres?imgurl=...)
  * - Google Drive share links (drive.google.com/file/d/... or open?id=...)
  * - Dropbox share links (?dl=0 -> ?raw=1)
@@ -37,9 +56,9 @@ export function normalizeImageUrl(rawUrl: string | undefined | null): string {
     return LEGACY_LOCAL_ASSET_MAP[url];
   }
 
-  // Allow safe local asset paths and base64 data:image URIs (including image/webp)
+  // Allow safe local asset paths (resolved against BASE_URL for subpath hosting) and base64 data:image URIs
   if (url.startsWith('/') && !url.startsWith('//')) {
-    return url;
+    return resolvePublicAssetUrl(url);
   }
   if (/^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(url)) {
     return url;

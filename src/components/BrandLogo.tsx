@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { resolvePublicAssetUrl } from '../utils/imageUrl';
 
 interface BrandLogoProps {
   className?: string;
@@ -27,7 +28,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       {/* Authentic Sahaj Capital Automobile Logo Asset */}
       {!imgError ? (
         <img
-          src="/assets/aistudio/logo-transparent-png_2e6cd935.png"
+          src={resolvePublicAssetUrl('/assets/aistudio/logo-transparent-png_2e6cd935.png')}
           alt="Sahaj Capital Automobile Logo"
           onError={() => setImgError(true)}
           className={`${currentSize.img} object-contain select-none shrink-0`}

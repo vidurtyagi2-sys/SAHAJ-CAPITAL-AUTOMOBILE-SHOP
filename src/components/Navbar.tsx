@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ShoppingBag, Phone, PackageCheck, Home, Search, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './BrandLogo';
+import { resolvePublicAssetUrl } from '../utils/imageUrl';
 
 interface NavbarProps {
   onOpenCart: () => void;
@@ -182,7 +183,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               title="Customer Dashboard & Orders Tracking"
             >
               <img
-                src="/assets/aistudio/person_9a5c444e.png"
+                src={resolvePublicAssetUrl('/assets/aistudio/person_9a5c444e.png')}
                 alt="Customer Account"
                 className="w-4 h-4 object-contain shrink-0"
               />
@@ -194,7 +195,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 hover:text-red-600 border border-slate-300 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors shadow-xs"
             >
               <img
-                src="/assets/aistudio/person_9a5c444e.png"
+                src={resolvePublicAssetUrl('/assets/aistudio/person_9a5c444e.png')}
                 alt="Customer Login"
                 className="w-4 h-4 object-contain shrink-0"
               />
