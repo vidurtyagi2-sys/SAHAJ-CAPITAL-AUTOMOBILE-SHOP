@@ -4,8 +4,6 @@ import {
   Truck,
   RotateCcw,
   ShieldCheck,
-  FileText,
-  Scale,
   PhoneCall,
   Mail,
   Phone,
@@ -29,8 +27,6 @@ const TAB_CONFIG: Array<{
 }> = [
   { id: 'shipping', label: 'Shipping & Delivery', icon: Truck },
   { id: 'returns', label: '7-Day Return & Refund', icon: RotateCcw },
-  { id: 'privacy', label: 'Privacy Policy', icon: FileText },
-  { id: 'terms', label: 'Terms & Conditions', icon: Scale },
   { id: 'contact', label: 'Contact Us', icon: PhoneCall },
 ];
 
@@ -95,7 +91,7 @@ export const PoliciesModal: React.FC<PoliciesModalProps> = ({
           </div>
         </div>
 
-        {/* 5-Tab Navigation */}
+        {/* 3-Tab Navigation */}
         <div className="px-4 sm:px-6 pt-3 bg-white border-b border-slate-200 flex gap-1.5 overflow-x-auto shrink-0">
           {TAB_CONFIG.map(({ id, label, icon: Icon }) => (
             <button

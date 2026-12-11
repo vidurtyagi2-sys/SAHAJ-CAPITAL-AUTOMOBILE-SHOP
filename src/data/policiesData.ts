@@ -1,4 +1,4 @@
-export type PolicyTab = 'shipping' | 'returns' | 'privacy' | 'terms' | 'contact';
+export type PolicyTab = 'shipping' | 'returns' | 'contact';
 
 export interface PolicySection {
   title: string;
@@ -203,144 +203,6 @@ export const RETURN_REFUND_POLICY: PolicyDocument = {
   ],
 };
 
-export const PRIVACY_POLICY: PolicyDocument = {
-  id: 'privacy',
-  shortLabel: 'Privacy Policy',
-  hindiLabel: 'गोपनीयता नीति',
-  title: 'SAHAJ CAPITAL AUTOMOBILE – PRIVACY POLICY',
-  effectiveDate: BUSINESS_DETAILS.effectiveDate,
-  companyName: BUSINESS_DETAILS.businessName,
-  gstin: BUSINESS_DETAILS.gstin,
-  address: BUSINESS_DETAILS.registeredAddress,
-  email: BUSINESS_DETAILS.primaryEmail,
-  phone: BUSINESS_DETAILS.supportPhone,
-  whatsappDigits: BUSINESS_DETAILS.whatsappDigits,
-  website: BUSINESS_DETAILS.website,
-  introduction:
-    'SAHAJ CAPITAL AUTOMOBILE respects your privacy and is committed to protecting the personal data of customers visiting and purchasing from our online store in accordance with the Information Technology Act, 2000 and applicable Indian data protection laws.',
-  sections: [
-    {
-      title: '1. Information We Collect',
-      content: [
-        'When you browse, sign in, or place an order on SAHAJ CAPITAL AUTOMOBILE, we collect only the details required to fulfill your order and provide fitment support:',
-        '• Identity & Contact Details: Full name, mobile/WhatsApp number, and email address.',
-        '• Delivery Information: Street address, city, state, 6-digit PIN code, and selected motorcycle model for part compatibility.',
-        '• Order & Transaction Records: Ordered spare parts, GST invoice details, payment status, and payment reference IDs (UTR / Razorpay Payment ID).',
-        '• Account Preferences: Saved cart, wishlist, and selected motorcycle stored locally or in your authenticated customer profile.',
-      ],
-    },
-    {
-      title: '2. Payment Security (Zero Card / UPI PIN Storage)',
-      content: [
-        'Online payments are processed securely through PCI-DSS compliant payment gateways (such as Razorpay) or directly through your UPI application (Google Pay, PhonePe, Paytm, BHIM).',
-        'SAHAJ CAPITAL AUTOMOBILE never collects, views, or stores your debit/credit card numbers, CVV, net-banking passwords, or UPI PINs on our servers.',
-      ],
-    },
-    {
-      title: '3. How We Use Your Information',
-      content: [
-        '• To verify motorcycle part fitment, generate GST tax invoices, and fulfill your orders.',
-        '• To share shipping details (name, delivery address, phone number) with our courier & logistics partners (such as Fship, Delhivery, Blue Dart, DTDC) strictly for parcel pickup, transit tracking, and doorstep delivery.',
-        '• To send order confirmation, dispatch AWB tracking numbers, and customer support updates via WhatsApp, SMS, or email.',
-        '• To process 7-day returns, replacements, refunds, and prevent fraudulent orders.',
-      ],
-    },
-    {
-      title: '4. Data Sharing & Third-Party Service Providers',
-      content: [
-        'We NEVER sell, rent, or trade your personal information to third-party marketers.',
-        'Your data is shared strictly on a need-to-know basis with essential operational partners: cloud database & authentication (Google Firebase), payment processing (Razorpay / UPI), logistics & courier delivery (Fship and partner couriers), and legal/tax compliance authorities when required by Indian law.',
-      ],
-    },
-    {
-      title: '5. Data Security & Retention',
-      content: [
-        'All traffic between your browser and our platform is encrypted over HTTPS/TLS, and order records in Google Firebase Firestore are protected by strict role-based security rules.',
-        'GST invoice and transaction records are retained as mandated under Indian GST and accounting regulations.',
-      ],
-    },
-    {
-      title: '6. Your Rights & Grievance Officer',
-      content: [
-        'You may request access to, correction of, or deletion of your customer account data (subject to statutory GST billing retention laws) at any time by contacting our Grievance Officer:',
-        `Grievance Desk: ${BUSINESS_DETAILS.businessName}`,
-        `Address: ${BUSINESS_DETAILS.registeredAddress}`,
-        `Primary Email: ${BUSINESS_DETAILS.primaryEmail}`,
-        `Secondary / Support Email: ${BUSINESS_DETAILS.supportEmail}`,
-        `Phone / WhatsApp: ${BUSINESS_DETAILS.supportPhone}`,
-      ],
-    },
-  ],
-};
-
-export const TERMS_AND_CONDITIONS: PolicyDocument = {
-  id: 'terms',
-  shortLabel: 'Terms & Conditions',
-  hindiLabel: 'नियम एवं शर्तें',
-  title: 'SAHAJ CAPITAL AUTOMOBILE – TERMS & CONDITIONS',
-  effectiveDate: BUSINESS_DETAILS.effectiveDate,
-  companyName: BUSINESS_DETAILS.businessName,
-  gstin: BUSINESS_DETAILS.gstin,
-  address: BUSINESS_DETAILS.registeredAddress,
-  email: BUSINESS_DETAILS.primaryEmail,
-  phone: BUSINESS_DETAILS.supportPhone,
-  whatsappDigits: BUSINESS_DETAILS.whatsappDigits,
-  website: BUSINESS_DETAILS.website,
-  introduction:
-    'These Terms & Conditions govern your access to and purchase of motorcycle spare parts and accessories from SAHAJ CAPITAL AUTOMOBILE (GSTIN: 09BJDPT6746B1Z0). By using our website or placing an order, you agree to these terms.',
-  sections: [
-    {
-      title: '1. Business Identity & Eligibility',
-      content: [
-        `This online storefront is owned and operated by ${BUSINESS_DETAILS.businessName}, a GST-registered automobile spare parts business located at ${BUSINESS_DETAILS.registeredAddress} (GSTIN: ${BUSINESS_DETAILS.gstin}).`,
-        'Orders may be placed by individuals aged 18 years or older, authorized workshops, or business entities capable of entering a legally binding contract under the Indian Contract Act, 1872.',
-      ],
-    },
-    {
-      title: '2. Products, Pricing & GST Invoicing',
-      content: [
-        'All prices listed on our website are in Indian Rupees (INR / ₹) and inclusive of applicable GST unless stated otherwise.',
-        'A compliant GST Tax Invoice carrying GSTIN 09BJDPT6746B1Z0 is generated for every confirmed order.',
-        'Product images are for illustrative reference; OEM packaging design or minor batch markings may vary slightly from the manufacturer while maintaining identical technical specifications.',
-      ],
-    },
-    {
-      title: '3. Vehicle Fitment & Professional Installation',
-      content: [
-        'Customers are advised to select their exact motorcycle brand and model using our Bike Fitment selector and double-check part numbers before ordering.',
-        'Critical safety components (brake pads, disc rotors, clutch plates, chain-sprocket kits, suspension forks, and electrical parts) should be installed by a qualified motorcycle mechanic.',
-        'SAHAJ CAPITAL AUTOMOBILE is not liable for damage or injury resulting from improper installation, unauthorized modification, or use on an incompatible vehicle.',
-      ],
-    },
-    {
-      title: '4. Order Acceptance, Payments & COD Verification',
-      content: [
-        'We accept Cash on Delivery (COD), Google Pay / UPI QR, and (when enabled) Razorpay Online Payments (UPI, Cards, NetBanking).',
-        'An order is considered accepted once confirmed by our fulfillment desk. We reserve the right to verify high-value COD orders via phone/WhatsApp call before dispatch or cancel orders in case of stock unavailability or pricing errors (with 100% refund for prepaid orders).',
-      ],
-    },
-    {
-      title: '5. Shipping, Returns & Refunds',
-      content: [
-        'All shipments are governed by our Shipping & Delivery Policy (0–2 business days dispatch, 2–7 business days pan-India delivery) and our 7-Day Fitment / Return & Refund Policy.',
-      ],
-    },
-    {
-      title: '6. Intellectual Property & Limitation of Liability',
-      content: [
-        'All motorcycle brand names (Hero, Honda, Bajaj, Royal Enfield, TVS, Yamaha, KTM, Suzuki, etc.) are trademarks of their respective owners and are used strictly to indicate spare part compatibility.',
-        'To the maximum extent permitted by Indian law, our total liability for any order claim shall not exceed the actual invoice amount paid by the customer for the specific product.',
-      ],
-    },
-    {
-      title: '7. Governing Law & Jurisdiction',
-      content: [
-        'These Terms & Conditions are governed by the laws of India. Any disputes arising out of orders or use of this storefront shall be subject to the exclusive jurisdiction of the competent courts in Ghaziabad, Uttar Pradesh, India.',
-      ],
-    },
-  ],
-};
-
 export const CONTACT_US_POLICY: PolicyDocument = {
   id: 'contact',
   shortLabel: 'Contact Us',
@@ -388,7 +250,5 @@ export const CONTACT_US_POLICY: PolicyDocument = {
 export const ALL_POLICIES: Record<PolicyTab, PolicyDocument> = {
   shipping: SHIPPING_POLICY,
   returns: RETURN_REFUND_POLICY,
-  privacy: PRIVACY_POLICY,
-  terms: TERMS_AND_CONDITIONS,
   contact: CONTACT_US_POLICY,
 };
