@@ -82,6 +82,8 @@ import {
   persistFshipSecretsDoc,
   syncAllLocalDataToFirestore,
 } from '../utils/storeHelpers';
+import { triggerOrderSmsWebhook } from '../utils/orderWebhook';
+import { sendOrderConfirmationEmail } from '../utils/orderEmail';
 
 export interface FirebaseCloudState {
   projectId: string;
@@ -1160,6 +1162,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders((prev) => [newOrder, ...prev]);
     void persistOrderToFirestore(newOrder, true);
     clearCart();
+
+    // Automatically trigger Make.com SMS webhook & EmailJS confirmation email in the background
+    void triggerOrderSmsWebhook(newOrder);
+    void sendOrderConfirmationEmail(newOrder);
+
     return newOrder;
   };
 

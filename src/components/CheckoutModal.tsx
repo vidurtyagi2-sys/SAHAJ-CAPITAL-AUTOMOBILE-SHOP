@@ -5,11 +5,9 @@ import { BrandLogo } from './BrandLogo';
 import { checkDelhiveryServiceability, DelhiveryServiceabilityResult } from '../utils/delhiveryApi';
 import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
 import {
-  sendOrderConfirmationWebhook,
   normalizePhoneToE164,
   formatPhoneForCheckoutInput,
 } from '../utils/orderWebhook';
-import { sendOrderConfirmationEmail } from '../utils/orderEmail';
 import { X } from 'lucide-react';
 import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
 import { CheckoutAddressStep } from './checkout/CheckoutAddressStep';
@@ -262,10 +260,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setCreatedOrder(newOrder);
     setStep('success');
     onOrderSuccess(newOrder);
-
-    // Automatically trigger Make.com webhook & EmailJS order confirmation email in the background
-    sendOrderConfirmationWebhook(newOrder);
-    void sendOrderConfirmationEmail(newOrder);
   };
 
   const loadRazorpayCheckoutScript = (): Promise<boolean> => {

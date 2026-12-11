@@ -1,18 +1,26 @@
 import { Order } from '../types';
-import { isStaticHostingEnvironment } from './delhiveryApi';
+
+export const DEFAULT_MAKE_WEBHOOK_URL =
+  'https://hook.eu1.make.com/igoo943i0yc629xfi7r67rasefgb24o3';
+
+export const MAKE_WEBHOOK_URL =
+  (import.meta.env.VITE_MAKE_WEBHOOK_URL as string | undefined)?.trim() ||
+  DEFAULT_MAKE_WEBHOOK_URL;
 
 export interface OrderWebhookPayload {
-  phone: string;
   customerName: string;
+  customerPhone: string;
+  phone: string;
   orderNumber: string;
-  orderAmount: string;
   itemName: string;
+  orderAmount: string;
 }
 
 const dispatchedOrderNumbers = new Set<string>();
 
 /**
  * Normalizes a customer phone number into E.164 format with country code (e.g. "+919876543210").
+ * Automatically prepends "+91" for standard 10-digit Indian mobile numbers.
  * Returns null if the input does not represent a valid phone number.
  */
 export function normalizePhoneToE164(rawPhone: string): string | null {
@@ -58,13 +66,24 @@ export function formatPhoneForCheckoutInput(rawPhone: string): string {
 }
 
 /**
- * Builds the exact 5-field JSON payload required by the Make.com order confirmation webhook.
+ * Cleans text for GSM-7 safe SMS payloads (strips newlines/tabs and replaces rupee Unicode symbol).
+ */
+function sanitizeSmsText(raw: string): string {
+  return String(raw || '')
+    .replace(/₹/g, 'Rs.')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Builds the clean JSON payload required by the Make.com SMS order confirmation webhook.
  * Returns null if any required field would be empty.
  */
 export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | null {
-  const phone = normalizePhoneToE164(order.customer?.phone || '');
-  const customerName = String(order.customer?.fullName || '').replace(/[\r\n\t]+/g, ' ').trim();
-  const orderNumber = String(order.id || '').trim();
+  const customerPhone = normalizePhoneToE164(order.customer?.phone || '');
+  const customerName = sanitizeSmsText(order.customer?.fullName || '');
+  const orderNumber = sanitizeSmsText(order.id || '');
 
   const finalAmountNum = Number(order.total);
   const orderAmount =
@@ -73,37 +92,34 @@ export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | nu
       : '';
 
   const itemName = (Array.isArray(order.items) ? order.items : [])
-    .map((entry) => String(entry?.name || '').replace(/[\r\n\t]+/g, ' ').trim())
+    .map((entry) => sanitizeSmsText(entry?.name || ''))
     .filter(Boolean)
     .join(', ');
 
-  if (!phone || !customerName || !orderNumber || !orderAmount || !itemName) {
+  if (!customerPhone || !customerName || !orderNumber || !orderAmount || !itemName) {
     return null;
   }
 
   return {
-    phone,
     customerName,
+    customerPhone,
+    phone: customerPhone,
     orderNumber,
-    orderAmount,
     itemName,
+    orderAmount,
   };
 }
 
 /**
- * Fires an automatic, non-blocking background POST request to our secure backend
- * Make.com / Traccar SMS proxy (`/api/notify-order`) strictly once per confirmed order.
- * Gracefully no-ops on static hosting (e.g. GitHub Pages) where server.ts is absent.
+ * Fires an automatic, non-blocking JSON POST request directly to the Make.com SMS webhook
+ * strictly once per confirmed order so it works reliably on both dev servers and static
+ * GitHub Pages deployments without blocking checkout on failure.
  */
-export function sendOrderConfirmationWebhook(order: Order): void {
+export async function triggerOrderSmsWebhook(order: Order): Promise<void> {
   try {
-    if (isStaticHostingEnvironment()) {
-      return;
-    }
-
     const payload = buildOrderWebhookPayload(order);
     if (!payload) {
-      console.warn('[OrderWebhook] Skipped webhook: one or more required order fields are empty.', {
+      console.warn('[OrderWebhook] Skipped SMS webhook: one or more required order fields are empty.', {
         orderNumber: order?.id,
       });
       return;
@@ -114,32 +130,43 @@ export function sendOrderConfirmationWebhook(order: Order): void {
     }
     dispatchedOrderNumbers.add(payload.orderNumber);
 
-    void fetch('/api/notify-order', {
+    const webhookUrl = MAKE_WEBHOOK_URL;
+    if (!webhookUrl) {
+      console.warn('[OrderWebhook] Skipped SMS webhook: Make.com webhook URL is not configured.');
+      return;
+    }
+
+    const res = await fetch(webhookUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
       keepalive: true,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          // Silently ignore 404 on static hosts without backend server.ts
-          if (res.status === 404) return;
-          const data = await res.json().catch(() => null);
-          console.warn('[OrderWebhook] Webhook delivery returned non-OK status:', {
-            status: res.status,
-            orderNumber: payload.orderNumber,
-            detail: data?.error || res.statusText,
-          });
-          return;
-        }
-        console.log('[OrderWebhook] Order confirmation webhook dispatched:', payload);
-      })
-      .catch(() => {
-        // Non-blocking fallback when backend webhook server is unreachable
+    });
+
+    if (!res.ok) {
+      const detail = await res.text().catch(() => res.statusText);
+      console.warn('[OrderWebhook] Make.com SMS webhook returned non-OK status:', {
+        status: res.status,
+        orderNumber: payload.orderNumber,
+        detail,
       });
-  } catch {
-    // Non-blocking safeguard
+      return;
+    }
+
+    console.log('[OrderWebhook] Make.com SMS webhook triggered successfully:', payload);
+  } catch (error) {
+    console.warn('[OrderWebhook] Make.com SMS webhook failed (non-blocking):', {
+      orderNumber: order?.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
+}
+
+/**
+ * Backwards-compatible alias for triggerOrderSmsWebhook.
+ */
+export function sendOrderConfirmationWebhook(order: Order): void {
+  void triggerOrderSmsWebhook(order);
 }
