@@ -105,8 +105,8 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
             </button>
           </form>
 
-          {/* Live Delhivery API Tracking Result */}
-          {liveTracking && (
+          {/* Live Delhivery API Tracking Result (skip unconfigured warning when Firestore order record is already displayed) */}
+          {liveTracking && (liveTracking.found || !matchedOrder || liveTracking.configured !== false) && (
             <div
               className={`rounded-xl border p-4 text-xs space-y-3 ${
                 liveTracking.found

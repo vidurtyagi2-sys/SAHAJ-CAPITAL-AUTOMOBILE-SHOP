@@ -1,4 +1,5 @@
 import { Order } from '../types';
+import { isStaticHostingEnvironment } from './delhiveryApi';
 
 export interface OrderWebhookPayload {
   phone: string;
@@ -92,10 +93,14 @@ export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | nu
 /**
  * Fires an automatic, non-blocking background POST request to our secure backend
  * Make.com / Traccar SMS proxy (`/api/notify-order`) strictly once per confirmed order.
- * Keeps MAKE_WEBHOOK_URL strictly server-side so it is never exposed to the browser.
+ * Gracefully no-ops on static hosting (e.g. GitHub Pages) where server.ts is absent.
  */
 export function sendOrderConfirmationWebhook(order: Order): void {
   try {
+    if (isStaticHostingEnvironment()) {
+      return;
+    }
+
     const payload = buildOrderWebhookPayload(order);
     if (!payload) {
       console.warn('[OrderWebhook] Skipped webhook: one or more required order fields are empty.', {
@@ -119,6 +124,8 @@ export function sendOrderConfirmationWebhook(order: Order): void {
     })
       .then(async (res) => {
         if (!res.ok) {
+          // Silently ignore 404 on static hosts without backend server.ts
+          if (res.status === 404) return;
           const data = await res.json().catch(() => null);
           console.warn('[OrderWebhook] Webhook delivery returned non-OK status:', {
             status: res.status,
@@ -129,8 +136,8 @@ export function sendOrderConfirmationWebhook(order: Order): void {
         }
         console.log('[OrderWebhook] Order confirmation webhook dispatched:', payload);
       })
-      .catch((err) => {
-        console.warn('[OrderWebhook] Network error dispatching order webhook:', err);
+      .catch(() => {
+        // Non-blocking fallback when backend webhook server is unreachable
       });
   } catch {
     // Non-blocking safeguard

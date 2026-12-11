@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SAHAJ CAPITAL AUTOMOBILE | Redirecting...</title>
+    <meta
+      http-equiv="refresh"
+      content="0; url=https://vidurtyagi2-sys.github.io/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/"
+    />
+    <script>
+      (function () {
+        var basePath = '/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/';
+        var loc = window.location;
+        var relative = loc.pathname.indexOf(basePath) === 0
+          ? loc.pathname.slice(basePath.length)
+          : loc.pathname.replace(/^\/+/, '');
+        try {
+          if (relative && relative !== 'index.html' && relative !== '404.html') {
+            sessionStorage.setItem('sca_spa_redirect', relative + loc.search + loc.hash);
+          }
+        } catch (e) {
+          // ignore storage errors
+        }
+        var target = loc.origin + basePath + (loc.hash || '');
+        loc.replace(target);
+      })();
+    </script>
+  </head>
+  <body>
+    <p>
+      Redirecting to
+      <a href="https://vidurtyagi2-sys.github.io/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/">
+        SAHAJ CAPITAL AUTOMOBILE
+      </a>
+      ...
+    </p>
+  </body>
+</html>

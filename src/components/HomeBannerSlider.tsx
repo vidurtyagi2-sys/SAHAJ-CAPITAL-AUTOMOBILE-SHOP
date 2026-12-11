@@ -11,27 +11,27 @@ interface BannerSlide {
 const HOME_BANNERS: BannerSlide[] = [
   {
     id: 1,
-    imageUrl: resolvePublicAssetUrl('/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2_27cccbd1.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2_27cccbd1.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Genuine Engine Parts: Piston Kits, Cylinders, Clutch Assembly & Gaskets - 100% OEM Fitment Guarantee',
   },
   {
     id: 2,
-    imageUrl: resolvePublicAssetUrl('/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__2__a0ea942b.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__2__a0ea942b.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Electrical & Lighting Spares: Headlights, Batteries, CDI Units, Horns & Wiring',
   },
   {
     id: 3,
-    imageUrl: resolvePublicAssetUrl('/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__1__335b9b9e.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__1__335b9b9e.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Brakes & Suspension Spares: Disc Rotors, Brake Pads, Calipers & Shock Absorbers',
   },
   {
     id: 4,
-    imageUrl: resolvePublicAssetUrl('/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__3__b0b712d9.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__3__b0b712d9.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Drive Chain & Transmission: Heavy-Duty Sprocket Kits, Chains, Bearings & Clutch Parts',
   },
   {
     id: 5,
-    imageUrl: resolvePublicAssetUrl('/assets/aistudio/Gemini_Generated_Image_y8lt96y8lt96y8lt_cb4c7d35.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_y8lt96y8lt96y8lt_cb4c7d35.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Control Cables: Clutch, Accelerator, Front Brake & Speedometer Cables',
   },
 ];

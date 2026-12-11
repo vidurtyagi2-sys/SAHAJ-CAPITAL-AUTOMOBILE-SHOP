@@ -11,7 +11,7 @@ import {
   Star,
   Sparkles,
 } from 'lucide-react';
-import { normalizeImageUrl, DEFAULT_PART_IMAGE } from '../utils/imageUrl';
+import { normalizeImageUrl, DEFAULT_PART_IMAGE, resolvePublicAssetUrl } from '../utils/imageUrl';
 
 interface PartPhotoUrlEditorProps {
   images: string[];
@@ -26,10 +26,10 @@ const SLOT_LABELS = [
 ];
 
 const HD_PRESETS = [
-  { name: 'Brake Rotor', url: '/assets/aistudio/fallback_disc_brake_rotor.webp' },
-  { name: 'Cylinder Piston', url: '/assets/aistudio/fallback_engine_piston.webp' },
-  { name: 'Gold Drive Chain', url: '/assets/aistudio/fallback_drive_chain.webp' },
-  { name: 'Workshop Assembly', url: '/assets/aistudio/hero_motorcycle_workshop.webp' },
+  { name: 'Brake Rotor', url: resolvePublicAssetUrl('assets/aistudio/fallback_disc_brake_rotor.webp') },
+  { name: 'Cylinder Piston', url: resolvePublicAssetUrl('assets/aistudio/fallback_engine_piston.webp') },
+  { name: 'Gold Drive Chain', url: resolvePublicAssetUrl('assets/aistudio/fallback_drive_chain.webp') },
+  { name: 'Workshop Assembly', url: resolvePublicAssetUrl('assets/aistudio/hero_motorcycle_workshop.webp') },
 ];
 
 export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, onChange }) => {

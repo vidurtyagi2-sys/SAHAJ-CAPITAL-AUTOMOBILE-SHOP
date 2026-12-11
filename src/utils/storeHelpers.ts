@@ -1,0 +1,780 @@
+import {
+  doc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  getDoc,
+  Timestamp,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import {
+  SparePart,
+  SelectedBike,
+  CartItem,
+  Order,
+  StoreSettings,
+  ShippingAddress,
+  CustomerUser,
+} from '../types';
+import {
+  INITIAL_PRODUCTS,
+  INITIAL_SETTINGS,
+  INITIAL_CATEGORIES,
+} from '../data/initialProducts';
+import { getValidProductImages } from './imageUrl';
+import { estimateDeliveryByPincode } from './shippingEstimator';
+import {
+  db,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  OperationType,
+  handleFirestoreError,
+  sanitizeProductForFirestore,
+  sanitizeOrderForFirestore,
+  sanitizeSettingsForFirestore,
+} from '../firebase';
+
+export const DEMO_SEED_PRODUCT_IDS = new Set([
+  'part-01',
+  'part-02',
+  'part-03',
+  'part-04',
+  'part-05',
+  'part-06',
+]);
+
+const PENDING_PRODUCTS_STORAGE_KEY = 'sahaj_pending_local_products_v1';
+const PENDING_CATEGORIES_STORAGE_KEY = 'sahaj_pending_local_categories_v1';
+const PENDING_ORDERS_STORAGE_KEY = 'sahaj_pending_local_orders_v1';
+
+export interface PendingLocalProducts {
+  upserts: Record<string, SparePart>;
+  deletes: string[];
+}
+
+export interface OrderDocMeta {
+  createdAt: Timestamp;
+  customerUid: string;
+}
+
+// ============================================================================
+// LocalStorage & Pending Offline Queue Helpers
+// ============================================================================
+
+export function safeReadLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) return JSON.parse(saved) as T;
+  } catch {
+    // ignore storage/parse failures
+  }
+  return fallback;
+}
+
+export function readPendingLocalProducts(): PendingLocalProducts {
+  try {
+    const raw = localStorage.getItem(PENDING_PRODUCTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        upserts: parsed && typeof parsed.upserts === 'object' && parsed.upserts ? parsed.upserts : {},
+        deletes: Array.isArray(parsed?.deletes) ? parsed.deletes.map(String) : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { upserts: {}, deletes: [] };
+}
+
+export function writePendingLocalProducts(pending: PendingLocalProducts): void {
+  try {
+    localStorage.setItem(PENDING_PRODUCTS_STORAGE_KEY, JSON.stringify(pending));
+  } catch {
+    // ignore
+  }
+}
+
+export function readPendingLocalCategories(): string[] {
+  try {
+    const raw = localStorage.getItem(PENDING_CATEGORIES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map((c) => String(c).trim()).filter(Boolean);
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function writePendingLocalCategories(cats: string[]): void {
+  try {
+    localStorage.setItem(PENDING_CATEGORIES_STORAGE_KEY, JSON.stringify(cats));
+  } catch {
+    // ignore
+  }
+}
+
+export function readPendingLocalOrders(): Record<string, Order> {
+  try {
+    const raw = localStorage.getItem(PENDING_ORDERS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, Order>;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+export function writePendingLocalOrders(pending: Record<string, Order>): void {
+  try {
+    localStorage.setItem(PENDING_ORDERS_STORAGE_KEY, JSON.stringify(pending));
+  } catch {
+    // ignore
+  }
+}
+
+export function countPendingLocalChanges(): number {
+  const p = readPendingLocalProducts();
+  const c = readPendingLocalCategories();
+  const o = readPendingLocalOrders();
+  return Object.keys(p.upserts).length + p.deletes.length + c.length + Object.keys(o).length;
+}
+
+export function loadInitialProducts(): SparePart[] {
+  try {
+    const saved = localStorage.getItem('sahaj_moto_products');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.map((p: Partial<SparePart>) => ({
+          ...(p as SparePart),
+          compatibleBikes: Array.isArray(p.compatibleBikes) ? p.compatibleBikes : [],
+          isUniversal: Boolean(p.isUniversal),
+        }));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return INITIAL_PRODUCTS;
+}
+
+export function loadInitialSettings(): StoreSettings {
+  try {
+    const saved = localStorage.getItem('sahaj_moto_settings');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      const isOldStore = !parsed.storeName || parsed.storeName.toLowerCase().includes('tyagi');
+      const isOldUpi = !parsed.upiId || parsed.upiId === '9548984717@upi' || !parsed.upiId.includes('@okbizaxis');
+      const isOldEmail = !parsed.email || String(parsed.email).toLowerCase() === 'sahajcapitalautomobile@zohomail.in';
+      return {
+        ...INITIAL_SETTINGS,
+        ...parsed,
+        storeName: isOldStore ? INITIAL_SETTINGS.storeName : parsed.storeName,
+        gstin: parsed.gstin || '09BJDPT6746B1Z0',
+        upiId: isOldUpi ? '9548984717@okbizaxis' : parsed.upiId,
+        merchantName: 'Sahaj Capital Automobile',
+        address: INITIAL_SETTINGS.address,
+        phone: INITIAL_SETTINGS.phone,
+        secondaryPhone: parsed.secondaryPhone || INITIAL_SETTINGS.secondaryPhone,
+        email: isOldEmail ? INITIAL_SETTINGS.email : parsed.email,
+        prepaidDiscountEnabled:
+          typeof parsed.prepaidDiscountEnabled === 'boolean' ? parsed.prepaidDiscountEnabled : true,
+        prepaidDiscountPercent:
+          typeof parsed.prepaidDiscountPercent === 'number'
+            ? Math.max(0, Math.min(50, parsed.prepaidDiscountPercent))
+            : 10,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return INITIAL_SETTINGS;
+}
+
+export function loadInitialSelectedBike(): SelectedBike | null {
+  try {
+    const saved = localStorage.getItem('sahaj_selected_bike');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (
+        parsed &&
+        typeof parsed.brand === 'string' &&
+        parsed.brand.trim() &&
+        typeof parsed.model === 'string' &&
+        parsed.model.trim()
+      ) {
+        return { brand: parsed.brand.trim(), model: parsed.model.trim() };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function loadInitialCategories(): string[] {
+  try {
+    const saved = localStorage.getItem('sahaj_moto_categories');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return INITIAL_CATEGORIES;
+}
+
+// ============================================================================
+// Normalization, Merging & Snapshot Mappers
+// ============================================================================
+
+/**
+ * Merges base category list with every category found on products and extra custom names,
+ * deduplicating case-insensitively while preserving exact original casing and order.
+ */
+export function mergeCategoriesWithProducts(
+  baseCategories: string[],
+  productList: Pick<SparePart, 'category'>[],
+  extraCategories: string[] = []
+): string[] {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (raw: unknown) => {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(trimmed);
+    }
+  };
+
+  baseCategories.forEach(pushUnique);
+  extraCategories.forEach(pushUnique);
+  productList.forEach((p) => pushUnique(p.category));
+
+  return merged.length > 0 ? merged : [...INITIAL_CATEGORIES];
+}
+
+/**
+ * Keeps real store inventory at the top (newest first), placing legacy demo seed IDs
+ * at the bottom so user-added spare parts are always featured first.
+ */
+export function sortStoreProducts(list: SparePart[]): SparePart[] {
+  return [...list].sort((a, b) => {
+    const aIsDemo = DEMO_SEED_PRODUCT_IDS.has(a.id) ? 1 : 0;
+    const bIsDemo = DEMO_SEED_PRODUCT_IDS.has(b.id) ? 1 : 0;
+    if (aIsDemo !== bIsDemo) return aIsDemo - bIsDemo;
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+}
+
+export function timestampToIso(val: unknown): string {
+  if (val && typeof val === 'object' && 'toDate' in val && typeof (val as Timestamp).toDate === 'function') {
+    return (val as Timestamp).toDate().toISOString();
+  }
+  if (typeof val === 'string' && val.trim()) return val;
+  return new Date().toISOString();
+}
+
+export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>): SparePart {
+  const validImages = getValidProductImages(
+    typeof d.imageUrl === 'string' ? d.imageUrl : '',
+    Array.isArray(d.images) ? (d.images as string[]) : []
+  );
+
+  return {
+    id: docId,
+    name: String(d.name || ''),
+    partNumber: String(d.partNumber || ''),
+    category: String(d.category || 'Brakes').trim() || 'Brakes',
+    brand: String(d.brand || 'Sahaj OEM Genuine'),
+    compatibleBikes: Array.isArray(d.compatibleBikes) ? (d.compatibleBikes as string[]) : [],
+    isUniversal: Boolean(d.isUniversal),
+    price: Number(d.price) || 0,
+    mrp: Number(d.mrp) || 0,
+    stock: Number(d.stock) || 0,
+    imageUrl: validImages[0] || '',
+    images: validImages,
+    description: String(d.description || ''),
+    specs: (d.specs && typeof d.specs === 'object' ? d.specs : {}) as SparePart['specs'],
+    isGenuineOem: Boolean(d.isGenuineOem),
+    rating: Number(d.rating) || 5,
+    reviewCount: Number(d.reviewCount) || 1,
+    createdAt: timestampToIso(d.createdAt),
+  };
+}
+
+export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>): Order {
+  return {
+    id: docId,
+    date: String(d.date || timestampToIso(d.createdAt)),
+    customerId: d.customerId ? String(d.customerId) : undefined,
+    customer: d.customer as ShippingAddress,
+    items: Array.isArray(d.items) ? (d.items as Order['items']) : [],
+    subtotal: Number(d.subtotal) || 0,
+    discount: Number(d.discount) || 0,
+    shippingFee: Number(d.shippingFee) || 0,
+    total: Number(d.total) || 0,
+    paymentMethod: d.paymentMethod as Order['paymentMethod'],
+    paymentStatus: d.paymentStatus as Order['paymentStatus'],
+    orderStatus: d.orderStatus as Order['orderStatus'],
+    trackingNumber: d.trackingNumber ? String(d.trackingNumber) : undefined,
+    courierName: d.courierName ? String(d.courierName) : undefined,
+    transactionRef: d.transactionRef ? String(d.transactionRef) : undefined,
+    notes: d.notes ? String(d.notes) : undefined,
+    statusHistory: Array.isArray(d.statusHistory) ? (d.statusHistory as Order['statusHistory']) : undefined,
+  };
+}
+
+export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string, unknown>): StoreSettings {
+  const remoteEmail = String(d.email || '').trim();
+  const normalizedEmail =
+    !remoteEmail || remoteEmail.toLowerCase() === 'sahajcapitalautomobile@zohomail.in'
+      ? INITIAL_SETTINGS.email
+      : remoteEmail;
+
+  return {
+    ...prev,
+    storeName: String(d.storeName || prev.storeName),
+    tagline: String(d.tagline || prev.tagline),
+    phone: String(d.phone || prev.phone),
+    secondaryPhone: d.secondaryPhone ? String(d.secondaryPhone) : prev.secondaryPhone || INITIAL_SETTINGS.secondaryPhone,
+    whatsapp: String(d.whatsapp || prev.whatsapp),
+    gstin: d.gstin ? String(d.gstin) : prev.gstin,
+    email: normalizedEmail,
+    address: String(d.address || prev.address),
+    upiId: String(d.upiId || prev.upiId),
+    merchantName: String(d.merchantName || prev.merchantName),
+    freeShippingAbove: typeof d.freeShippingAbove === 'number' ? d.freeShippingAbove : prev.freeShippingAbove,
+    standardShippingFee: typeof d.standardShippingFee === 'number' ? d.standardShippingFee : prev.standardShippingFee,
+    prepaidDiscountEnabled:
+      typeof d.prepaidDiscountEnabled === 'boolean' ? d.prepaidDiscountEnabled : prev.prepaidDiscountEnabled,
+    prepaidDiscountPercent:
+      typeof d.prepaidDiscountPercent === 'number' ? d.prepaidDiscountPercent : prev.prepaidDiscountPercent,
+    announcement: String(d.announcement || prev.announcement),
+  };
+}
+
+// ============================================================================
+// Order Submission & Status History Builders
+// ============================================================================
+
+export function buildNewOrderRecord(params: {
+  cart: CartItem[];
+  customer: ShippingAddress;
+  currentUser: CustomerUser | null;
+  settings: StoreSettings;
+  paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod';
+  transactionRef?: string;
+  shippingFeeOverride?: number;
+  discountOverride?: number;
+}): Order {
+  const {
+    cart,
+    customer,
+    currentUser,
+    settings,
+    paymentMethod,
+    transactionRef,
+    shippingFeeOverride,
+    discountOverride,
+  } = params;
+
+  const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
+  const pinEstimate = estimateDeliveryByPincode(customer.pincode, cart);
+  const shippingFee =
+    typeof shippingFeeOverride === 'number' && shippingFeeOverride >= 0
+      ? shippingFeeOverride
+      : pinEstimate.valid
+        ? pinEstimate.maxDeliveryCharge
+        : settings.standardShippingFee;
+
+  const isPrepaid = paymentMethod !== 'cod';
+  const prepaidDiscountActive = settings.prepaidDiscountEnabled !== false;
+  const prepaidPercent = Math.max(
+    0,
+    Math.min(50, typeof settings.prepaidDiscountPercent === 'number' ? settings.prepaidDiscountPercent : 10)
+  );
+  const autoPrepaidDiscount =
+    isPrepaid && prepaidDiscountActive && prepaidPercent > 0
+      ? Math.round((subtotal * prepaidPercent) / 100)
+      : 0;
+
+  // Prepaid orders receive instant prepaid discount; COD orders strictly receive ₹0 prepaid discount
+  const discount =
+    typeof discountOverride === 'number' && discountOverride >= 0
+      ? isPrepaid
+        ? Math.min(subtotal, Math.round(discountOverride))
+        : 0
+      : autoPrepaidDiscount;
+
+  const total = Math.max(0, subtotal - discount + shippingFee);
+
+  const formattedDate = new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  return {
+    id: `SCA-ORD-${Math.floor(1000 + Math.random() * 9000)}`,
+    date: new Date().toISOString(),
+    customerId: currentUser?.id || `cust-${Date.now()}`,
+    customer,
+    items: cart.map((item) => ({
+      id: item.part.id,
+      name: item.part.name,
+      partNumber: item.part.partNumber,
+      price: item.part.price,
+      quantity: item.quantity,
+      imageUrl: item.part.imageUrl,
+    })),
+    subtotal,
+    discount,
+    shippingFee,
+    total,
+    paymentMethod,
+    paymentStatus: paymentMethod === 'cod' ? 'pending' : 'paid',
+    orderStatus: 'pending',
+    transactionRef: transactionRef || (paymentMethod === 'upi' ? `UPI/${Date.now().toString().slice(-8)}` : undefined),
+    statusHistory: [
+      {
+        status: 'pending',
+        title: 'New Order Received',
+        timestamp: formattedDate,
+        description: 'Your order has been received by Sahaj Capital Automobile and awaits confirmation.',
+        done: true,
+      },
+      {
+        status: 'confirmed',
+        title: 'Order Confirmed',
+        timestamp: 'Pending confirmation',
+        description: 'Store admin will confirm and pack your genuine spare parts.',
+        done: false,
+      },
+      {
+        status: 'shipped',
+        title: 'Dispatched via Courier',
+        timestamp: 'Pending Dispatch',
+        description: 'Package will be handed over to FShip / Delhivery courier.',
+        done: false,
+      },
+      {
+        status: 'delivered',
+        title: 'Delivered',
+        timestamp: 'Expected in 2-3 business days',
+        description: 'Doorstep delivery at your address.',
+        done: false,
+      },
+    ],
+  };
+}
+
+export function buildUpdatedOrderStatusRecord(
+  existing: Order,
+  status: Order['orderStatus'],
+  courierName?: string,
+  trackingNumber?: string
+): Order {
+  const nowTime = new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const currentHistory = existing.statusHistory || [];
+  const updatedHistory = currentHistory.map((step) => {
+    if (step.status === 'confirmed' && status !== 'pending') {
+      return { ...step, done: true, timestamp: step.done ? step.timestamp : nowTime };
+    }
+    if (step.status === 'packed' && (status === 'packed' || status === 'shipped' || status === 'delivered')) {
+      return { ...step, done: true, timestamp: step.done ? step.timestamp : nowTime };
+    }
+    if (step.status === 'shipped' && (status === 'shipped' || status === 'delivered')) {
+      return {
+        ...step,
+        done: true,
+        timestamp: step.done ? step.timestamp : nowTime,
+        description: `Dispatched via ${courierName || existing.courierName || 'FShip / Delhivery'} with AWB ${trackingNumber || existing.trackingNumber || 'Pending'}.`,
+      };
+    }
+    if (step.status === 'delivered' && status === 'delivered') {
+      return { ...step, done: true, timestamp: nowTime, description: 'Package successfully delivered to customer.' };
+    }
+    return step;
+  });
+
+  return {
+    ...existing,
+    orderStatus: status,
+    courierName: courierName !== undefined ? courierName : existing.courierName,
+    trackingNumber: trackingNumber !== undefined ? trackingNumber : existing.trackingNumber,
+    statusHistory: updatedHistory,
+  };
+}
+
+// ============================================================================
+// Firestore Persistence & Full Cloud Sync Helpers
+// ============================================================================
+
+export async function persistProductDoc(
+  part: SparePart,
+  isFirebaseAdmin: boolean,
+  productCreatedAtMap: Map<string, Timestamp>
+): Promise<boolean> {
+  if (!isFirebaseAdmin) return false;
+  const path = `products/${part.id}`;
+  try {
+    const existingTs = productCreatedAtMap.get(part.id);
+    if (existingTs) {
+      const updatePayload = sanitizeProductForFirestore(part, 'update', existingTs);
+      delete updatePayload.id;
+      delete updatePayload.createdAt;
+      await updateDoc(doc(db, 'products', part.id), updatePayload);
+    } else {
+      const createPayload = sanitizeProductForFirestore(part, 'create');
+      await setDoc(doc(db, 'products', part.id), createPayload);
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
+}
+
+export async function deleteProductDoc(
+  productId: string,
+  isFirebaseAdmin: boolean,
+  productCreatedAtMap: Map<string, Timestamp>
+): Promise<boolean> {
+  if (!isFirebaseAdmin) return false;
+  const path = `products/${productId}`;
+  try {
+    await deleteDoc(doc(db, 'products', productId));
+    productCreatedAtMap.delete(productId);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    return false;
+  }
+}
+
+export async function persistOrderDoc(
+  order: Order,
+  options: {
+    firebaseUser: User | null;
+    isFirebaseAdmin: boolean;
+    orderMetaMap: Map<string, OrderDocMeta>;
+    forceCreate?: boolean;
+  }
+): Promise<{ synced: boolean; queuedLocally: boolean }> {
+  const { firebaseUser, isFirebaseAdmin, orderMetaMap, forceCreate = false } = options;
+
+  if (!firebaseUser || !firebaseUser.emailVerified) {
+    const pendingOrders = readPendingLocalOrders();
+    pendingOrders[order.id] = order;
+    writePendingLocalOrders(pendingOrders);
+    return { synced: false, queuedLocally: true };
+  }
+
+  const path = `orders/${order.id}`;
+  try {
+    const existingMeta = orderMetaMap.get(order.id);
+    if (!forceCreate && existingMeta && isFirebaseAdmin) {
+      const updatePayload = sanitizeOrderForFirestore(
+        order,
+        existingMeta.customerUid,
+        'update',
+        existingMeta.createdAt
+      );
+      delete updatePayload.id;
+      delete updatePayload.customerUid;
+      delete updatePayload.createdAt;
+      delete updatePayload.date;
+      delete updatePayload.customerId;
+      await updateDoc(doc(db, 'orders', order.id), updatePayload);
+    } else {
+      const ownerUid = existingMeta?.customerUid || firebaseUser.uid;
+      const createPayload = sanitizeOrderForFirestore(order, ownerUid, 'create');
+      await setDoc(doc(db, 'orders', order.id), createPayload);
+    }
+
+    const pendingOrders = readPendingLocalOrders();
+    if (pendingOrders[order.id]) {
+      delete pendingOrders[order.id];
+      writePendingLocalOrders(pendingOrders);
+    }
+    return { synced: true, queuedLocally: false };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return { synced: false, queuedLocally: false };
+  }
+}
+
+export async function deleteOrderDoc(
+  orderId: string,
+  isFirebaseAdmin: boolean,
+  orderMetaMap: Map<string, OrderDocMeta>
+): Promise<boolean> {
+  if (!isFirebaseAdmin) return false;
+  const path = `orders/${orderId}`;
+  try {
+    await deleteDoc(doc(db, 'orders', orderId));
+    orderMetaMap.delete(orderId);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    return false;
+  }
+}
+
+export async function persistSettingsDoc(
+  nextSettings: StoreSettings,
+  nextCategories: string[],
+  currentProducts: SparePart[],
+  isFirebaseAdmin: boolean
+): Promise<boolean> {
+  if (!isFirebaseAdmin) return false;
+  const path = 'settings/store';
+  try {
+    const mergedCats = mergeCategoriesWithProducts(nextCategories, currentProducts);
+    const payload = sanitizeSettingsForFirestore(nextSettings, mergedCats);
+    await setDoc(doc(db, 'settings', 'store'), payload);
+    writePendingLocalCategories([]);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
+}
+
+export async function syncAllLocalDataToFirestore(params: {
+  firebaseUser: User | null;
+  isFirebaseAdmin: boolean;
+  hasLoadedCloudProducts: boolean;
+  cloudProductsCount: number;
+  settings: StoreSettings;
+  effectiveCategories: string[];
+  products: SparePart[];
+  orders: Order[];
+  productCreatedAtMap: Map<string, Timestamp>;
+  orderMetaMap: Map<string, OrderDocMeta>;
+}): Promise<{
+  success: boolean;
+  syncedProducts: number;
+  syncedOrders: number;
+  error?: string;
+}> {
+  const {
+    firebaseUser,
+    isFirebaseAdmin,
+    hasLoadedCloudProducts,
+    cloudProductsCount,
+    settings,
+    effectiveCategories,
+    products,
+    orders,
+    productCreatedAtMap,
+    orderMetaMap,
+  } = params;
+
+  if (!firebaseUser || !isFirebaseAdmin) {
+    return {
+      success: false,
+      syncedProducts: 0,
+      syncedOrders: 0,
+      error: `Please sign in with Admin Google account (${BOOTSTRAPPED_ADMIN_EMAIL}) first.`,
+    };
+  }
+
+  if (!hasLoadedCloudProducts && cloudProductsCount === 0) {
+    return {
+      success: false,
+      syncedProducts: 0,
+      syncedOrders: 0,
+      error: 'Cloud catalog is still loading. Please wait 2 seconds and try again so existing products are not overwritten.',
+    };
+  }
+
+  let syncedProducts = 0;
+  let syncedOrders = 0;
+
+  try {
+    // 1. Sync Store Settings & FULL Merged Categories (including all recovered custom categories)
+    const mergedCategories = mergeCategoriesWithProducts(effectiveCategories, products);
+    await persistSettingsDoc(settings, mergedCategories, products, isFirebaseAdmin);
+
+    // 2. Apply any queued local product deletions first
+    const pending = readPendingLocalProducts();
+    for (const delId of pending.deletes) {
+      try {
+        await deleteDoc(doc(db, 'products', delId));
+        productCreatedAtMap.delete(delId);
+      } catch {
+        // ignore if already deleted in cloud
+      }
+    }
+
+    // 3. Sync All Active Products (skip un-saved demo seed items if real cloud inventory already exists)
+    const hasRealInventory = products.some((p) => !DEMO_SEED_PRODUCT_IDS.has(p.id));
+    for (const part of products) {
+      const ref = doc(db, 'products', part.id);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const ts = snap.data().createdAt as Timestamp | undefined;
+        if (ts) productCreatedAtMap.set(part.id, ts);
+        const payload = sanitizeProductForFirestore(part, 'update', ts);
+        delete payload.id;
+        delete payload.createdAt;
+        await updateDoc(ref, payload);
+        syncedProducts += 1;
+      } else if (!hasRealInventory || !DEMO_SEED_PRODUCT_IDS.has(part.id)) {
+        await setDoc(ref, sanitizeProductForFirestore(part, 'create'));
+        syncedProducts += 1;
+      }
+    }
+
+    // Clear local pending queues once successfully flushed to Firebase
+    writePendingLocalProducts({ upserts: {}, deletes: [] });
+    writePendingLocalCategories([]);
+    writePendingLocalOrders({});
+
+    // 4. Sync All Orders
+    for (const order of orders) {
+      const ref = doc(db, 'orders', order.id);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const d = snap.data();
+        const ts = d.createdAt as Timestamp | undefined;
+        const uid = String(d.customerUid || firebaseUser.uid);
+        if (ts) orderMetaMap.set(order.id, { createdAt: ts, customerUid: uid });
+        const payload = sanitizeOrderForFirestore(order, uid, 'update', ts);
+        delete payload.id;
+        delete payload.customerUid;
+        delete payload.createdAt;
+        delete payload.date;
+        delete payload.customerId;
+        await updateDoc(ref, payload);
+      } else {
+        await setDoc(ref, sanitizeOrderForFirestore(order, firebaseUser.uid, 'create'));
+      }
+      syncedOrders += 1;
+    }
+
+    return { success: true, syncedProducts, syncedOrders };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Firebase sync failed.';
+    return { success: false, syncedProducts, syncedOrders, error: msg };
+  }
+}

@@ -1,28 +1,31 @@
 import type React from 'react';
 
 /**
- * Resolves a public asset path (e.g. "/assets/aistudio/logo.png") against Vite's configured
- * BASE_URL so images load cleanly both at "/" and on GitHub Pages subpaths like
+ * Resolves any local public asset path (e.g. "assets/aistudio/logo.png" or
+ * "/assets/aistudio/logo.png") via Vite's `import.meta.env.BASE_URL` so images
+ * and media work reliably both at "/" and on GitHub Pages subpaths like
  * "/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/".
  */
 export function resolvePublicAssetUrl(path: string): string {
   if (!path) return '';
   if (/^(https?:|data:|blob:)/i.test(path)) return path;
 
-  const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const baseRaw = import.meta.env.BASE_URL || '/';
+  const baseWithSlash = baseRaw.endsWith('/') ? baseRaw : `${baseRaw}/`;
+  const baseTrimmed = baseWithSlash.replace(/\/+$/, '');
+  const cleanRel = path.replace(/^\/+/, '');
 
-  if (base && (normalizedPath === base || normalizedPath.startsWith(`${base}/`))) {
-    return normalizedPath;
+  if (baseTrimmed && (`/${cleanRel}` === baseTrimmed || `/${cleanRel}`.startsWith(`${baseTrimmed}/`))) {
+    return `/${cleanRel}`;
   }
 
-  return `${base}${normalizedPath}`;
+  return `${baseWithSlash}${cleanRel}`;
 }
 
-const DISC_BRAKE_WEBP = resolvePublicAssetUrl('/assets/aistudio/fallback_disc_brake_rotor.webp');
-const ENGINE_PISTON_WEBP = resolvePublicAssetUrl('/assets/aistudio/fallback_engine_piston.webp');
-const DRIVE_CHAIN_WEBP = resolvePublicAssetUrl('/assets/aistudio/fallback_drive_chain.webp');
-const WORKSHOP_HERO_WEBP = resolvePublicAssetUrl('/assets/aistudio/hero_motorcycle_workshop.webp');
+const DISC_BRAKE_WEBP = resolvePublicAssetUrl('assets/aistudio/fallback_disc_brake_rotor.webp');
+const ENGINE_PISTON_WEBP = resolvePublicAssetUrl('assets/aistudio/fallback_engine_piston.webp');
+const DRIVE_CHAIN_WEBP = resolvePublicAssetUrl('assets/aistudio/fallback_drive_chain.webp');
+const WORKSHOP_HERO_WEBP = resolvePublicAssetUrl('assets/aistudio/hero_motorcycle_workshop.webp');
 
 const LEGACY_LOCAL_ASSET_MAP: Record<string, string> = {
   '/src/assets/images/product_disc_brake_rotor_1792011135564.jpg': DISC_BRAKE_WEBP,
@@ -39,7 +42,7 @@ export const DEFAULT_PART_IMAGE = DISC_BRAKE_WEBP;
  * - Compressed WebP / AVIF / PNG / JPEG URLs (Cloudinary, ImgBB i.ibb.co, Amazon, Flipkart, IndiaMART)
  * - Cloudinary auto-optimization (`f_auto,q_auto`) preserved cleanly
  * - Data URLs (data:image/...) copied via "Copy image address"
- * - Local paths (/src/assets/..., /assets/...) mapped to Vite BASE_URL-aware asset URLs
+ * - Local paths (/src/assets/..., assets/..., /assets/...) mapped via import.meta.env.BASE_URL
  * - Google Images redirect links (google.com/imgres?imgurl=...)
  * - Google Drive share links (drive.google.com/file/d/... or open?id=...)
  * - Dropbox share links (?dl=0 -> ?raw=1)
@@ -51,13 +54,13 @@ export function normalizeImageUrl(rawUrl: string | undefined | null): string {
   let url = rawUrl.trim().replace(/^["']+|["']+$/g, '').trim();
   if (!url) return '';
 
-  // Map legacy /src/assets/images/... paths stored in Firestore or initial data to Vite-bundled URLs
+  // Map legacy /src/assets/images/... paths stored in Firestore or initial data to BASE_URL-aware WebP assets
   if (LEGACY_LOCAL_ASSET_MAP[url]) {
     return LEGACY_LOCAL_ASSET_MAP[url];
   }
 
-  // Allow safe local asset paths (resolved against BASE_URL for subpath hosting) and base64 data:image URIs
-  if (url.startsWith('/') && !url.startsWith('//')) {
+  // Allow safe local asset paths (resolved against BASE_URL for GitHub Pages subpath hosting)
+  if ((url.startsWith('/') && !url.startsWith('//')) || url.startsWith('assets/')) {
     return resolvePublicAssetUrl(url);
   }
   if (/^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(url)) {

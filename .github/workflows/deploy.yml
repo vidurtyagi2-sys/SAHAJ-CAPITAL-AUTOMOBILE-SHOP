@@ -32,9 +32,6 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Add SPA 404 fallback
-        run: cp dist/index.html dist/404.html
-
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 

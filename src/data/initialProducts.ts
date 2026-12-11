@@ -1,5 +1,11 @@
 import { SparePart, StoreSettings, Order, CustomerUser, CustomerAccount } from '../types';
 import { MASTER_BIKE_BRANDS } from '../utils/bikeCompatibility';
+import { resolvePublicAssetUrl } from '../utils/imageUrl';
+
+const FALLBACK_DISC_ROTOR = resolvePublicAssetUrl('assets/aistudio/fallback_disc_brake_rotor.webp');
+const FALLBACK_ENGINE_PISTON = resolvePublicAssetUrl('assets/aistudio/fallback_engine_piston.webp');
+const FALLBACK_DRIVE_CHAIN = resolvePublicAssetUrl('assets/aistudio/fallback_drive_chain.webp');
+const FALLBACK_WORKSHOP_HERO = resolvePublicAssetUrl('assets/aistudio/hero_motorcycle_workshop.webp');
 
 export const INITIAL_SETTINGS: StoreSettings = {
   storeName: "Sahaj Capital Automobile",
@@ -87,12 +93,12 @@ export const INITIAL_PRODUCTS: SparePart[] = [
     price: 3450,
     mrp: 4200,
     stock: 18,
-    imageUrl: "/assets/aistudio/fallback_disc_brake_rotor.webp",
+    imageUrl: FALLBACK_DISC_ROTOR,
     images: [
-      "/assets/aistudio/fallback_disc_brake_rotor.webp",
-      "/assets/aistudio/fallback_engine_piston.webp",
-      "/assets/aistudio/fallback_drive_chain.webp",
-      "/assets/aistudio/hero_motorcycle_workshop.webp"
+      FALLBACK_DISC_ROTOR,
+      FALLBACK_ENGINE_PISTON,
+      FALLBACK_DRIVE_CHAIN,
+      FALLBACK_WORKSHOP_HERO
     ],
     description: "High-grade carbon-stainless steel slotted disc rotor designed for extreme heat dissipation and zero brake fade. Includes gold-anodized dual-piston caliper mount and sintered ceramic brake pads.",
     specs: {
@@ -118,12 +124,12 @@ export const INITIAL_PRODUCTS: SparePart[] = [
     price: 2899,
     mrp: 3600,
     stock: 14,
-    imageUrl: "/assets/aistudio/fallback_engine_piston.webp",
+    imageUrl: FALLBACK_ENGINE_PISTON,
     images: [
-      "/assets/aistudio/fallback_engine_piston.webp",
-      "/assets/aistudio/fallback_disc_brake_rotor.webp",
-      "/assets/aistudio/fallback_drive_chain.webp",
-      "/assets/aistudio/hero_motorcycle_workshop.webp"
+      FALLBACK_ENGINE_PISTON,
+      FALLBACK_DISC_ROTOR,
+      FALLBACK_DRIVE_CHAIN,
+      FALLBACK_WORKSHOP_HERO
     ],
     description: "Precision-honed cast iron sleeve inside lightweight aluminum cooling fin cylinder block. Comes with matching forged hypereutectic piston, nitrided piston rings, gudgeon pin, and circlips for factory compression.",
     specs: {
@@ -149,12 +155,12 @@ export const INITIAL_PRODUCTS: SparePart[] = [
     price: 2450,
     mrp: 2999,
     stock: 25,
-    imageUrl: "/assets/aistudio/fallback_drive_chain.webp",
+    imageUrl: FALLBACK_DRIVE_CHAIN,
     images: [
-      "/assets/aistudio/fallback_drive_chain.webp",
-      "/assets/aistudio/fallback_disc_brake_rotor.webp",
-      "/assets/aistudio/fallback_engine_piston.webp",
-      "/assets/aistudio/hero_motorcycle_workshop.webp"
+      FALLBACK_DRIVE_CHAIN,
+      FALLBACK_DISC_ROTOR,
+      FALLBACK_ENGINE_PISTON,
+      FALLBACK_WORKSHOP_HERO
     ],
     description: "Premium gold-plated 520 pitch heavy duty roller chain with synthetic rubber O-rings for maximum lubricant retention and extended mileage up to 30,000 KM. Heat-treated 45T rear sprocket and 14T engine sprocket.",
     specs: {
@@ -180,12 +186,12 @@ export const INITIAL_PRODUCTS: SparePart[] = [
     price: 1850,
     mrp: 2400,
     stock: 20,
-    imageUrl: "/assets/aistudio/hero_motorcycle_workshop.webp",
+    imageUrl: FALLBACK_WORKSHOP_HERO,
     images: [
-      "/assets/aistudio/hero_motorcycle_workshop.webp",
-      "/assets/aistudio/fallback_disc_brake_rotor.webp",
-      "/assets/aistudio/fallback_engine_piston.webp",
-      "/assets/aistudio/fallback_drive_chain.webp"
+      FALLBACK_WORKSHOP_HERO,
+      FALLBACK_DISC_ROTOR,
+      FALLBACK_ENGINE_PISTON,
+      FALLBACK_DRIVE_CHAIN
     ],
     description: "7-inch round motorcycle full LED high/low beam projector with sharp horizontal cutoff line and daytime running light angel ring. Die-cast aluminum heatsink housing, IP67 waterproof and vibration resistant.",
     specs: {
@@ -211,12 +217,12 @@ export const INITIAL_PRODUCTS: SparePart[] = [
     price: 3890,
     mrp: 4600,
     stock: 10,
-    imageUrl: "/assets/aistudio/fallback_disc_brake_rotor.webp",
+    imageUrl: FALLBACK_DISC_ROTOR,
     images: [
-      "/assets/aistudio/fallback_disc_brake_rotor.webp",
-      "/assets/aistudio/fallback_engine_piston.webp",
-      "/assets/aistudio/fallback_drive_chain.webp",
-      "/assets/aistudio/hero_motorcycle_workshop.webp"
+      FALLBACK_DISC_ROTOR,
+      FALLBACK_ENGINE_PISTON,
+      FALLBACK_DRIVE_CHAIN,
+      FALLBACK_WORKSHOP_HERO
     ],
     description: "Complete pair of front hydraulic telescopic shock absorber legs with hard chrome inner tubes and anti-leak double lip fork oil seals. Factory filled with synthetic damping fluid for superior pothole absorption.",
     specs: {
@@ -242,12 +248,12 @@ export const INITIAL_PRODUCTS: SparePart[] = [
     price: 1999,
     mrp: 2350,
     stock: 32,
-    imageUrl: "/assets/aistudio/fallback_engine_piston.webp",
+    imageUrl: FALLBACK_ENGINE_PISTON,
     images: [
-      "/assets/aistudio/fallback_engine_piston.webp",
-      "/assets/aistudio/fallback_disc_brake_rotor.webp",
-      "/assets/aistudio/fallback_drive_chain.webp",
-      "/assets/aistudio/hero_motorcycle_workshop.webp"
+      FALLBACK_ENGINE_PISTON,
+      FALLBACK_DISC_ROTOR,
+      FALLBACK_DRIVE_CHAIN,
+      FALLBACK_WORKSHOP_HERO
     ],
     description: "100% synthetic Ester technology 4-stroke engine lubricant. Outstanding shear resistance protecting engine and gearbox. Smooth gear shifts, API SN and JASO MA2 approved for wet clutch protection.",
     specs: {
@@ -286,7 +292,7 @@ export const INITIAL_ORDERS: Order[] = [
         partNumber: "SCA-BRK-300G",
         price: 3450,
         quantity: 1,
-        imageUrl: "/assets/aistudio/fallback_disc_brake_rotor.webp"
+        imageUrl: FALLBACK_DISC_ROTOR
       },
       {
         id: "part-06",
@@ -294,7 +300,7 @@ export const INITIAL_ORDERS: Order[] = [
         partNumber: "SCA-OIL-7100",
         price: 1999,
         quantity: 1,
-        imageUrl: "/assets/aistudio/fallback_engine_piston.webp"
+        imageUrl: FALLBACK_ENGINE_PISTON
       }
     ],
     subtotal: 5449,
@@ -336,7 +342,7 @@ export const INITIAL_ORDERS: Order[] = [
         partNumber: "SCA-CHN-520G",
         price: 2450,
         quantity: 1,
-        imageUrl: "/assets/aistudio/fallback_drive_chain.webp"
+        imageUrl: FALLBACK_DRIVE_CHAIN
       }
     ],
     subtotal: 2450,
