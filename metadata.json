@@ -1,0 +1,8 @@
+{
+  "name": "Sahaj Capital Automobile - Genuine Bike Spare Parts & Admin Portal",
+  "description": "Sahaj Capital Automobile official online motorcycle spare parts store and inventory management portal. Ghaziabad UP. Genuine OEM parts for Royal Enfield, Hero, Bajaj, Yamaha, KTM, TVS and Honda.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,220 @@
+import React, { useState, useEffect } from 'react';
+import { SparePart } from '../types';
+import { useStore } from '../context/StoreContext';
+import { normalizeImageUrl } from '../utils/imageUrl';
+import {
+  getProductFitmentStatus,
+  getEffectiveCompatibleBikes,
+  formatCompactBikeName,
+  isProductUniversal,
+  getSelectedBikeFullName,
+} from '../utils/bikeCompatibility';
+import { ShoppingBag, Check, AlertCircle, Wrench, Eye, Sparkles } from 'lucide-react';
+
+interface ProductCardProps {
+  product: SparePart;
+  onSelect: (product: SparePart) => void;
+}
+
+export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) => {
+  const { addToCart, selectedBike } = useStore();
+  const [imageError, setImageError] = useState(false);
+  const [addedAnimation, setAddedAnimation] = useState(false);
+
+  const resolvedImageUrl = normalizeImageUrl(product.imageUrl);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [resolvedImageUrl]);
+
+  const discountPercent = Math.round(((product.mrp - product.price) / product.mrp) * 100);
+  const fitmentStatus = getProductFitmentStatus(product, selectedBike);
+  const universalFlag = isProductUniversal(product);
+  const bikesList = getEffectiveCompatibleBikes(product);
+  const compactBikes = bikesList.map(formatCompactBikeName).filter(Boolean);
+
+  const handleQuickAdd = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    addToCart(product, 1);
+    setAddedAnimation(true);
+    setTimeout(() => setAddedAnimation(false), 1200);
+  };
+
+  return (
+    <div
+      onClick={() => onSelect(product)}
+      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-2xl overflow-hidden transition-all duration-300 flex flex-col h-full shadow-xs hover:shadow-xl hover:shadow-red-950/10"
+    >
+      {/* Product Image Container */}
+      <div className="relative aspect-[4/3] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center p-4">
+        {!imageError && resolvedImageUrl ? (
+          <img
+            src={resolvedImageUrl}
+            alt={product.name}
+            loading="lazy"
+            decoding="async"
+            onError={() => setImageError(true)}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400">
+            <Wrench className="w-10 h-10 mb-2 opacity-50 text-slate-400" />
+            <span className="text-xs font-mono">{product.partNumber}</span>
+          </div>
+        )}
+
+        {/* Highlighted Discount badge */}
+        {discountPercent > 0 && (
+          <div className="absolute top-3 left-3 bg-red-600 text-white text-[11px] font-black px-2.5 py-1 rounded-lg shadow-md shadow-red-600/30 tracking-tight">
+            {discountPercent}% OFF
+          </div>
+        )}
+
+        {/* Top-right Fitment / Universal badge */}
+        {selectedBike ? (
+          <div className="absolute top-3 right-3 max-w-[65%]">
+            {fitmentStatus === 'exact' ? (
+              <span className="bg-emerald-600 text-white text-[10.5px] font-bold px-2 py-1 rounded-lg flex items-center gap-1 shadow-md truncate">
+                <Check className="w-3 h-3 text-white shrink-0" />
+                <span className="truncate">Fits Your Bike</span>
+              </span>
+            ) : fitmentStatus === 'universal' ? (
+              <span className="bg-emerald-600 text-white text-[10.5px] font-bold px-2 py-1 rounded-lg flex items-center gap-1 shadow-md">
+                <Check className="w-3 h-3 text-white shrink-0" />
+                <span>Universal Fit</span>
+              </span>
+            ) : (
+              <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold px-2 py-1 rounded-lg flex items-center gap-1 shadow-xs">
+                <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                <span>Not for {selectedBike.model}</span>
+              </span>
+            )}
+          </div>
+        ) : universalFlag ? (
+          <div className="absolute top-3 right-3">
+            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10.5px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1 shadow-xs">
+              <Sparkles className="w-3 h-3 text-emerald-600 shrink-0" />
+              <span>Universal Fit</span>
+            </span>
+          </div>
+        ) : null}
+
+        {/* Quick view button overlay */}
+        <div className="absolute inset-0 bg-red-950/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-[2px]">
+          <span className="bg-white text-slate-900 text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-lg border border-slate-200">
+            <Eye className="w-3.5 h-3.5 text-red-600" /> View Details
+          </span>
+        </div>
+      </div>
+
+      {/* Card Content Section */}
+      <div className="p-5 flex flex-col flex-1 justify-between gap-3">
+        <div>
+          {/* Metadata: Category & OEM Part Number */}
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1.5">
+            <span className="text-red-600 font-bold uppercase tracking-wider text-[11px]">{product.category}</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="font-mono text-[11px] text-slate-500 font-semibold">{product.partNumber}</span>
+          </div>
+
+          {/* Product Title */}
+          <h3 className="text-sm font-bold text-slate-900 line-clamp-2 leading-snug group-hover:text-red-600 transition-colors">
+            {product.name}
+          </h3>
+
+          {/* Fitment Trust Badge or Compact Compatible Summary */}
+          {selectedBike ? (
+            <div className="mt-2">
+              {fitmentStatus === 'exact' ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold max-w-full">
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="truncate">Fits Your Bike · {getSelectedBikeFullName(selectedBike)}</span>
+                </div>
+              ) : fitmentStatus === 'universal' ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Universal Fit · Fits Your Bike</span>
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>Verify fitment for {selectedBike.model}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 line-clamp-1 mt-1.5 font-medium">
+              {compactBikes.length > 0 ? (
+                <>
+                  Fits: {compactBikes.slice(0, 2).join(', ')}
+                  {compactBikes.length > 2 && ` +${compactBikes.length - 2} more`}
+                </>
+              ) : universalFlag ? (
+                <span className="text-emerald-700 font-semibold">✓ Universal Fit (Most Two-Wheelers)</span>
+              ) : (
+                <span>OEM Direct Replacement</span>
+              )}
+            </p>
+          )}
+        </div>
+
+        {/* Pricing & Cart Action Bar */}
+        <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+          <div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xl font-black text-red-600 tabular-nums tracking-tight">
+                ₹{product.price.toLocaleString('en-IN')}
+              </span>
+              {product.mrp > product.price && (
+                <span className="text-xs text-slate-400 line-through tabular-nums font-medium">
+                  ₹{product.mrp.toLocaleString('en-IN')}
+                </span>
+              )}
+            </div>
+
+            {/* Stock status indicator */}
+            <div className="text-[11px] mt-0.5 font-semibold">
+              {product.stock > 5 ? (
+                <span className="text-emerald-600 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                  In Stock ({product.stock})
+                </span>
+              ) : product.stock > 0 ? (
+                <span className="text-red-600 font-bold">Only {product.stock} left in stock!</span>
+              ) : (
+                <span className="text-slate-400">Out of Stock</span>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleQuickAdd}
+            disabled={product.stock === 0}
+            aria-label={`Add ${product.name} to cart`}
+            className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-md ${
+              addedAnimation
+                ? 'bg-emerald-600 text-white shadow-emerald-600/30'
+                : product.stock === 0
+                ? 'bg-slate-100 text-slate-400 cursor-not-allowed shadow-none'
+                : 'bg-red-600 hover:bg-red-700 text-white shadow-red-600/25 active:scale-95'
+            }`}
+          >
+            {addedAnimation ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-white" />
+                <span>Added!</span>
+              </>
+            ) : (
+              <>
+                <ShoppingBag className="w-3.5 h-3.5 text-white" />
+                <span>Add</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

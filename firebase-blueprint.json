@@ -1,0 +1,343 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Motorcycle spare part listing displayed on the storefront and managed in Admin Panel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "partNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "brand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "compatibleBikes": {
+          "type": "array",
+          "description": "Bounded list of up to 50 compatible motorcycle models."
+        },
+        "isUniversal": {
+          "type": "boolean",
+          "description": "Optional flag indicating this spare part is a universal fit across two-wheelers."
+        },
+        "price": {
+          "type": "number"
+        },
+        "mrp": {
+          "type": "number"
+        },
+        "stock": {
+          "type": "number"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "images": {
+          "type": "array",
+          "description": "Bounded list of up to 10 product photo URLs."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "specs": {
+          "type": "object"
+        },
+        "isGenuineOem": {
+          "type": "boolean"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "partNumber",
+        "category",
+        "brand",
+        "compatibleBikes",
+        "price",
+        "mrp",
+        "stock",
+        "imageUrl",
+        "images",
+        "description",
+        "specs",
+        "isGenuineOem",
+        "rating",
+        "reviewCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer spare parts order with shipping address PII, payment status, and FShip/Delhivery AWB tracking.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customer": {
+          "type": "object"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 50 ordered items."
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "discount": {
+          "type": "number"
+        },
+        "shippingFee": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["upi", "card", "netbanking", "cod"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["paid", "pending", "failed"]
+        },
+        "orderStatus": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "packed", "shipped", "delivered", "cancelled"]
+        },
+        "trackingNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "courierName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "transactionRef": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "statusHistory": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "customerUid",
+        "date",
+        "customer",
+        "items",
+        "subtotal",
+        "discount",
+        "shippingFee",
+        "total",
+        "paymentMethod",
+        "paymentStatus",
+        "orderStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Global storefront settings, UPI details, GSTIN, shipping fees, and part categories.",
+      "type": "object",
+      "properties": {
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "secondaryPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "gstin": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "upiId": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "merchantName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "freeShippingAbove": {
+          "type": "number"
+        },
+        "standardShippingFee": {
+          "type": "number"
+        },
+        "prepaidDiscountEnabled": {
+          "type": "boolean",
+          "description": "Whether instant prepaid discount is active for UPI/Card/NetBanking orders."
+        },
+        "prepaidDiscountPercent": {
+          "type": "number",
+          "description": "Instant prepaid discount percentage (0-50, default 10). Never applies to COD."
+        },
+        "announcement": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "categories": {
+          "type": "array",
+          "description": "Bounded list of up to 50 spare part categories."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "storeName",
+        "tagline",
+        "phone",
+        "whatsapp",
+        "email",
+        "address",
+        "upiId",
+        "merchantName",
+        "freeShippingAbove",
+        "standardShippingFee",
+        "announcement",
+        "categories",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized store admin record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/Product"
+      },
+      "description": "Publicly readable spare parts catalog managed exclusively by store admins."
+    },
+    "/orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/Order"
+      },
+      "description": "Customer orders containing shipping PII; isolated to the owning customer or store admin."
+    },
+    "/settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/StoreSettings"
+      },
+      "description": "Publicly readable store configuration document (store) writable only by store admins."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Store admin role registry managed exclusively by the bootstrapped store owner."
+    }
+  }
+}

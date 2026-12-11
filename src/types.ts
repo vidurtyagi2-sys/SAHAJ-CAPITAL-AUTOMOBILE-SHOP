@@ -1,0 +1,129 @@
+export interface SelectedBike {
+  brand: string;
+  model: string;
+}
+
+export interface SparePart {
+  id: string;
+  name: string;
+  partNumber: string;
+  category: string;
+  brand: string;
+  compatibleBikes: string[];
+  isUniversal?: boolean;
+  price: number;
+  mrp: number;
+  stock: number;
+  imageUrl: string;
+  images: string[]; // At least 4 images per product (Front, Angle, Packing/OEM, Accessories)
+  description: string;
+  specs: {
+    material?: string;
+    warranty?: string;
+    origin?: string;
+    placement?: string;
+    boxContents?: string;
+  };
+  isGenuineOem: boolean;
+  rating: number;
+  reviewCount: number;
+  createdAt: string;
+}
+
+export interface CustomerUser {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  password?: string;
+  street?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  bikeModel?: string;
+  joinedAt: string;
+}
+
+export interface CustomerAccount {
+  id: string;
+  email: string;
+  password: string;
+  name?: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  bikeModel?: string;
+  createdAt: string;
+}
+
+export interface CartItem {
+  part: SparePart;
+  quantity: number;
+}
+
+export interface OrderItem {
+  id: string;
+  name: string;
+  partNumber: string;
+  price: number;
+  quantity: number;
+  imageUrl: string;
+}
+
+export interface ShippingAddress {
+  fullName: string;
+  phone: string;
+  email: string;
+  street: string;
+  city: string;
+  state: string;
+  pincode: string;
+  bikeModel?: string;
+}
+
+export interface Order {
+  id: string;
+  date: string;
+  customerId?: string;
+  customer: ShippingAddress;
+  items: OrderItem[];
+  subtotal: number;
+  discount: number;
+  shippingFee: number;
+  total: number;
+  paymentMethod: 'upi' | 'card' | 'netbanking' | 'cod';
+  paymentStatus: 'paid' | 'pending' | 'failed';
+  orderStatus: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled';
+  trackingNumber?: string;
+  courierName?: string;
+  transactionRef?: string;
+  notes?: string;
+  statusHistory?: Array<{
+    status: string;
+    title: string;
+    timestamp: string;
+    description: string;
+    done: boolean;
+  }>;
+}
+
+export interface StoreSettings {
+  storeName: string;
+  tagline: string;
+  phone: string;
+  secondaryPhone?: string;
+  whatsapp: string;
+  gstin?: string;
+  email: string;
+  address: string;
+  upiId: string;
+  merchantName: string;
+  freeShippingAbove: number;
+  standardShippingFee: number;
+  prepaidDiscountEnabled?: boolean;
+  prepaidDiscountPercent?: number;
+  announcement: string;
+}

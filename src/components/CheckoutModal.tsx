@@ -1,0 +1,328 @@
+import React, { useState, useEffect } from 'react';
+import { useStore } from '../context/StoreContext';
+import { ShippingAddress, Order } from '../types';
+import { BrandLogo } from './BrandLogo';
+import { checkDelhiveryServiceability, DelhiveryServiceabilityResult } from '../utils/delhiveryApi';
+import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
+import {
+  sendOrderConfirmationWebhook,
+  normalizePhoneToE164,
+  formatPhoneForCheckoutInput,
+} from '../utils/orderWebhook';
+import { sendOrderConfirmationEmail } from '../utils/orderEmail';
+import { X } from 'lucide-react';
+import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
+import { CheckoutAddressStep } from './checkout/CheckoutAddressStep';
+import { CheckoutPaymentStep } from './checkout/CheckoutPaymentStep';
+import { CheckoutSuccessView } from './checkout/CheckoutSuccessView';
+
+interface CheckoutModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onOrderSuccess: (order: Order) => void;
+  onOpenCustomerPortal?: () => void;
+  onOpenCustomerAuth?: () => void;
+}
+
+export const CheckoutModal: React.FC<CheckoutModalProps> = ({
+  isOpen,
+  onClose,
+  onOrderSuccess,
+  onOpenCustomerPortal,
+  onOpenCustomerAuth,
+}) => {
+  const {
+    cart,
+    settings,
+    placeOrder,
+    selectedBike,
+    currentUser,
+    deliveryPincode,
+    setDeliveryPincode,
+    preferredPaymentType,
+    setPreferredPaymentType,
+    loginWithEmailPassword,
+    signupWithEmailPassword,
+  } = useStore();
+
+  const [step, setStep] = useState<'auth' | 'details' | 'payment' | 'success'>('details');
+  const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+
+  // Customer shipping form state
+  const [customer, setCustomer] = useState<ShippingAddress>({
+    fullName: currentUser?.name || '',
+    phone: currentUser?.phone ? formatPhoneForCheckoutInput(currentUser.phone) : '+91 ',
+    email: currentUser?.email || '',
+    street: currentUser?.address || '82, G NO-3, KH NO- 529, Ram Shyam Enclave',
+    city: currentUser?.city || 'Ghaziabad',
+    state: currentUser?.state || 'Uttar Pradesh',
+    pincode: currentUser?.pincode || '201009',
+    bikeModel:
+      currentUser?.bikeModel ||
+      (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350'),
+  });
+
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [pincodeCheckLoading, setPincodeCheckLoading] = useState(false);
+  const [pincodeResult, setPincodeResult] = useState<DelhiveryServiceabilityResult | null>(null);
+
+  // Payment coordination state
+  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'card' | 'netbanking' | 'cod'>('upi');
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [utrNumber, setUtrNumber] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setUtrNumber('');
+    setPaymentMethod(preferredPaymentType === 'cod' ? 'cod' : 'upi');
+    if (currentUser) {
+      setCustomer((prev) => ({
+        ...prev,
+        fullName: currentUser.name || prev.fullName,
+        phone: currentUser.phone ? formatPhoneForCheckoutInput(currentUser.phone) : prev.phone,
+        email: currentUser.email || prev.email,
+        street: currentUser.address || prev.street,
+        city: currentUser.city || prev.city,
+        state: currentUser.state || prev.state,
+        pincode: deliveryPincode || currentUser.pincode || prev.pincode,
+        bikeModel: currentUser.bikeModel || prev.bikeModel,
+      }));
+      setStep('details');
+    } else {
+      if (deliveryPincode) {
+        setCustomer((prev) => ({ ...prev, pincode: deliveryPincode }));
+      }
+      setStep('auth');
+    }
+    // Intentionally only sync when modal opens or logged-in user changes so typing/backspacing pincode is never overwritten
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, isOpen]);
+
+  if (!isOpen) return null;
+
+  const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
+  const pincodeEstimate = estimateDeliveryByPincode(
+    customer.pincode,
+    cart,
+    pincodeResult?.serviceable ? pincodeResult.isOda : undefined
+  );
+  const shippingFee =
+    subtotal === 0
+      ? 0
+      : pincodeEstimate.valid
+        ? pincodeEstimate.maxDeliveryCharge
+        : settings.standardShippingFee;
+
+  // Instant Prepaid Discount (Admin-configurable, default 10% OFF; strictly ₹0 for COD)
+  const prepaidDiscountActive = settings.prepaidDiscountEnabled !== false;
+  const prepaidPercent = Math.max(
+    0,
+    Math.min(50, typeof settings.prepaidDiscountPercent === 'number' ? settings.prepaidDiscountPercent : 10)
+  );
+  const potentialPrepaidSavings =
+    prepaidDiscountActive && prepaidPercent > 0 ? Math.round((subtotal * prepaidPercent) / 100) : 0;
+  const isPrepaidSelected = paymentMethod !== 'cod';
+  const activePrepaidDiscount = isPrepaidSelected ? potentialPrepaidSavings : 0;
+  const prepaidTotalPreview = Math.max(0, subtotal - potentialPrepaidSavings + shippingFee);
+  const codTotalPreview = Math.max(0, subtotal + shippingFee);
+  const grandTotal = Math.max(0, subtotal - activePrepaidDiscount + shippingFee);
+
+  const handleQuickCustomerLogin = () => {
+    loginWithEmailPassword('vidurtyagi2@gmail.com', 'password123');
+    setStep('details');
+  };
+
+  const validateDetails = (): boolean => {
+    const errors: Record<string, string> = {};
+    if (!customer.fullName.trim()) errors.fullName = 'Please enter your full name';
+    if (!normalizePhoneToE164(customer.phone)) {
+      errors.phone = 'Valid mobile number with +91 required (e.g. +91 9876543210)';
+    }
+    if (!customer.street.trim()) errors.street = 'Delivery address is required';
+    if (!customer.city.trim()) errors.city = 'City name is required';
+    if (!customer.pincode.trim() || customer.pincode.trim().length !== 6) {
+      errors.pincode = 'Valid 6-digit Pincode required';
+    }
+
+    setFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleCheckPincode = async (pinToCheck?: string) => {
+    const pin = (pinToCheck ?? customer.pincode).trim();
+    if (!/^\d{6}$/.test(pin)) {
+      setPincodeResult({
+        serviceable: false,
+        pincode: pin,
+        error: 'Enter a valid 6-digit Indian pincode.',
+      });
+      return;
+    }
+    setPincodeCheckLoading(true);
+    setPincodeResult(null);
+    try {
+      const res = await checkDelhiveryServiceability(pin);
+      setPincodeResult(res);
+      if (res.serviceable && res.city) {
+        setCustomer((prev) => ({
+          ...prev,
+          city: prev.city.trim() ? prev.city : res.city || prev.city,
+        }));
+      }
+    } finally {
+      setPincodeCheckLoading(false);
+    }
+  };
+
+  const handleDetailsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (validateDetails()) {
+      setStep('payment');
+    }
+  };
+
+  const handleExecutePayment = () => {
+    if (isProcessing) return;
+    const cleanUtr = utrNumber.replace(/\D/g, '').trim();
+    if (paymentMethod === 'upi' && !/^\d{12}$/.test(cleanUtr)) {
+      return;
+    }
+    setIsProcessing(true);
+
+    setTimeout(() => {
+      const normalizedPhone = normalizePhoneToE164(customer.phone) || customer.phone.trim();
+      const normalizedCustomer: ShippingAddress = {
+        ...customer,
+        phone: normalizedPhone,
+      };
+      const transactionRef = paymentMethod === 'upi' ? `UTR: ${cleanUtr}` : undefined;
+      const newOrder = placeOrder(
+        normalizedCustomer,
+        paymentMethod,
+        transactionRef,
+        shippingFee,
+        activePrepaidDiscount
+      );
+
+      setIsProcessing(false);
+      setUtrNumber('');
+      setCreatedOrder(newOrder);
+      setStep('success');
+      onOrderSuccess(newOrder);
+
+      // Automatically trigger Make.com webhook & EmailJS order confirmation email in the background
+      sendOrderConfirmationWebhook(newOrder);
+      void sendOrderConfirmationEmail(newOrder);
+    }, 1200);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+      <div className="relative w-full max-w-2xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden my-6">
+        {/* Header with Sahaj Capital Automobile Logo */}
+        <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div className="flex items-center gap-3">
+            <BrandLogo size="sm" />
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900 leading-tight">
+                {step === 'auth' && 'Customer Login for Booking'}
+                {step === 'details' && 'Step 1: Shipping & Delivery Details'}
+                {step === 'payment' && 'Step 2: Payment & Booking Confirmation'}
+                {step === 'success' && 'Booking Confirmed Successfully!'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {step === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}
+                {step === 'details' && 'Confirm your shipping address in Ghaziabad or across India'}
+                {step === 'payment' && 'Official Google Pay QR, Instant UPI or Cash on Delivery'}
+                {step === 'success' && `Order ID: ${createdOrder?.id} · Track anytime in your account`}
+              </p>
+            </div>
+          </div>
+          {step !== 'success' && (
+            <button
+              onClick={onClose}
+              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-200/60 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+
+        {/* STEP 0: CUSTOMER LOGIN */}
+        {step === 'auth' && (
+          <CheckoutAuthStep
+            onQuickCustomerLogin={handleQuickCustomerLogin}
+            loginWithEmailPassword={loginWithEmailPassword}
+            signupWithEmailPassword={signupWithEmailPassword}
+            onSuccess={() => setStep('details')}
+            onOpenCustomerAuth={onOpenCustomerAuth}
+          />
+        )}
+
+        {/* STEP 1: SHIPPING ADDRESS & PINCODE ESTIMATOR */}
+        {step === 'details' && (
+          <CheckoutAddressStep
+            currentUser={currentUser}
+            cart={cart}
+            customer={customer}
+            setCustomer={setCustomer}
+            formErrors={formErrors}
+            pincodeEstimate={pincodeEstimate}
+            pincodeCheckLoading={pincodeCheckLoading}
+            pincodeResult={pincodeResult}
+            setPincodeResult={setPincodeResult}
+            setDeliveryPincode={setDeliveryPincode}
+            onCheckPincode={handleCheckPincode}
+            paymentMethod={paymentMethod}
+            setPaymentMethod={setPaymentMethod}
+            setPreferredPaymentType={setPreferredPaymentType}
+            isPrepaidSelected={isPrepaidSelected}
+            prepaidDiscountActive={prepaidDiscountActive}
+            prepaidPercent={prepaidPercent}
+            potentialPrepaidSavings={potentialPrepaidSavings}
+            activePrepaidDiscount={activePrepaidDiscount}
+            subtotal={subtotal}
+            shippingFee={shippingFee}
+            prepaidTotalPreview={prepaidTotalPreview}
+            codTotalPreview={codTotalPreview}
+            grandTotal={grandTotal}
+            onSubmit={handleDetailsSubmit}
+            onClose={onClose}
+          />
+        )}
+
+        {/* STEP 2: PAYMENT METHOD & CONFIRMATION */}
+        {step === 'payment' && (
+          <CheckoutPaymentStep
+            customer={customer}
+            paymentMethod={paymentMethod}
+            setPaymentMethod={setPaymentMethod}
+            setPreferredPaymentType={setPreferredPaymentType}
+            utrNumber={utrNumber}
+            setUtrNumber={setUtrNumber}
+            isPrepaidSelected={isPrepaidSelected}
+            prepaidDiscountActive={prepaidDiscountActive}
+            prepaidPercent={prepaidPercent}
+            potentialPrepaidSavings={potentialPrepaidSavings}
+            activePrepaidDiscount={activePrepaidDiscount}
+            subtotal={subtotal}
+            shippingFee={shippingFee}
+            grandTotal={grandTotal}
+            isProcessing={isProcessing}
+            onBack={() => setStep('details')}
+            onExecutePayment={handleExecutePayment}
+          />
+        )}
+
+        {/* STEP 3: ORDER SUCCESS SCREEN */}
+        {step === 'success' && createdOrder && (
+          <CheckoutSuccessView
+            order={createdOrder}
+            onClose={onClose}
+            onOpenCustomerPortal={onOpenCustomerPortal}
+          />
+        )}
+      </div>
+    </div>
+  );
+};

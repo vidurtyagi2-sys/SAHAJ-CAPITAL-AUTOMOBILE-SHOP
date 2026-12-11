@@ -1,0 +1,25 @@
+# Security Specification — Sahaj Capital Automobile (Firestore Rules TDD)
+
+## 1. Data Invariants
+1. **Default-Deny Safety Net**: Every unmatched Firestore path is denied for both read and write (`allow read, write: if false`).
+2. **Product Catalog Integrity**: Only verified store admins (`isAdmin()`) may create, update, or delete `/products/{productId}`. Document IDs must match `^[a-zA-Z0-9_\-]+$` and be `<= 128` chars. Strings and arrays (`compatibleBikes <= 50`, `images <= 10`) have strict upper size bounds.
+3. **Order PII Isolation**: `/orders/{orderId}` contains customer PII (`fullName`, `phone`, `email`, `street`, `pincode`). Only the verified owning customer (`existing().customerUid == request.auth.uid`) or verified admin may read (`get` / `list`). No `get()` or `exists()` lookups occur inside `allow list`.
+4. **Order State & Ownership Integrity**:
+   - On `create`, a verified non-admin customer MUST set `customerUid == request.auth.uid`, `orderStatus in ['pending', 'confirmed']`, `createdAt == request.time`, `updatedAt == request.time`, and cannot inject ghost/shadow keys.
+   - On `update`, `id`, `customerUid`, and `createdAt` are immutable; `updatedAt == request.time`. Non-admin customers may only cancel (`orderStatus == 'cancelled'`) a non-terminal (`pending` or `confirmed`) order and may only modify `['orderStatus', 'updatedAt']`. Terminal states (`delivered`, `cancelled`) are locked except for `isAdmin()`.
+5. **Store Settings Protection**: `/settings/{settingId}` is publicly readable via single-doc `get` (only `settingId == 'store'`), `list` is denied, and writes require `isAdmin()` with strict key allowlists and bounded `categories` array (`<= 50`).
+6. **Privilege Escalation Prevention**: `/admins/{adminId}` can only be created, updated, or deleted by the bootstrapped verified owner (`vidurtyagi2@gmail.com` with `email_verified == true`). Self-assignment of admin privileges is blocked.
+
+## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
+1. **Unauthenticated Product Creation**: Anonymous client tries to create `/products/part-hack`.
+2. **Non-Admin Product Update**: Verified customer tries to alter `price` on `/products/part-1`.
+3. **Product Shadow Field Injection**: Admin sends extra ghost key `isFeaturedHack: true` on `/products/part-2`.
+4. **ID Poisoning Attack**: Client tries to create `/products/` with an invalid 200-char or symbol-injected doc ID `../evil$id`.
+5. **Order Identity Spoofing**: Verified customer `uid-A` tries to create an order with `customerUid: "uid-B"`.
+6. **Order PII Blanket Read**: Verified customer `uid-A` tries to `get` `/orders/SCA-ORD-9999` owned by `uid-B`.
+7. **Order Unfiltered List Scrape**: Verified customer `uid-A` runs unfiltered `list` on `/orders` without matching `customerUid == uid-A`.
+8. **Order Payment Status Tampering**: Verified customer `uid-A` tries to update `paymentStatus` from `'pending'` to `'paid'` on their own COD order.
+9. **Order Terminal State Mutation**: Verified customer `uid-A` tries to change `orderStatus` on an already `'delivered'` order.
+10. **Order Client Timestamp Forgery**: Customer submits a backdated `createdAt` instead of `request.time`.
+11. **Admin Email Spoofing (Unverified Email)**: Caller has token email `vidurtyagi2@gmail.com` but `email_verified: false` and attempts to write `/settings/store`.
+12. **Self-Assigned Admin Escalation**: Regular verified user tries to create `/admins/{theirUid}` with `{ role: "admin" }`.

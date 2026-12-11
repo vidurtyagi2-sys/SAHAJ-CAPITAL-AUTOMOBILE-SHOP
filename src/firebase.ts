@@ -1,0 +1,274 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getFirestore, doc, getDocFromServer, serverTimestamp, Timestamp } from 'firebase/firestore';
+import firebaseConfig from '../firebase-applet-config.json';
+import { SparePart, Order, StoreSettings } from './types';
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'vidurtyagi2@gmail.com';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// Startup Firestore connectivity validation
+export async function testConnection(): Promise<boolean> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+      return false;
+    }
+    // Permission denied on /test/connection still confirms live server reachability
+    return true;
+  }
+}
+
+testConnection();
+
+// ============================================================================
+// Defensive Payload Sanitizers (strictly synchronized with firebase-blueprint.json)
+// ============================================================================
+function clampStr(val: unknown, maxLen: number, fallback = ''): string {
+  const s = typeof val === 'string' ? val.trim() : fallback;
+  return s.slice(0, maxLen);
+}
+
+function sanitizeDocId(raw: string, prefix: string): string {
+  const cleaned = (raw || '').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  return cleaned || `${prefix}-${Date.now()}`;
+}
+
+export function sanitizeProductForFirestore(
+  part: SparePart,
+  mode: 'create' | 'update',
+  existingCreatedAt?: Timestamp
+): Record<string, unknown> {
+  const id = sanitizeDocId(part.id, 'part');
+  const bikes = (Array.isArray(part.compatibleBikes) ? part.compatibleBikes : [])
+    .map((b) => clampStr(b, 120))
+    .filter(Boolean)
+    .slice(0, 50);
+
+  const images = (Array.isArray(part.images) ? part.images : [])
+    .map((img) => clampStr(img, 1000))
+    .filter(Boolean)
+    .slice(0, 10);
+
+  const specsRaw = part.specs || {};
+  const specs: Record<string, string> = {};
+  if (specsRaw.material) specs.material = clampStr(specsRaw.material, 200);
+  if (specsRaw.warranty) specs.warranty = clampStr(specsRaw.warranty, 200);
+  if (specsRaw.origin) specs.origin = clampStr(specsRaw.origin, 100);
+  if (specsRaw.placement) specs.placement = clampStr(specsRaw.placement, 200);
+  if (specsRaw.boxContents) specs.boxContents = clampStr(specsRaw.boxContents, 200);
+
+  const base: Record<string, unknown> = {
+    id,
+    name: clampStr(part.name, 200, 'Spare Part'),
+    partNumber: clampStr(part.partNumber, 80, `OEM-${Date.now()}`),
+    category: clampStr(part.category, 80, 'Brakes'),
+    brand: clampStr(part.brand, 80, 'Sahaj OEM Genuine'),
+    compatibleBikes: bikes,
+    isUniversal: Boolean(part.isUniversal),
+    price: Math.max(0, Math.min(10000000, Number(part.price) || 0)),
+    mrp: Math.max(0, Math.min(10000000, Number(part.mrp) || 0)),
+    stock: Math.max(0, Math.min(1000000, Math.floor(Number(part.stock) || 0))),
+    imageUrl: clampStr(part.imageUrl || images[0] || '', 1000),
+    images,
+    description: clampStr(part.description, 2000),
+    specs,
+    isGenuineOem: Boolean(part.isGenuineOem),
+    rating: Math.max(0, Math.min(5, Number(part.rating) || 5)),
+    reviewCount: Math.max(0, Math.min(1000000, Math.floor(Number(part.reviewCount) || 1))),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (mode === 'create') {
+    base.createdAt = serverTimestamp();
+  } else if (existingCreatedAt) {
+    base.createdAt = existingCreatedAt;
+  }
+
+  return base;
+}
+
+export function sanitizeOrderForFirestore(
+  order: Order,
+  customerUid: string,
+  mode: 'create' | 'update',
+  existingCreatedAt?: Timestamp
+): Record<string, unknown> {
+  const id = sanitizeDocId(order.id, 'SCA-ORD');
+  const safeUid = sanitizeDocId(customerUid, 'user');
+
+  const customer: Record<string, string> = {
+    fullName: clampStr(order.customer?.fullName, 120, 'Customer'),
+    phone: clampStr(order.customer?.phone, 30, '0000000000'),
+    email: clampStr(order.customer?.email, 120),
+    street: clampStr(order.customer?.street, 300, 'India'),
+    city: clampStr(order.customer?.city, 100, 'Ghaziabad'),
+    state: clampStr(order.customer?.state, 100, 'Uttar Pradesh'),
+    pincode: clampStr(order.customer?.pincode, 12, '201009'),
+  };
+  if (order.customer?.bikeModel) {
+    customer.bikeModel = clampStr(order.customer.bikeModel, 120);
+  }
+
+  const items = (Array.isArray(order.items) && order.items.length > 0
+    ? order.items
+    : [{ id: 'item-1', name: 'Spare Part', partNumber: 'OEM', price: order.total || 0, quantity: 1, imageUrl: '' }]
+  )
+    .slice(0, 50)
+    .map((item) => ({
+      id: clampStr(item.id, 128, 'item'),
+      name: clampStr(item.name, 200, 'Spare Part'),
+      partNumber: clampStr(item.partNumber, 80, 'OEM'),
+      price: Math.max(0, Math.min(10000000, Number(item.price) || 0)),
+      quantity: Math.max(1, Math.min(1000, Math.floor(Number(item.quantity) || 1))),
+      imageUrl: clampStr(item.imageUrl, 1000),
+    }));
+
+  const paymentMethod = (['upi', 'card', 'netbanking', 'cod'] as const).includes(order.paymentMethod)
+    ? order.paymentMethod
+    : 'cod';
+  const paymentStatus = (['paid', 'pending', 'failed'] as const).includes(order.paymentStatus)
+    ? order.paymentStatus
+    : paymentMethod === 'cod'
+    ? 'pending'
+    : 'paid';
+  const orderStatus = (['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'] as const).includes(
+    order.orderStatus
+  )
+    ? order.orderStatus
+    : 'pending';
+
+  const payload: Record<string, unknown> = {
+    id,
+    customerUid: safeUid,
+    date: clampStr(order.date || new Date().toISOString(), 64),
+    customer,
+    items,
+    subtotal: Math.max(0, Math.min(10000000, Number(order.subtotal) || 0)),
+    discount: Math.max(0, Math.min(10000000, Number(order.discount) || 0)),
+    shippingFee: Math.max(0, Math.min(100000, Number(order.shippingFee) || 0)),
+    total: Math.max(0, Math.min(10000000, Number(order.total) || 0)),
+    paymentMethod,
+    paymentStatus,
+    orderStatus,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (order.customerId) payload.customerId = clampStr(order.customerId, 128);
+  if (order.trackingNumber) payload.trackingNumber = clampStr(order.trackingNumber, 80);
+  if (order.courierName) payload.courierName = clampStr(order.courierName, 100);
+  if (order.transactionRef) payload.transactionRef = clampStr(order.transactionRef, 120);
+  if (order.notes) payload.notes = clampStr(order.notes, 500);
+  if (Array.isArray(order.statusHistory) && order.statusHistory.length > 0) {
+    payload.statusHistory = order.statusHistory.slice(0, 20);
+  }
+
+  if (mode === 'create') {
+    payload.createdAt = serverTimestamp();
+  } else if (existingCreatedAt) {
+    payload.createdAt = existingCreatedAt;
+  }
+
+  return payload;
+}
+
+export function sanitizeSettingsForFirestore(
+  settings: StoreSettings,
+  categories: string[]
+): Record<string, unknown> {
+  const safeCats = (Array.isArray(categories) && categories.length > 0 ? categories : ['Brakes'])
+    .map((c) => clampStr(c, 80))
+    .filter(Boolean)
+    .slice(0, 50);
+
+  const payload: Record<string, unknown> = {
+    storeName: clampStr(settings.storeName, 150, 'Sahaj Capital Automobile'),
+    tagline: clampStr(settings.tagline, 200),
+    phone: clampStr(settings.phone, 40),
+    whatsapp: clampStr(settings.whatsapp, 40),
+    email: clampStr(settings.email, 120),
+    address: clampStr(settings.address, 400),
+    upiId: clampStr(settings.upiId, 100),
+    merchantName: clampStr(settings.merchantName, 120),
+    freeShippingAbove: Math.max(0, Math.min(1000000, Number(settings.freeShippingAbove) || 0)),
+    standardShippingFee: Math.max(0, Math.min(100000, Number(settings.standardShippingFee) || 0)),
+    prepaidDiscountEnabled: settings.prepaidDiscountEnabled !== false,
+    prepaidDiscountPercent: Math.max(
+      0,
+      Math.min(50, typeof settings.prepaidDiscountPercent === 'number' ? settings.prepaidDiscountPercent : 10)
+    ),
+    announcement: clampStr(settings.announcement, 300),
+    categories: safeCats,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (settings.gstin) {
+    payload.gstin = clampStr(settings.gstin, 32);
+  }
+  if (typeof settings.secondaryPhone === 'string' && settings.secondaryPhone.trim()) {
+    payload.secondaryPhone = clampStr(settings.secondaryPhone, 40);
+  }
+
+  return payload;
+}

@@ -1,0 +1,450 @@
+import React from 'react';
+import { Order } from '../../types';
+import { exportOrdersToExcel } from '../../utils/excelExport';
+import {
+  Truck,
+  Banknote,
+  FileSpreadsheet,
+  Clock,
+  CheckCircle2,
+  PackageCheck,
+  Search,
+  ShoppingCart,
+  Edit3,
+  Trash2,
+  Printer,
+  Tag,
+  MapPin,
+  Check,
+  Copy,
+} from 'lucide-react';
+
+interface AdminOrdersTabProps {
+  orders: Order[];
+  filteredPipelineOrders: Order[];
+  orderPipelineFilter: 'all' | 'new' | 'confirmed' | 'shipped';
+  setOrderPipelineFilter: (filter: 'all' | 'new' | 'confirmed' | 'shipped') => void;
+  orderSearchQuery: string;
+  setOrderSearchQuery: (q: string) => void;
+  newOrdersCount: number;
+  confirmedReadyCount: number;
+  shippedOrdersCount: number;
+  codOrdersCount: number;
+  copiedAwbOrderId: string | null;
+  onOpenCodReport: () => void;
+  onUpdatePaymentStatus: (orderId: string, status: Order['paymentStatus']) => void;
+  onUpdateOrderStatus: (orderId: string, status: Order['orderStatus']) => void;
+  onOpenShippingPrompt: (orderId: string, existingTracking?: string) => void;
+  onOpenEditOrder: (order: Order) => void;
+  onDeleteOrderRequest: (order: Order) => void;
+  onViewInvoice: (order: Order) => void;
+  onQuickConfirmOrder: (order: Order) => void;
+  onOpenLabelModal: (order: Order) => void;
+  onOpenTrackingModal: (order: Order) => void;
+  onCopyOrderAwb: (orderId: string, awb: string) => void;
+}
+
+export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
+  orders,
+  filteredPipelineOrders,
+  orderPipelineFilter,
+  setOrderPipelineFilter,
+  orderSearchQuery,
+  setOrderSearchQuery,
+  newOrdersCount,
+  confirmedReadyCount,
+  shippedOrdersCount,
+  codOrdersCount,
+  copiedAwbOrderId,
+  onOpenCodReport,
+  onUpdatePaymentStatus,
+  onUpdateOrderStatus,
+  onOpenShippingPrompt,
+  onOpenEditOrder,
+  onDeleteOrderRequest,
+  onViewInvoice,
+  onQuickConfirmOrder,
+  onOpenLabelModal,
+  onOpenTrackingModal,
+  onCopyOrderAwb,
+}) => {
+  return (
+    <div className="space-y-4">
+      {/* Workflow Summary Header */}
+      <div className="bg-[#141822] p-4 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <Truck className="w-4 h-4 text-red-500" />
+            <span>Orders &amp; FShip / Delhivery Dispatch Console ({orders.length})</span>
+          </h3>
+          <p className="text-xs text-slate-400">
+            New Orders → Confirm Order → Create Shipment (FShip/Delhivery) → AWB Number → Generate Label → Track Order
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenCodReport}
+            className="px-3.5 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-xs rounded-xl border border-amber-500/30 flex items-center gap-1.5 transition"
+          >
+            <Banknote className="w-4 h-4" />
+            <span>COD Report ({codOrdersCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => exportOrdersToExcel(orders)}
+            disabled={orders.length === 0}
+            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all hover:scale-[1.02] active:scale-95"
+            title="सभी ऑर्डर्स की Excel Sheet (.xlsx) डाउनलोड करें"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
+            <span>Export Orders (.xlsx)</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 4-Stage Pipeline Filter Cards + Search */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setOrderPipelineFilter('new')}
+          className={`p-3.5 rounded-xl border text-left transition ${
+            orderPipelineFilter === 'new'
+              ? 'bg-red-600/20 border-red-500 shadow-md'
+              : 'bg-[#141822] border-slate-800 hover:border-slate-700'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+            <span>1. New Orders (नए ऑर्डर)</span>
+            <Clock className="w-3.5 h-3.5 text-amber-400" />
+          </div>
+          <p className="text-2xl font-black text-white mt-1 tabular-nums">{newOrdersCount}</p>
+          <p className="text-[10px] text-amber-400 font-semibold mt-0.5">Confirm Order बाकी</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setOrderPipelineFilter('confirmed')}
+          className={`p-3.5 rounded-xl border text-left transition ${
+            orderPipelineFilter === 'confirmed'
+              ? 'bg-red-600/20 border-red-500 shadow-md'
+              : 'bg-[#141822] border-slate-800 hover:border-slate-700'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+            <span>2. Confirmed (शिपमेंट तैयार)</span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          </div>
+          <p className="text-2xl font-black text-white mt-1 tabular-nums">{confirmedReadyCount}</p>
+          <p className="text-[10px] text-emerald-400 font-semibold mt-0.5">Create Shipment करें</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setOrderPipelineFilter('shipped')}
+          className={`p-3.5 rounded-xl border text-left transition ${
+            orderPipelineFilter === 'shipped'
+              ? 'bg-red-600/20 border-red-500 shadow-md'
+              : 'bg-[#141822] border-slate-800 hover:border-slate-700'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+            <span>3. Shipped / AWB Ready</span>
+            <Truck className="w-3.5 h-3.5 text-sky-400" />
+          </div>
+          <p className="text-2xl font-black text-white mt-1 tabular-nums">{shippedOrdersCount}</p>
+          <p className="text-[10px] text-sky-400 font-semibold mt-0.5">Label Print &amp; Live Track</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setOrderPipelineFilter('all')}
+          className={`p-3.5 rounded-xl border text-left transition ${
+            orderPipelineFilter === 'all'
+              ? 'bg-red-600/20 border-red-500 shadow-md'
+              : 'bg-[#141822] border-slate-800 hover:border-slate-700'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+            <span>All Orders (सभी ऑर्डर)</span>
+            <PackageCheck className="w-3.5 h-3.5 text-slate-300" />
+          </div>
+          <p className="text-2xl font-black text-white mt-1 tabular-nums">{orders.length}</p>
+          <p className="text-[10px] text-slate-400 font-semibold mt-0.5">Online + COD Orders</p>
+        </button>
+      </div>
+
+      {/* Order Search Bar */}
+      <div className="bg-[#141822] border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={orderSearchQuery}
+            onChange={(e) => setOrderSearchQuery(e.target.value)}
+            placeholder="Search by Order ID, Customer Name, Phone, Pincode or AWB Number..."
+            className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
+          />
+        </div>
+        <span className="text-xs text-slate-400 font-semibold">
+          Showing <strong className="text-white">{filteredPipelineOrders.length}</strong> orders
+        </span>
+      </div>
+
+      <div className="space-y-4">
+        {filteredPipelineOrders.length === 0 ? (
+          <div className="p-8 text-center text-slate-400 bg-[#141822] rounded-xl border border-slate-800">
+            <ShoppingCart className="w-10 h-10 mx-auto text-slate-600 mb-2" />
+            <p className="text-sm font-bold text-white">No Orders in This Stage</p>
+            <p className="text-xs text-slate-500">
+              {orderPipelineFilter === 'all'
+                ? 'Orders placed by customers will appear here with full delivery address and payment status.'
+                : 'Switch to "All Orders" to view orders in other stages.'}
+            </p>
+          </div>
+        ) : (
+          filteredPipelineOrders.map((order) => (
+            <div key={order.id} className="bg-[#141822] border border-slate-800 rounded-xl p-5 space-y-4 shadow-md">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-amber-400 text-sm">{order.id}</span>
+                    <span className="text-xs text-slate-500">·</span>
+                    <span className="text-xs text-slate-400">
+                      {new Date(order.date).toLocaleString('en-IN')}
+                    </span>
+                    {order.orderStatus === 'pending' && (
+                      <span className="px-2 py-0.5 rounded bg-red-600/20 border border-red-500/40 text-red-300 text-[10px] font-black uppercase">
+                        NEW ORDER
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-bold text-white mt-0.5">
+                    {order.customer.fullName} ({order.customer.phone})
+                  </p>
+                </div>
+
+                {/* Status Badges & Edit/Delete */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdatePaymentStatus(
+                        order.id,
+                        order.paymentStatus === 'paid' ? 'pending' : 'paid'
+                      )
+                    }
+                    className={`text-xs px-2.5 py-1 rounded font-bold uppercase transition-colors ${
+                      order.paymentStatus === 'paid'
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                    }`}
+                    title="Click to toggle Paid/Pending"
+                  >
+                    {order.paymentStatus} ({order.paymentMethod})
+                  </button>
+
+                  <select
+                    value={order.orderStatus}
+                    onChange={(e) => {
+                      const newStat = e.target.value as Order['orderStatus'];
+                      if (newStat === 'shipped') {
+                        onOpenShippingPrompt(order.id, order.trackingNumber);
+                      } else {
+                        onUpdateOrderStatus(order.id, newStat);
+                      }
+                    }}
+                    className="bg-slate-900 border border-slate-700 text-xs font-semibold text-white rounded-lg px-2.5 py-1 focus:outline-none focus:border-amber-500"
+                  >
+                    <option value="pending">New / Pending</option>
+                    <option value="confirmed">Confirmed</option>
+                    <option value="packed">Packed</option>
+                    <option value="shipped">Shipped</option>
+                    <option value="delivered">Delivered</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenEditOrder(order)}
+                    className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm"
+                    title="Edit Complete Order Details (पूरा आर्डर एडिट करें)"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onDeleteOrderRequest(order)}
+                    className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm"
+                    title="Delete Order (आर्डर हटाएं)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                    <span>Delete</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onViewInvoice(order)}
+                    className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
+                    title="Print Tax Invoice"
+                  >
+                    <Printer className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* 1-CLICK SHIPPING WORKFLOW ACTION BAR */}
+              <div className="flex flex-wrap items-center gap-2 bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5">
+                {order.orderStatus === 'pending' && (
+                  <button
+                    type="button"
+                    onClick={() => onQuickConfirmOrder(order)}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Confirm Order (ऑर्डर कन्फर्म करें)</span>
+                  </button>
+                )}
+
+                {order.orderStatus !== 'cancelled' && order.orderStatus !== 'delivered' && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenShippingPrompt(order.id, order.trackingNumber)}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition"
+                  >
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>
+                      {order.trackingNumber
+                        ? 'Update Shipment / AWB'
+                        : 'Create Shipment (FShip / Delhivery)'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onOpenLabelModal(order)}
+                  className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>Generate Label (लेबल प्रिंट)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenTrackingModal(order)}
+                  className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  <span>Track Order (लाइव ट्रैक)</span>
+                </button>
+
+                {order.paymentMethod === 'cod' ? (
+                  <button
+                    type="button"
+                    onClick={onOpenCodReport}
+                    className="ml-auto px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-300 font-bold text-[11px] rounded-lg border border-amber-500/30 flex items-center gap-1 transition"
+                  >
+                    <Banknote className="w-3.5 h-3.5" />
+                    <span>COD (0% Off): ₹{order.total.toLocaleString('en-IN')}</span>
+                  </button>
+                ) : (
+                  <span className="ml-auto px-2.5 py-1.5 bg-emerald-950/80 text-emerald-300 font-bold text-[11px] rounded-lg border border-emerald-500/30 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>
+                      PREPAID
+                      {order.discount > 0 ? ` · -₹${order.discount.toLocaleString('en-IN')} OFF` : ''}: ₹
+                      {order.total.toLocaleString('en-IN')}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {/* Order Details & Items */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
+                  <span className="text-slate-400 font-semibold block mb-1">Shipping Destination:</span>
+                  <p className="text-white">{order.customer.street}</p>
+                  <p className="text-slate-300">
+                    {order.customer.city}, {order.customer.state} - {order.customer.pincode}
+                  </p>
+                  {order.customer.bikeModel && (
+                    <p className="text-amber-400 mt-1">Bike: {order.customer.bikeModel}</p>
+                  )}
+                </div>
+
+                <div className="md:col-span-2 p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
+                  <span className="text-slate-400 font-semibold block mb-1">Parts in Shipment:</span>
+                  <div className="space-y-1.5">
+                    {order.items.map((item, idx) => (
+                      <div key={idx} className="flex justify-between text-slate-300">
+                        <span className="truncate max-w-sm">
+                          {item.name}{' '}
+                          <span className="font-mono text-slate-500">({item.partNumber})</span>
+                        </span>
+                        <span className="tabular-nums font-bold text-white">
+                          {item.quantity}x = ₹{(item.price * item.quantity).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-2 mt-2 border-t border-slate-800 flex justify-between font-bold text-sm text-white">
+                    <span>Grand Total:</span>
+                    <span className="text-amber-400 tabular-nums">
+                      ₹{order.total.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Step 5: AWB Number Highlight Strip */}
+              {order.trackingNumber && (
+                <div className="p-2.5 bg-sky-950/40 border border-sky-500/30 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 text-sky-300">
+                  <span className="flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 shrink-0" />
+                    <span>
+                      Courier:{' '}
+                      <strong className="text-white">{order.courierName || 'FShip / Delhivery'}</strong> ·
+                      AWB Number:{' '}
+                      <strong className="font-mono text-amber-300 tracking-wide">
+                        {order.trackingNumber}
+                      </strong>
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onCopyOrderAwb(order.id, order.trackingNumber!)}
+                      className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-sky-500/40 text-sky-200 text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      {copiedAwbOrderId === order.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          <span>AWB Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy AWB</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenTrackingModal(order)}
+                      className="px-2 py-1 rounded bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-white text-[11px] font-bold"
+                    >
+                      Live Track →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+};

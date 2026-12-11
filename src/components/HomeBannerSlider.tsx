@@ -1,0 +1,167 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+
+interface BannerSlide {
+  id: number;
+  imageUrl: string;
+  alt: string;
+}
+
+const HOME_BANNERS: BannerSlide[] = [
+  {
+    id: 1,
+    imageUrl: '/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2_27cccbd1.webp',
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Genuine Engine Parts: Piston Kits, Cylinders, Clutch Assembly & Gaskets - 100% OEM Fitment Guarantee',
+  },
+  {
+    id: 2,
+    imageUrl: '/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__2__a0ea942b.webp',
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Electrical & Lighting Spares: Headlights, Batteries, CDI Units, Horns & Wiring',
+  },
+  {
+    id: 3,
+    imageUrl: '/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__1__335b9b9e.webp',
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Brakes & Suspension Spares: Disc Rotors, Brake Pads, Calipers & Shock Absorbers',
+  },
+  {
+    id: 4,
+    imageUrl: '/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__3__b0b712d9.webp',
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Drive Chain & Transmission: Heavy-Duty Sprocket Kits, Chains, Bearings & Clutch Parts',
+  },
+  {
+    id: 5,
+    imageUrl: '/assets/aistudio/Gemini_Generated_Image_y8lt96y8lt96y8lt_cb4c7d35.webp',
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Control Cables: Clutch, Accelerator, Front Brake & Speedometer Cables',
+  },
+];
+
+export const HomeBannerSlider: React.FC = () => {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+  const touchStartX = useRef<number | null>(null);
+
+  const totalSlides = HOME_BANNERS.length;
+
+  useEffect(() => {
+    if (isPaused) return;
+    const timer = setInterval(() => {
+      setCurrentIndex((prev) => (prev + 1) % totalSlides);
+    }, 3800);
+    return () => clearInterval(timer);
+  }, [isPaused, totalSlides]);
+
+  const handlePrev = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setCurrentIndex((prev) => (prev - 1 + totalSlides) % totalSlides);
+  };
+
+  const handleNext = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setCurrentIndex((prev) => (prev + 1) % totalSlides);
+  };
+
+  const handleBannerClick = () => {
+    const catalog = document.getElementById('catalog-section');
+    catalog?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX;
+    setIsPaused(true);
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current !== null) {
+      const diff = touchStartX.current - e.changedTouches[0].clientX;
+      if (Math.abs(diff) > 40) {
+        if (diff > 0) {
+          setCurrentIndex((prev) => (prev + 1) % totalSlides);
+        } else {
+          setCurrentIndex((prev) => (prev - 1 + totalSlides) % totalSlides);
+        }
+      }
+    }
+    touchStartX.current = null;
+    setIsPaused(false);
+  };
+
+  return (
+    <section
+      aria-label="Featured Spare Parts Banners"
+      className="bg-white border-b border-slate-200/80"
+    >
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-5">
+        <div
+          className="relative w-full aspect-video overflow-hidden rounded-2xl border border-slate-200 shadow-lg shadow-slate-900/10 bg-[#080b10] group cursor-pointer select-none"
+          onMouseEnter={() => setIsPaused(true)}
+          onMouseLeave={() => setIsPaused(false)}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+          onClick={handleBannerClick}
+        >
+          {/* Horizontal Sliding Track */}
+          <div
+            className="flex h-full transition-transform duration-700 ease-in-out"
+            style={{ transform: `translateX(-${currentIndex * 100}%)` }}
+          >
+            {HOME_BANNERS.map((banner, idx) => (
+              <div
+                key={banner.id}
+                className="relative w-full h-full shrink-0 overflow-hidden bg-[#080b10]"
+              >
+                <img
+                  src={banner.imageUrl}
+                  alt={banner.alt}
+                  loading={idx === 0 ? 'eager' : 'lazy'}
+                  decoding="async"
+                  fetchPriority={idx === 0 ? 'high' : 'auto'}
+                  className="w-full h-full object-cover object-center"
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Left Navigation Arrow */}
+          <button
+            type="button"
+            onClick={handlePrev}
+            aria-label="Previous banner"
+            className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-red-600 text-slate-900 hover:text-white border border-slate-200/80 shadow-lg flex items-center justify-center transition-all opacity-90 sm:opacity-0 sm:group-hover:opacity-100 active:scale-95"
+          >
+            <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" />
+          </button>
+
+          {/* Right Navigation Arrow */}
+          <button
+            type="button"
+            onClick={handleNext}
+            aria-label="Next banner"
+            className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-red-600 text-slate-900 hover:text-white border border-slate-200/80 shadow-lg flex items-center justify-center transition-all opacity-90 sm:opacity-0 sm:group-hover:opacity-100 active:scale-95"
+          >
+            <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6" />
+          </button>
+
+          {/* Bottom Slide Indicators */}
+          <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/55 backdrop-blur-xs px-3 py-1.5 rounded-full">
+            {HOME_BANNERS.map((banner, idx) => (
+              <button
+                key={banner.id}
+                type="button"
+                aria-label={`Show banner ${idx + 1}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCurrentIndex(idx);
+                }}
+                className={`h-2 rounded-full transition-all duration-300 ${
+                  currentIndex === idx
+                    ? 'w-7 bg-red-600 shadow-xs shadow-red-500/60'
+                    : 'w-2 bg-white/70 hover:bg-white'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

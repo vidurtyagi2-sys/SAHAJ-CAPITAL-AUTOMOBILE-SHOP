@@ -1,0 +1,347 @@
+import React, { useState } from 'react';
+import { useStore } from '../context/StoreContext';
+import { Order } from '../types';
+import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../utils/imageUrl';
+import { BrandLogo } from './BrandLogo';
+import {
+  X,
+  Package,
+  CheckCircle2,
+  Truck,
+  Printer,
+  Copy,
+  Check,
+  Phone,
+  User,
+  Bike,
+  LogOut,
+  ShoppingBag,
+  ExternalLink
+} from 'lucide-react';
+
+interface CustomerPortalModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onViewInvoice: (order: Order) => void;
+}
+
+export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
+  isOpen,
+  onClose,
+  onViewInvoice,
+}) => {
+  const { currentUser, logoutCustomer, orders, settings } = useStore();
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  if (!isOpen || !currentUser) return null;
+
+  // Filter orders belonging to this customer (by phone, customerId, or email)
+  const myOrders = orders.filter(
+    o =>
+      o.customerId === currentUser.id ||
+      (currentUser.phone && o.customer.phone === currentUser.phone) ||
+      (currentUser.email && o.customer.email.toLowerCase() === currentUser.email.toLowerCase())
+  );
+
+  const handleCopyTracking = (tracking: string) => {
+    navigator.clipboard.writeText(tracking);
+    setCopiedId(tracking);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+      <div className="relative w-full max-w-3xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden my-6 flex flex-col max-h-[90vh]">
+        {/* Top Header */}
+        <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <BrandLogo size="sm" />
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <span>Customer Order Tracking Portal</span>
+                <span className="text-[10px] bg-red-100 text-red-700 font-bold px-2 py-0.5 rounded border border-red-200">
+                  MY ACCOUNT
+                </span>
+              </h2>
+              <p className="text-xs text-slate-500">
+                Logged in as: <strong className="text-slate-800 font-mono">{currentUser.email}</strong> {currentUser.name ? `(${currentUser.name})` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                logoutCustomer();
+                onClose();
+              }}
+              className="px-2.5 py-1 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg border border-rose-200 flex items-center gap-1 transition-colors font-semibold"
+              title="Logout from this account"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Logout</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Customer Profile Quick Bar */}
+        <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600 shrink-0 font-medium">
+          <div className="flex items-center gap-2">
+            <User className="w-4 h-4 text-red-600 shrink-0" />
+            <span className="truncate">Email: <strong className="text-slate-900 font-mono">{currentUser.email}</strong></span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Phone className="w-4 h-4 text-red-600 shrink-0" />
+            <span>Mobile: <strong className="text-slate-900 font-mono">{currentUser.phone || '095489 84717'}</strong></span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Bike className="w-4 h-4 text-red-600 shrink-0" />
+            <span className="truncate">Bike: <strong className="text-slate-900">{currentUser.bikeModel || 'Motorcycle'}</strong></span>
+          </div>
+        </div>
+
+        {/* Orders & Status Tracking Body */}
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <Package className="w-4 h-4 text-red-600" />
+              <span>Your Bookings & Shipment Status ({myOrders.length})</span>
+            </h3>
+            <span className="text-xs text-slate-500 font-medium">All milestones update in real-time</span>
+          </div>
+
+          {myOrders.length === 0 ? (
+            <div className="py-12 text-center bg-slate-50 rounded-xl border border-slate-200 p-6 space-y-3">
+              <ShoppingBag className="w-10 h-10 text-slate-400 mx-auto" />
+              <h4 className="text-sm font-bold text-slate-900">No Orders Placed Yet</h4>
+              <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                You haven't booked any bike spare parts yet. Explore our genuine parts catalog and place your order.
+              </p>
+              <button
+                onClick={onClose}
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition-colors shadow-sm"
+              >
+                Browse Motorcycle Spare Parts
+              </button>
+            </div>
+          ) : (
+            myOrders.map(order => {
+              const statusStep =
+                order.orderStatus === 'delivered' ? 4 :
+                order.orderStatus === 'shipped' ? 3 :
+                order.orderStatus === 'packed' ? 2 : 1;
+
+              return (
+                <div
+                  key={order.id}
+                  className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs space-y-4 p-5 hover:border-red-200 transition-colors"
+                >
+                  {/* Order Top Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-red-700 font-mono font-black text-sm">{order.id}</span>
+                        <span className="text-xs text-slate-400">·</span>
+                        <span className="text-xs text-slate-500">
+                          {new Date(order.date).toLocaleDateString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Delivering to: {order.customer.street}, {order.customer.city} ({order.customer.pincode})
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                        order.paymentStatus === 'paid'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      }`}>
+                        {order.paymentStatus} ({order.paymentMethod})
+                      </span>
+
+                      <button
+                        onClick={() => onViewInvoice(order)}
+                        className="px-2.5 py-1 text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300 flex items-center gap-1 transition-colors font-medium"
+                        title="Download / Print Invoice"
+                      >
+                        <Printer className="w-3.5 h-3.5 text-slate-500" />
+                        <span className="hidden sm:inline">Tax Invoice</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Real-time Order Tracking Status Stepper */}
+                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+                      Live Delivery Milestone Progress:
+                    </span>
+
+                    {/* Progress Bar */}
+                    <div className="relative flex items-center justify-between">
+                      <div className="absolute left-0 top-1/2 -translate-y-1/2 h-1 bg-slate-200 w-full z-0" />
+                      <div
+                        className="absolute left-0 top-1/2 -translate-y-1/2 h-1 bg-red-600 transition-all duration-500 z-0"
+                        style={{
+                          width: `${((statusStep - 1) / 3) * 100}%`
+                        }}
+                      />
+
+                      {/* Milestone 1: Confirmed */}
+                      <div className="relative z-10 flex flex-col items-center">
+                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
+                          statusStep >= 1 ? 'bg-red-600 text-white shadow-xs' : 'bg-slate-200 text-slate-500'
+                        }`}>
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-800 mt-1">Booked</span>
+                      </div>
+
+                      {/* Milestone 2: Packed */}
+                      <div className="relative z-10 flex flex-col items-center">
+                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
+                          statusStep >= 2 ? 'bg-red-600 text-white shadow-xs' : 'bg-slate-200 text-slate-500'
+                        }`}>
+                          {statusStep >= 2 ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : '2'}
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-800 mt-1">Packed</span>
+                      </div>
+
+                      {/* Milestone 3: Shipped */}
+                      <div className="relative z-10 flex flex-col items-center">
+                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
+                          statusStep >= 3 ? 'bg-red-600 text-white shadow-xs' : 'bg-slate-200 text-slate-500'
+                        }`}>
+                          {statusStep >= 3 ? <Truck className="w-3.5 h-3.5" /> : '3'}
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-800 mt-1">Dispatched</span>
+                      </div>
+
+                      {/* Milestone 4: Delivered */}
+                      <div className="relative z-10 flex flex-col items-center">
+                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${
+                          statusStep >= 4 ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-200 text-slate-500'
+                        }`}>
+                          {statusStep >= 4 ? <CheckCircle2 className="w-4 h-4" /> : '4'}
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-800 mt-1">Delivered</span>
+                      </div>
+                    </div>
+
+                    {/* Milestone details breakdown */}
+                    <div className="pt-2 text-xs divide-y divide-slate-200">
+                      {order.statusHistory && order.statusHistory.length > 0 ? (
+                        order.statusHistory.map((step, idx) => (
+                          <div key={idx} className="py-2 flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-2">
+                              <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${step.done ? 'bg-emerald-600' : 'bg-slate-400'}`} />
+                              <div>
+                                <p className={`font-bold ${step.done ? 'text-slate-900' : 'text-slate-500'}`}>
+                                  {step.title}
+                                </p>
+                                <p className="text-[11px] text-slate-600">{step.description}</p>
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-slate-500 whitespace-nowrap font-mono font-medium">
+                              {step.timestamp}
+                            </span>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="py-1 text-slate-600 text-xs">
+                          Current status: <strong className="text-slate-900 capitalize">{order.orderStatus}</strong>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Courier Waybill info if shipped */}
+                    {order.trackingNumber && (
+                      <div className="p-3 bg-red-50 border border-red-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="text-slate-600">Courier Partner: <strong className="text-slate-900 font-bold">{order.courierName || 'Delhivery Surface'}</strong></span>
+                          <p className="text-red-700 font-mono font-bold mt-0.5">
+                            Waybill / Docket: {order.trackingNumber}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => handleCopyTracking(order.trackingNumber!)}
+                          className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 text-xs rounded border border-slate-300 flex items-center gap-1 transition-colors font-medium shadow-2xs"
+                        >
+                          {copiedId === order.trackingNumber ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
+                          <span>{copiedId === order.trackingNumber ? 'Copied' : 'Copy Tracking'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Ordered Parts List */}
+                  <div className="space-y-2">
+                    <span className="text-xs font-bold text-slate-800 block">Parts In This Shipment:</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {order.items.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center gap-3 p-2.5 bg-slate-50 rounded-lg border border-slate-200"
+                        >
+                          <img
+                            src={normalizeImageUrl(item.imageUrl) || DEFAULT_PART_IMAGE}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            onError={handleImageErrorFallback}
+                            className="w-10 h-10 object-contain rounded bg-white p-1 shrink-0 border border-slate-200"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="min-w-0 flex-1 text-xs">
+                            <p className="font-bold text-slate-900 truncate">{item.name}</p>
+                            <span className="text-[11px] font-mono text-slate-500">{item.partNumber}</span>
+                          </div>
+                          <div className="text-right text-xs shrink-0">
+                            <span className="text-slate-500">{item.quantity}x</span>
+                            <p className="font-black text-red-600 tabular-nums">₹{(item.price * item.quantity).toLocaleString('en-IN')}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Order Total & WhatsApp updates link */}
+                  <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                      <span className="text-slate-500 font-medium">Total Paid Amount:</span>
+                      <span className="ml-2 font-black text-sm text-red-600 tabular-nums">₹{order.total.toLocaleString('en-IN')}</span>
+                    </div>
+
+                    <a
+                      href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
+                        `Namaste Sahaj Capital Automobile, I want live tracking update for my Order ${order.id}.`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-800 font-bold"
+                    >
+                      <span>WhatsApp Order Support</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
