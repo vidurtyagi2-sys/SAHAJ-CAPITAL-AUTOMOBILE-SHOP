@@ -311,7 +311,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           Check fitment for {getSelectedBikeFullName(selectedBike)}
                         </p>
                         <p className="text-[11px] text-amber-800 font-medium">
-                          Not listed for your selected model. Review compatible vehicles below or call +91 95489 84717.
+                          Not listed for your selected model. Review compatible vehicles below or call +91 9548984717.
                         </p>
                       </div>
                     </>
@@ -367,7 +367,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       </>
                     ) : (
                       <span>
-                        ⚠️ Custom fitment check needed. Contact WhatsApp/Call (+91 95489 84717 / +91 95403 56260) for verification.
+                        ⚠️ Custom fitment check needed. Contact WhatsApp/Call (+91 9548984717) for verification.
                       </span>
                     )}
                   </div>
@@ -402,7 +402,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     })}
                     {!universalFlag && bikesList.length === 0 && (
                       <span className="text-xs text-slate-500">
-                        Contact support (+91 95489 84717) to confirm model fitment.
+                        Contact support (+91 9548984717) to confirm model fitment.
                       </span>
                     )}
                   </div>

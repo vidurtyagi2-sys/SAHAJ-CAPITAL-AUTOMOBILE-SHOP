@@ -19,8 +19,8 @@ export const GooglePayQrCard: React.FC<GooglePayQrCardProps> = ({
   const [copiedUpi, setCopiedUpi] = useState(false);
 
   const upiId = '9548984717@okbizaxis';
-  const merchantName = 'Sahaj Capital Automobile';
-  const phone = '+91 95489 84717';
+  const merchantName = 'SAHAJ CAPITAL AUTOMOBILE';
+  const phone = '+91 9548984717';
 
   // Build standard UPI URL
   // upi://pay?pa=9548984717@okbizaxis&pn=Sahaj%20Capital%20Automobile&cu=INR&am=1299

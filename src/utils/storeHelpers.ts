@@ -170,18 +170,18 @@ export function loadInitialSettings(): StoreSettings {
       const parsed = JSON.parse(saved);
       const isOldStore = !parsed.storeName || parsed.storeName.toLowerCase().includes('tyagi');
       const isOldUpi = !parsed.upiId || parsed.upiId === '9548984717@upi' || !parsed.upiId.includes('@okbizaxis');
-      const isOldEmail = !parsed.email || String(parsed.email).toLowerCase() === 'sahajcapitalautomobile@zohomail.in';
       return {
         ...INITIAL_SETTINGS,
         ...parsed,
         storeName: isOldStore ? INITIAL_SETTINGS.storeName : parsed.storeName,
         gstin: parsed.gstin || '09BJDPT6746B1Z0',
         upiId: isOldUpi ? '9548984717@okbizaxis' : parsed.upiId,
-        merchantName: 'Sahaj Capital Automobile',
+        merchantName: 'SAHAJ CAPITAL AUTOMOBILE',
         address: INITIAL_SETTINGS.address,
         phone: INITIAL_SETTINGS.phone,
-        secondaryPhone: parsed.secondaryPhone || INITIAL_SETTINGS.secondaryPhone,
-        email: isOldEmail ? INITIAL_SETTINGS.email : parsed.email,
+        secondaryPhone: '',
+        whatsapp: INITIAL_SETTINGS.whatsapp,
+        email: parsed.email ? String(parsed.email).trim() : INITIAL_SETTINGS.email,
         prepaidDiscountEnabled:
           typeof parsed.prepaidDiscountEnabled === 'boolean' ? parsed.prepaidDiscountEnabled : true,
         prepaidDiscountPercent:
@@ -374,20 +374,22 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
 
 export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string, unknown>): StoreSettings {
   const remoteEmail = String(d.email || '').trim();
-  const normalizedEmail =
-    !remoteEmail || remoteEmail.toLowerCase() === 'sahajcapitalautomobile@zohomail.in'
-      ? INITIAL_SETTINGS.email
-      : remoteEmail;
+  const normalizedEmail = remoteEmail || INITIAL_SETTINGS.email;
 
   const rawSourcePin = typeof d.fshipSourcePincode === 'string' ? d.fshipSourcePincode.replace(/\D/g, '').slice(0, 6) : '';
+
+  const remotePhone = String(d.phone || '').trim();
+  const normalizedPhone = !remotePhone || remotePhone.replace(/\D/g, '').endsWith('9548984717')
+    ? INITIAL_SETTINGS.phone
+    : remotePhone;
 
   return {
     ...prev,
     storeName: String(d.storeName || prev.storeName),
     tagline: String(d.tagline || prev.tagline),
-    phone: String(d.phone || prev.phone),
-    secondaryPhone: d.secondaryPhone ? String(d.secondaryPhone) : prev.secondaryPhone || INITIAL_SETTINGS.secondaryPhone,
-    whatsapp: String(d.whatsapp || prev.whatsapp),
+    phone: normalizedPhone,
+    secondaryPhone: '',
+    whatsapp: String(d.whatsapp || INITIAL_SETTINGS.whatsapp),
     gstin: d.gstin ? String(d.gstin) : prev.gstin,
     email: normalizedEmail,
     address: String(d.address || prev.address),

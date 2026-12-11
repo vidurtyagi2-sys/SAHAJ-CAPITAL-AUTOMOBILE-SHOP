@@ -64,7 +64,11 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
                 </span>
               </h2>
               <p className="text-xs text-slate-500">
-                Logged in as: <strong className="text-slate-800 font-mono">{currentUser.email}</strong> {currentUser.name ? `(${currentUser.name})` : ''}
+                Logged in as:{' '}
+                <strong className="text-slate-800 font-mono">
+                  {currentUser.email || currentUser.phone || currentUser.name}
+                </strong>{' '}
+                {currentUser.name && currentUser.email ? `(${currentUser.name})` : ''}
               </p>
             </div>
           </div>
@@ -94,11 +98,17 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
         <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600 shrink-0 font-medium">
           <div className="flex items-center gap-2">
             <User className="w-4 h-4 text-red-600 shrink-0" />
-            <span className="truncate">Email: <strong className="text-slate-900 font-mono">{currentUser.email}</strong></span>
+            <span className="truncate">
+              {currentUser.email ? (
+                <>Email: <strong className="text-slate-900 font-mono">{currentUser.email}</strong></>
+              ) : (
+                <>Guest: <strong className="text-slate-900">{currentUser.name}</strong></>
+              )}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <Phone className="w-4 h-4 text-red-600 shrink-0" />
-            <span>Mobile: <strong className="text-slate-900 font-mono">{currentUser.phone || '095489 84717'}</strong></span>
+            <span>Mobile: <strong className="text-slate-900 font-mono">{currentUser.phone || 'Not added'}</strong></span>
           </div>
           <div className="flex items-center gap-2">
             <Bike className="w-4 h-4 text-red-600 shrink-0" />

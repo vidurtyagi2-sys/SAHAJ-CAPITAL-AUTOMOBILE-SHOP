@@ -42,19 +42,34 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-xs">
-      {/* Top micro announcement bar */}
-      <div className="bg-gradient-to-r from-red-700 via-red-600 to-red-700 text-white px-4 py-1.5 text-xs font-semibold shadow-xs">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2 truncate">
-            <span>{settings.announcement}</span>
-          </div>
-          <div className="hidden md:flex items-center gap-4 text-xs shrink-0 text-white/95">
-            <span className="flex items-center gap-1 font-medium">
-              <Phone className="w-3.5 h-3.5 text-red-200" /> Call: {settings.phone}{settings.secondaryPhone ? ` / ${settings.secondaryPhone}` : ''}
-            </span>
-            <span className="opacity-60">·</span>
-            <span className="bg-white/20 px-2 py-0.5 rounded font-bold">Free Delivery Above ₹{settings.freeShippingAbove}</span>
-          </div>
+      {/* Top running announcement marquee bar */}
+      <div className="bg-gradient-to-r from-red-700 via-red-600 to-red-700 text-white py-1.5 text-xs font-semibold shadow-xs overflow-hidden">
+        <div className="animate-announcement-marquee items-center">
+          {[0, 1].map((halfIdx) => (
+            <div key={halfIdx} className="flex items-center shrink-0">
+              {[0, 1].map((repIdx) => (
+                <div
+                  key={`${halfIdx}-${repIdx}`}
+                  className="flex items-center gap-5 pr-8 whitespace-nowrap shrink-0"
+                >
+                  <span>{settings.announcement}</span>
+                  <span className="opacity-60">·</span>
+                  <a
+                    href={`tel:${(settings.phone || '+919548984717').replace(/\s+/g, '')}`}
+                    className="inline-flex items-center gap-1.5 font-bold text-white hover:text-amber-200 transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-red-200 shrink-0" />
+                    <span>Call: {settings.phone}</span>
+                  </a>
+                  <span className="opacity-60">·</span>
+                  <span className="bg-white/20 px-2.5 py-0.5 rounded font-bold">
+                    Free Delivery Above ₹{settings.freeShippingAbove}
+                  </span>
+                  <span className="opacity-50 pl-3">•</span>
+                </div>
+              ))}
+            </div>
+          ))}
         </div>
       </div>
 

@@ -8,19 +8,22 @@ import {
   Eye,
   EyeOff,
   User,
+  Phone,
   ArrowRight,
   KeyRound,
   CheckCircle2,
   AlertCircle,
   RotateCcw,
-  Sparkles
+  LogIn,
+  Loader2,
+  Smartphone,
 } from 'lucide-react';
 
 interface CustomerAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
-  initialMode?: 'login' | 'signup' | 'forgot';
+  initialMode?: 'login' | 'signup' | 'forgot' | 'guest';
 }
 
 export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
@@ -30,63 +33,78 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
   initialMode = 'login',
 }) => {
   const {
+    signInFirebaseWithGoogle,
+    signInFirebaseWithEmailPassword,
+    signUpFirebaseWithEmailPassword,
+    sendFirebasePasswordReset,
     loginWithEmailPassword,
     signupWithEmailPassword,
     resetCustomerPassword,
+    loginCustomer,
   } = useStore();
 
-  const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'signup' | 'forgot' | 'guest'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [name, setName] = useState('');
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  // Forgot password flow states
-  const [forgotStep, setForgotStep] = useState<'request' | 'verify' | 'new_password'>('request');
-  const [otpCode, setOtpCode] = useState('');
-  const [generatedOtp, setGeneratedOtp] = useState('7492');
-
-  // Alert message
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
 
   if (!isOpen) return null;
 
-  const resetFormState = (newMode: 'login' | 'signup' | 'forgot') => {
+  const resetFormState = (newMode: 'login' | 'signup' | 'forgot' | 'guest') => {
     setMode(newMode);
     setFeedback(null);
-    setForgotStep('request');
-    setOtpCode('');
   };
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
-
-    if (!email.trim() || !email.includes('@')) {
-      setFeedback({ type: 'error', message: 'Please enter a valid email address.' });
-      return;
-    }
-    if (!password.trim() || password.length < 4) {
-      setFeedback({ type: 'error', message: 'Password must be at least 4 characters long.' });
-      return;
-    }
-
-    const res = loginWithEmailPassword(email, password);
-    if (!res.success) {
-      setFeedback({ type: 'error', message: res.message });
-      return;
-    }
-
-    setFeedback({ type: 'success', message: 'Logged in successfully!' });
+  const finishAuth = (message: string) => {
+    setFeedback({ type: 'success', message });
     setTimeout(() => {
       onClose();
       if (onSuccess) onSuccess();
-    }, 600);
+    }, 450);
   };
 
-  const handleSignup = (e: React.FormEvent) => {
+  const handleGoogleSignIn = async () => {
+    setLoading(true);
+    setFeedback(null);
+    const res = await signInFirebaseWithGoogle();
+    setLoading(false);
+    if (!res.success) {
+      setFeedback({ type: 'error', message: res.error || 'Google Sign-In failed. Please try again.' });
+      return;
+    }
+    finishAuth('Signed in with Google successfully!');
+  };
+
+  const handleGuestMobileCheckout = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    const cleanPhone = guestPhone.replace(/\D/g, '');
+    if (!guestName.trim() || guestName.trim().length < 2) {
+      setFeedback({ type: 'error', message: 'Please enter your full name (कम से कम 2 अक्षर).' });
+      return;
+    }
+    if (cleanPhone.length < 10) {
+      setFeedback({ type: 'error', message: 'Please enter a valid 10-digit Indian mobile number.' });
+      return;
+    }
+
+    const formatted = `+91 ${cleanPhone.slice(-10)}`;
+    loginCustomer({
+      name: guestName.trim(),
+      phone: formatted,
+    });
+    finishAuth('Continuing as Guest with Mobile Checkout!');
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
@@ -94,8 +112,47 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
       setFeedback({ type: 'error', message: 'Please enter a valid email address.' });
       return;
     }
-    if (!password.trim() || password.length < 4) {
-      setFeedback({ type: 'error', message: 'Password must be at least 4 characters long.' });
+    if (!password.trim() || password.length < 6) {
+      // Allow 4+ chars if matching an older local customer account
+      if (password.trim().length < 4) {
+        setFeedback({ type: 'error', message: 'Password must be at least 6 characters long.' });
+        return;
+      }
+    }
+
+    setLoading(true);
+    // 1. Try Firebase Email/Password authentication first
+    const fbRes = await signInFirebaseWithEmailPassword(email, password);
+    if (fbRes.success) {
+      setLoading(false);
+      finishAuth('Logged in successfully!');
+      return;
+    }
+
+    // 2. Fallback to local customer accounts if Email/Password isn't enabled in Firebase Console yet
+    const localRes = loginWithEmailPassword(email, password);
+    setLoading(false);
+    if (localRes.success) {
+      finishAuth('Logged in successfully!');
+      return;
+    }
+
+    setFeedback({
+      type: 'error',
+      message: fbRes.error || localRes.message || 'Incorrect email or password.',
+    });
+  };
+
+  const handleSignup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    if (!email.trim() || !email.includes('@')) {
+      setFeedback({ type: 'error', message: 'Please enter a valid email address.' });
+      return;
+    }
+    if (!password.trim() || password.length < 6) {
+      setFeedback({ type: 'error', message: 'Password must be at least 6 characters long.' });
       return;
     }
     if (password !== confirmPassword) {
@@ -103,24 +160,31 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
       return;
     }
 
-    const res = signupWithEmailPassword(email, password, name.trim() || undefined);
-    if (!res.success) {
-      setFeedback({ type: 'error', message: res.message });
+    setLoading(true);
+    const fbRes = await signUpFirebaseWithEmailPassword(email, password, name.trim() || undefined);
+    if (fbRes.success) {
+      setLoading(false);
+      finishAuth('Account created successfully! Welcome to Sahaj Capital Automobile.');
       return;
     }
 
-    setFeedback({
-      type: 'success',
-      message: 'Account created successfully! Logging you in now...'
-    });
+    // Graceful fallback when Email/Password provider is not yet enabled in Firebase Console
+    if (fbRes.error?.toLowerCase().includes('not yet enabled')) {
+      const localRes = signupWithEmailPassword(email, password, name.trim() || undefined);
+      setLoading(false);
+      if (localRes.success) {
+        finishAuth('Account created successfully! Logging you in now...');
+        return;
+      }
+      setFeedback({ type: 'error', message: localRes.message });
+      return;
+    }
 
-    setTimeout(() => {
-      onClose();
-      if (onSuccess) onSuccess();
-    }, 800);
+    setLoading(false);
+    setFeedback({ type: 'error', message: fbRes.error || 'Unable to create account.' });
   };
 
-  const handleSendOtp = (e: React.FormEvent) => {
+  const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
@@ -129,110 +193,68 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
       return;
     }
 
-    const code = Math.floor(1000 + Math.random() * 9000).toString();
-    setGeneratedOtp(code);
-    setForgotStep('verify');
-    setFeedback({
-      type: 'success',
-      message: `Verification code sent to ${email}! Test OTP code is: ${code}`
-    });
-  };
+    setLoading(true);
+    const fbRes = await sendFirebasePasswordReset(email);
+    setLoading(false);
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
-
-    if (otpCode.trim() !== generatedOtp) {
-      setFeedback({ type: 'error', message: 'Invalid OTP code. Please enter the correct code.' });
+    if (fbRes.success) {
+      setFeedback({
+        type: 'success',
+        message: `Password reset email sent to ${email.trim()}. Please check your inbox and spam folder.`,
+      });
       return;
     }
 
-    setFeedback({ type: 'success', message: 'Code verified! Now choose a new password.' });
-    setForgotStep('new_password');
-    setPassword('');
-    setConfirmPassword('');
-  };
-
-  const handleResetSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
-
-    if (!password.trim() || password.length < 4) {
-      setFeedback({ type: 'error', message: 'New password must be at least 4 characters.' });
-      return;
-    }
-    if (password !== confirmPassword) {
-      setFeedback({ type: 'error', message: 'Passwords do not match (पासवर्ड मैच नहीं हो रहे).' });
-      return;
-    }
-
-    const res = resetCustomerPassword(email, password);
-    if (!res.success) {
-      setFeedback({ type: 'error', message: res.message });
-      return;
+    // If user only has a local account and Firebase reset is unavailable, allow direct reset guidance
+    if (password.trim().length >= 6 && password === confirmPassword) {
+      const localRes = resetCustomerPassword(email, password);
+      if (localRes.success) {
+        setFeedback({ type: 'success', message: localRes.message });
+        return;
+      }
     }
 
     setFeedback({
-      type: 'success',
-      message: 'Password successfully changed! Logging you in now...'
+      type: 'error',
+      message: fbRes.error || 'Unable to send reset link. Please try Google Sign-In or Guest Mobile Checkout.',
     });
-
-    // Auto login
-    setTimeout(() => {
-      loginWithEmailPassword(email, password);
-      onClose();
-      if (onSuccess) onSuccess();
-    }, 900);
-  };
-
-  // Quick 1-click login
-  const handleQuickDemoLogin = (demoEmail: string, demoPass: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    const res = loginWithEmailPassword(demoEmail, demoPass);
-    if (res.success) {
-      setFeedback({ type: 'success', message: `Logged in as ${demoEmail}!` });
-      setTimeout(() => {
-        onClose();
-        if (onSuccess) onSuccess();
-      }, 500);
-    }
   };
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="relative w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden my-6">
-        
         {/* Top Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <BrandLogo size="sm" />
             <div>
-              <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                <span>
-                  {mode === 'login' && 'Customer Login'}
-                  {mode === 'signup' && 'Create Customer Account'}
-                  {mode === 'forgot' && 'Reset / Forget Password'}
-                </span>
+              <h2 className="text-base font-extrabold text-slate-900">
+                {mode === 'login' && 'Customer Sign In'}
+                {mode === 'signup' && 'Create Customer Account'}
+                {mode === 'guest' && 'Guest Mobile Checkout'}
+                {mode === 'forgot' && 'Reset Password'}
               </h2>
               <p className="text-[11px] text-slate-500">
-                {mode === 'login' && 'Log in with your Email ID & Password'}
-                {mode === 'signup' && 'Sign up with only Email ID & Password'}
-                {mode === 'forgot' && 'Reset your password with your Email ID'}
+                {mode === 'login' && 'Sign in with Google, Email/Password, or Mobile'}
+                {mode === 'signup' && 'Create your account to track all bike part orders'}
+                {mode === 'guest' && 'Fast checkout using only Name & Mobile Number'}
+                {mode === 'forgot' && 'Get a password reset link on your email'}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close customer sign-in dialog"
             className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Tab Switcher (Login vs Sign Up) */}
+        {/* Mode Tabs */}
         {mode !== 'forgot' && (
-          <div className="grid grid-cols-2 p-1.5 bg-slate-100 border-b border-slate-200 text-xs font-semibold">
+          <div className="grid grid-cols-3 p-1.5 bg-slate-100 border-b border-slate-200 text-[11px] font-semibold gap-1">
             <button
               type="button"
               onClick={() => resetFormState('login')}
@@ -242,7 +264,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Log In (लॉग इन)
+              Log In
             </button>
             <button
               type="button"
@@ -253,7 +275,18 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Create Account (नया खाता बनाएं)
+              Sign Up
+            </button>
+            <button
+              type="button"
+              onClick={() => resetFormState('guest')}
+              className={`py-2 rounded-lg transition-all text-center font-bold ${
+                mode === 'guest'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Guest Mobile
             </button>
           </div>
         )}
@@ -276,14 +309,34 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
           </div>
         )}
 
+        {/* Google Sign-In Quick Button (shown on Login & Signup) */}
+        {(mode === 'login' || mode === 'signup') && (
+          <div className="px-5 sm:px-6 pt-5 pb-1">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleGoogleSignIn}
+              className="w-full py-2.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-900 font-extrabold text-xs rounded-xl shadow-2xs flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin text-red-600" /> : <LogIn className="w-4 h-4 text-red-600" />}
+              <span>Continue with Google</span>
+            </button>
+
+            <div className="relative flex items-center pt-4">
+              <div className="flex-grow border-t border-slate-200" />
+              <span className="shrink mx-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Or with Email &amp; Password
+              </span>
+              <div className="flex-grow border-t border-slate-200" />
+            </div>
+          </div>
+        )}
+
         {/* VIEW 1: CUSTOMER LOGIN */}
         {mode === 'login' && (
-          <form onSubmit={handleLogin} className="p-5 sm:p-6 space-y-4 text-xs">
-            {/* Email Field */}
+          <form onSubmit={handleLogin} className="p-5 sm:px-6 sm:pb-6 pt-3 space-y-3.5 text-xs">
             <div>
-              <label className="block text-slate-700 font-bold mb-1">
-                Email ID (ईमेल आईडी) *
-              </label>
+              <label className="block text-slate-700 font-bold mb-1">Email ID (ईमेल आईडी) *</label>
               <div className="relative">
                 <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
@@ -292,21 +345,18 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
                   required
-                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 transition-colors"
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
               </div>
             </div>
 
-            {/* Password Field */}
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-slate-700 font-bold">
-                  Password (पासवर्ड) *
-                </label>
+                <label className="text-slate-700 font-bold">Password (पासवर्ड) *</label>
                 <button
                   type="button"
                   onClick={() => resetFormState('forgot')}
-                  className="text-red-600 hover:text-red-700 hover:underline font-bold text-[11px] transition-colors"
+                  className="text-red-600 hover:text-red-700 hover:underline font-bold text-[11px]"
                 >
                   Forgot Password?
                 </button>
@@ -319,36 +369,37 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
                   required
-                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 transition-colors"
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-800"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
-            {/* Submit Button */}
             <button
               type="submit"
-              className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 active:scale-[0.99]"
+              disabled={loading}
+              className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20"
             >
-              <span>Log In & Continue</span>
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              <span>Log In &amp; Continue</span>
               <ArrowRight className="w-4 h-4" />
             </button>
 
-            {/* Switch to Signup */}
             <div className="text-center pt-2 border-t border-slate-200 text-[11px] text-slate-500">
-              New to Sahaj Capital Automobile?{' '}
+              Don&apos;t want an account?{' '}
               <button
                 type="button"
-                onClick={() => resetFormState('signup')}
-                className="text-red-600 hover:text-red-700 font-bold ml-1 hover:underline"
+                onClick={() => resetFormState('guest')}
+                className="text-emerald-700 hover:text-emerald-800 font-bold hover:underline"
               >
-                Create Account with Email & Password →
+                Continue with Guest Mobile Checkout →
               </button>
             </div>
           </form>
@@ -356,17 +407,23 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
 
         {/* VIEW 2: CREATE ACCOUNT */}
         {mode === 'signup' && (
-          <form onSubmit={handleSignup} className="p-5 sm:p-6 space-y-4 text-xs">
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-900 flex items-center gap-2 font-medium">
-              <Sparkles className="w-4 h-4 text-red-600 shrink-0" />
-              <span>Khali Email ID aur Password create karke turant account banayein aur parts order karein!</span>
+          <form onSubmit={handleSignup} className="p-5 sm:px-6 sm:pb-6 pt-3 space-y-3.5 text-xs">
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Full Name (नाम)</label>
+              <div className="relative">
+                <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600"
+                />
+              </div>
             </div>
 
-            {/* Email Field */}
             <div>
-              <label className="block text-slate-700 font-bold mb-1">
-                Email ID (ईमेल आईडी) *
-              </label>
+              <label className="block text-slate-700 font-bold mb-1">Email ID (ईमेल आईडी) *</label>
               <div className="relative">
                 <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
@@ -375,26 +432,23 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
                   required
-                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 transition-colors"
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
               </div>
             </div>
 
-            {/* Create Password */}
             <div>
-              <label className="block text-slate-700 font-bold mb-1">
-                Create Password (नया पासवर्ड बनाएं) *
-              </label>
+              <label className="block text-slate-700 font-bold mb-1">Create Password *</label>
               <div className="relative">
                 <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min 4 characters password"
+                  placeholder="Minimum 6 characters"
                   required
-                  minLength={4}
-                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 transition-colors"
+                  minLength={6}
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
                 <button
                   type="button"
@@ -406,11 +460,8 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
               </div>
             </div>
 
-            {/* Confirm Password */}
             <div>
-              <label className="block text-slate-700 font-bold mb-1">
-                Confirm Password (पासवर्ड दोबारा दर्ज करें) *
-              </label>
+              <label className="block text-slate-700 font-bold mb-1">Confirm Password *</label>
               <div className="relative">
                 <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
@@ -419,8 +470,8 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
                   required
-                  minLength={4}
-                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 transition-colors"
+                  minLength={6}
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
                 <button
                   type="button"
@@ -432,195 +483,101 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
               </div>
             </div>
 
-            {/* Optional Name */}
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              <span>Create Account &amp; Continue</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+        )}
+
+        {/* VIEW 3: GUEST MOBILE CHECKOUT */}
+        {mode === 'guest' && (
+          <form onSubmit={handleGuestMobileCheckout} className="p-5 sm:p-6 space-y-4 text-xs">
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 flex items-start gap-2 font-medium">
+              <Smartphone className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>
+                Order motorcycle spare parts quickly with just your <strong>Name &amp; Mobile Number</strong> — no password required!
+              </span>
+            </div>
+
             <div>
-              <label className="block text-slate-600 font-medium mb-1">
-                Full Name / नाम <span className="text-[10px] text-slate-400">(Optional / ऐच्छिक)</span>
-              </label>
+              <label className="block text-slate-700 font-bold mb-1">Full Name (आपका नाम) *</label>
               <div className="relative">
                 <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Rahul Sharma / Vidur Tyagi"
-                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-none focus:border-red-600 transition-colors"
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="e.g. Rajesh Kumar"
+                  required
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                 />
               </div>
             </div>
 
-            {/* Submit Button */}
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Mobile / WhatsApp Number *</label>
+              <div className="relative">
+                <Phone className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="tel"
+                  value={guestPhone}
+                  onChange={(e) => setGuestPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  required
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                />
+              </div>
+            </div>
+
             <button
               type="submit"
-              className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 active:scale-[0.99]"
+              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20"
             >
-              <span>Create Account & Log In</span>
+              <span>Continue as Guest</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-
-            {/* Switch to Login */}
-            <div className="text-center pt-2 border-t border-slate-200 text-[11px] text-slate-500">
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => resetFormState('login')}
-                className="text-red-600 hover:text-red-700 font-bold ml-1 hover:underline"
-              >
-                Log In (लॉगिन करें) →
-              </button>
-            </div>
           </form>
         )}
 
-        {/* VIEW 3: FORGET PASSWORD FLOW */}
+        {/* VIEW 4: FORGOT PASSWORD */}
         {mode === 'forgot' && (
-          <div className="p-5 sm:p-6 space-y-4 text-xs">
+          <form onSubmit={handleForgotSubmit} className="p-5 sm:p-6 space-y-4 text-xs">
             <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-900 text-[11px] font-medium">
               <KeyRound className="w-4 h-4 text-red-600 shrink-0" />
-              <span>Password Recovery: Enter your registered email to reset your password.</span>
+              <span>Enter your registered email address to receive a Firebase password reset link.</span>
             </div>
 
-            {/* STEP 1: Enter Email & Request OTP */}
-            {forgotStep === 'request' && (
-              <form onSubmit={handleSendOtp} className="space-y-4">
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1">
-                    Registered Email ID (रजिस्टर्ड ईमेल आईडी) *
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. vidurtyagi2@gmail.com"
-                      required
-                      className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600"
-                    />
-                  </div>
-                </div>
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Registered Email ID *</label>
+              <div className="relative">
+                <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  required
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600"
+                />
+              </div>
+            </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow"
-                >
-                  <span>Send Verification Code (OTP भेजें)</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
-            )}
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-black text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              <span>Send Password Reset Email</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
 
-            {/* STEP 2: Enter Verification Code */}
-            {forgotStep === 'verify' && (
-              <form onSubmit={handleVerifyOtp} className="space-y-4">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-slate-700 font-bold">
-                      Enter 4-Digit OTP Code *
-                    </label>
-                    <span className="text-[10px] bg-red-50 text-red-700 px-2 py-0.5 rounded font-mono font-bold border border-red-200">
-                      Test OTP: {generatedOtp}
-                    </span>
-                  </div>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="text"
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value)}
-                      placeholder={`Enter code (e.g. ${generatedOtp})`}
-                      maxLength={6}
-                      required
-                      className="w-full bg-white border border-slate-300 text-slate-900 font-mono text-center tracking-widest text-base rounded-xl py-2 focus:outline-none focus:border-red-600"
-                    />
-                  </div>
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    We sent a verification code to <span className="text-slate-900 font-mono font-bold">{email}</span>. You can click &apos;Auto-fill&apos; or type the code.
-                  </p>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setOtpCode(generatedOtp)}
-                    className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl border border-slate-300"
-                  >
-                    Auto-Fill Code ({generatedOtp})
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow"
-                  >
-                    Verify & Continue
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* STEP 3: Enter New Password */}
-            {forgotStep === 'new_password' && (
-              <form onSubmit={handleResetSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1">
-                    New Password (नया पासवर्ड) *
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter new password (min 4 chars)"
-                      required
-                      minLength={4}
-                      className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-800"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1">
-                    Confirm New Password (नया पासवर्ड दोबारा लिखें) *
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Confirm new password"
-                      required
-                      minLength={4}
-                      className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-800"
-                    >
-                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Update Password & Log In</span>
-                </button>
-              </form>
-            )}
-
-            {/* Back to Login Link */}
             <div className="text-center pt-2 border-t border-slate-200 text-[11px]">
               <button
                 type="button"
@@ -628,33 +585,11 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                 className="text-slate-500 hover:text-slate-900 font-semibold flex items-center justify-center gap-1 mx-auto"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Back to Login (लॉगिन पर वापस जाएं)</span>
+                <span>Back to Sign In</span>
               </button>
             </div>
-          </div>
+          </form>
         )}
-
-        {/* 1-Click Demo Accounts for Easy Testing */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 text-center">
-          <p className="text-[11px] text-slate-500 mb-2 font-semibold">⚡ 1-Click Fast Customer Login for Testing:</p>
-          <div className="flex flex-wrap gap-2 justify-center">
-            <button
-              type="button"
-              onClick={() => handleQuickDemoLogin('vidurtyagi2@gmail.com', 'password123')}
-              className="px-2.5 py-1.5 bg-white hover:bg-red-50 text-red-700 rounded-lg text-[10px] border border-red-200 font-mono font-bold transition-colors shadow-2xs"
-            >
-              🔑 vidurtyagi2@gmail.com
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickDemoLogin('rahul@customer.in', 'password123')}
-              className="px-2.5 py-1.5 bg-white hover:bg-red-50 text-red-700 rounded-lg text-[10px] border border-red-200 font-mono font-bold transition-colors shadow-2xs"
-            >
-              🔑 rahul@customer.in
-            </button>
-          </div>
-        </div>
-
       </div>
     </div>
   );

@@ -32,7 +32,9 @@ service cloud.firestore {
 
     // Bootstrapped owner admin (zero DB reads - safe for list rules)
     function isBootstrappedAdmin() {
-      return isVerifiedSignedIn() && request.auth.token.email == 'vidurtyagi2@gmail.com';
+      return isVerifiedSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'vidurtyagi2@gmail.com';
     }
 
     // Full admin check for single-document operations (never used inside allow list)

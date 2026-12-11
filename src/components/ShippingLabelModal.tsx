@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Order, StoreSettings } from '../types';
 import { X, Printer, Truck, Package, CheckCircle2, Copy, Check, ExternalLink, Loader2 } from 'lucide-react';
 import { fetchCourierShippingLabel } from '../utils/delhiveryApi';
+import { BUSINESS_DETAILS } from '../data/policiesData';
 
 interface ShippingLabelModalProps {
   order: Order;
@@ -296,7 +297,11 @@ export const ShippingLabelModal: React.FC<ShippingLabelModalProps> = ({
               </p>
               <p>{settings.address}</p>
               <p className="mt-0.5 font-semibold text-slate-900">
-                GSTIN: <span className="font-mono">{settings.gstin || '09BJDPT6746B1Z0'}</span> · Support: {settings.phone}{settings.secondaryPhone ? ` / ${settings.secondaryPhone}` : ''}
+                GSTIN: <span className="font-mono">{settings.gstin || BUSINESS_DETAILS.gstin}</span> · Phone:{' '}
+                {settings.phone?.trim() || BUSINESS_DETAILS.supportPhone}
+              </p>
+              <p className="mt-0.5 text-slate-700">
+                Email: {settings.email?.trim() || BUSINESS_DETAILS.primaryEmail} · Support: {BUSINESS_DETAILS.supportEmail}
               </p>
             </div>
           </div>

@@ -9,7 +9,17 @@ import {
   limit,
   Timestamp,
 } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updateProfile,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   SparePart,
   SelectedBike,
@@ -36,6 +46,7 @@ import {
   FIREBASE_PROJECT_ID,
   FIREBASE_DATABASE_ID,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  isAuthorizedAdminEmail,
   OperationType,
   handleFirestoreError,
   testConnection,
@@ -110,6 +121,18 @@ interface StoreContextType {
   setPreferredPaymentType: (mode: 'prepaid' | 'cod') => void;
   firebaseState: FirebaseCloudState;
   signInFirebaseWithGoogle: () => Promise<{ success: boolean; error?: string }>;
+  signInFirebaseWithEmailPassword: (
+    email: string,
+    password: string
+  ) => Promise<{ success: boolean; needsEmailVerification?: boolean; error?: string }>;
+  signUpFirebaseWithEmailPassword: (
+    email: string,
+    password: string,
+    name?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  sendFirebasePasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
+  resendFirebaseVerificationEmail: () => Promise<{ success: boolean; error?: string }>;
+  refreshFirebaseAuthUser: () => Promise<{ isAdmin: boolean; emailVerified: boolean }>;
   signOutFirebase: () => Promise<void>;
   syncLocalDataToFirebase: () => Promise<{
     success: boolean;
@@ -189,7 +212,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     safeReadLocalJson('sahaj_customer_accounts', INITIAL_ACCOUNTS)
   );
   const [currentUser, setCurrentUser] = useState<CustomerUser | null>(() =>
-    safeReadLocalJson('sahaj_current_customer', INITIAL_CUSTOMER)
+    safeReadLocalJson<CustomerUser | null>('sahaj_current_customer', null)
   );
   const [cart, setCart] = useState<CartItem[]>(() => safeReadLocalJson('sahaj_moto_cart', []));
   const [wishlist, setWishlist] = useState<string[]>(() => safeReadLocalJson('sahaj_moto_wishlist', []));
@@ -322,7 +345,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
 
-      if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+      if (isAuthorizedAdminEmail(user.email)) {
         setIsFirebaseAdmin(true);
         setFirebaseAuthReady(true);
         return;
@@ -438,7 +461,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const path = 'orders';
-    const isBootstrapped = firebaseUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const isBootstrapped = isAuthorizedAdminEmail(firebaseUser.email);
     const ordersQuery = isBootstrapped
       ? query(collection(db, path), limit(500))
       : query(collection(db, path), where('customerUid', '==', firebaseUser.uid), limit(200));
@@ -526,6 +549,56 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void persistSettingsToFirestore(settings, effectiveCategories);
   }, [isFirebaseAdmin, settingsSynced, recoveredCategoriesCount, effectiveCategories]);
 
+  const syncFirebaseUserToCustomer = (user: User) => {
+    const email = (user.email || '').trim().toLowerCase();
+    const fallbackName =
+      user.displayName?.trim() ||
+      (email ? email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()) : 'Customer');
+    setCurrentUser((prev) => ({
+      id: user.uid,
+      name: prev && prev.email?.toLowerCase() === email && prev.name ? prev.name : fallbackName,
+      phone: prev && prev.email?.toLowerCase() === email ? prev.phone || '' : '',
+      email: email || prev?.email || '',
+      street: prev && prev.email?.toLowerCase() === email ? prev.street : undefined,
+      address: prev && prev.email?.toLowerCase() === email ? prev.address : undefined,
+      city: prev && prev.email?.toLowerCase() === email ? prev.city : 'Ghaziabad',
+      state: prev && prev.email?.toLowerCase() === email ? prev.state : 'Uttar Pradesh',
+      pincode: prev && prev.email?.toLowerCase() === email ? prev.pincode : deliveryPincode || '',
+      bikeModel:
+        prev && prev.email?.toLowerCase() === email
+          ? prev.bikeModel
+          : selectedBike
+          ? `${selectedBike.brand} ${selectedBike.model}`
+          : undefined,
+      joinedAt: prev?.joinedAt || new Date().toISOString(),
+    }));
+  };
+
+  const mapFirebaseAuthError = (err: unknown, fallback: string): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+    switch (code) {
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'Incorrect email or password. Please verify your credentials or use Google Sign-In.';
+      case 'auth/email-already-in-use':
+        return 'An account with this email already exists. Please log in or use Google Sign-In.';
+      case 'auth/weak-password':
+        return 'Password must be at least 6 characters long.';
+      case 'auth/invalid-email':
+        return 'Please enter a valid email address.';
+      case 'auth/too-many-requests':
+        return 'Too many attempts. Please wait a moment and try again.';
+      case 'auth/operation-not-allowed':
+        return 'Email/Password sign-in is not yet enabled in Firebase Authentication Console. Use Google Sign-In or enable Email/Password under Firebase Console > Authentication > Sign-in method.';
+      case 'auth/popup-closed-by-user':
+        return 'Sign-in popup was closed before completing.';
+      default:
+        return err instanceof Error ? err.message : fallback;
+    }
+  };
+
   const signInFirebaseWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
     setAuthError(null);
     try {
@@ -534,15 +607,114 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAuthError('Please use a verified Google account.');
         return { success: false, error: 'Google account email is not verified.' };
       }
+      syncFirebaseUserToCustomer(result.user);
       return { success: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+      const msg = mapFirebaseAuthError(err, 'Google Sign-In failed.');
       setAuthError(msg);
       return { success: false, error: msg };
     }
   };
 
+  const signInFirebaseWithEmailPassword = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; needsEmailVerification?: boolean; error?: string }> => {
+    setAuthError(null);
+    try {
+      const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+      syncFirebaseUserToCustomer(result.user);
+      if (!result.user.emailVerified) {
+        return {
+          success: true,
+          needsEmailVerification: true,
+        };
+      }
+      return { success: true, needsEmailVerification: false };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err, 'Email/Password Sign-In failed.');
+      setAuthError(msg);
+      return { success: false, error: msg };
+    }
+  };
+
+  const signUpFirebaseWithEmailPassword = async (
+    email: string,
+    password: string,
+    name?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    setAuthError(null);
+    try {
+      const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (name?.trim()) {
+        await updateProfile(result.user, { displayName: name.trim() }).catch(() => {
+          // non-blocking profile update
+        });
+      }
+      await sendEmailVerification(result.user).catch(() => {
+        // non-blocking verification email
+      });
+      syncFirebaseUserToCustomer(result.user);
+      return { success: true };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err, 'Unable to create Firebase account.');
+      setAuthError(msg);
+      return { success: false, error: msg };
+    }
+  };
+
+  const sendFirebasePasswordReset = async (email: string): Promise<{ success: boolean; error?: string }> => {
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      return { success: true };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err, 'Unable to send password reset email.');
+      return { success: false, error: msg };
+    }
+  };
+
+  const resendFirebaseVerificationEmail = async (): Promise<{ success: boolean; error?: string }> => {
+    if (!auth.currentUser) {
+      return { success: false, error: 'Please sign in first.' };
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: mapFirebaseAuthError(err, 'Could not send verification email.') };
+    }
+  };
+
+  const refreshFirebaseAuthUser = async (): Promise<{ isAdmin: boolean; emailVerified: boolean }> => {
+    if (!auth.currentUser) {
+      setIsFirebaseAdmin(false);
+      return { isAdmin: false, emailVerified: false };
+    }
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const user = auth.currentUser;
+      setFirebaseUser(user);
+      if (!user.emailVerified) {
+        setIsFirebaseAdmin(false);
+        return { isAdmin: false, emailVerified: false };
+      }
+      if (isAuthorizedAdminEmail(user.email)) {
+        setIsFirebaseAdmin(true);
+        return { isAdmin: true, emailVerified: true };
+      }
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+      const allowed = adminSnap.exists();
+      setIsFirebaseAdmin(allowed);
+      return { isAdmin: allowed, emailVerified: true };
+    } catch {
+      return { isAdmin: false, emailVerified: Boolean(auth.currentUser?.emailVerified) };
+    }
+  };
+
   const signOutFirebase = async () => {
+    setAdminMode(false);
     await signOut(auth);
   };
 
@@ -601,11 +773,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       email: cleanEmail,
       password: cleanPass,
       name: defaultName,
-      phone: '095489 84717',
-      address: '82 ,G NO-3, KH NO- 529,Ram Shyam Enclave Chipiyana Buzurg',
-      city: 'Ghaziabad',
-      state: 'Uttar Pradesh',
-      pincode: '201009',
+      phone: '',
+      address: '',
+      city: '',
+      state: '',
+      pincode: deliveryPincode || '',
       bikeModel: selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350',
       createdAt: new Date().toISOString(),
     };
@@ -656,14 +828,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const user: CustomerUser = {
       id: found.id,
       name: found.name || found.email.split('@')[0],
-      phone: found.phone || '095489 84717',
+      phone: found.phone || '',
       email: found.email,
       password: found.password,
       street: found.address,
       address: found.address,
-      city: found.city || 'Ghaziabad',
-      state: found.state || 'Uttar Pradesh',
-      pincode: found.pincode || '201009',
+      city: found.city || '',
+      state: found.state || '',
+      pincode: found.pincode || '',
       bikeModel: found.bikeModel || (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350'),
       joinedAt: found.createdAt,
     };
@@ -698,11 +870,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       email: cleanEmail,
       password: cleanPass,
       name: cleanEmail.split('@')[0],
-      phone: '095489 84717',
-      address: '82 ,G NO-3, KH NO- 529,Ram Shyam Enclave Chipiyana Buzurg',
-      city: 'Ghaziabad',
-      state: 'Uttar Pradesh',
-      pincode: '201009',
+      phone: '',
+      address: '',
+      city: '',
+      state: '',
+      pincode: '',
       bikeModel: selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350',
       createdAt: new Date().toISOString(),
     };
@@ -720,15 +892,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     pincode?: string;
     bikeModel?: string;
   }): CustomerUser => {
+    const cleanPhone = data.phone.replace(/\D/g, '').slice(-10) || data.phone.trim();
     const user: CustomerUser = {
-      id: `cust-${Date.now()}`,
-      name: data.name,
-      phone: data.phone,
-      email: data.email || `${data.phone}@sahajcustomer.in`,
+      id: `guest-${cleanPhone || Date.now()}`,
+      name: data.name.trim(),
+      phone: data.phone.trim(),
+      email: data.email?.trim() || '',
+      street: data.street,
       address: data.street,
-      city: data.city || 'Ghaziabad',
-      state: data.state || 'Uttar Pradesh',
-      pincode: data.pincode || '201009',
+      city: data.city || '',
+      state: data.state || '',
+      pincode: data.pincode || deliveryPincode || '',
       bikeModel: data.bikeModel || (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350'),
       joinedAt: new Date().toISOString(),
     };
@@ -736,7 +910,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return user;
   };
 
-  const logoutCustomer = () => setCurrentUser(null);
+  const logoutCustomer = () => {
+    setCurrentUser(null);
+    if (firebaseUser && !adminMode) {
+      void signOut(auth).catch(() => {
+        // ignore sign-out error
+      });
+    }
+  };
   const updateCustomerProfile = (data: Partial<CustomerUser>) => {
     setCurrentUser((prev) => (prev ? { ...prev, ...data } : null));
   };
@@ -1113,6 +1294,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setPreferredPaymentType,
         firebaseState,
         signInFirebaseWithGoogle,
+        signInFirebaseWithEmailPassword,
+        signUpFirebaseWithEmailPassword,
+        sendFirebasePasswordReset,
+        resendFirebaseVerificationEmail,
+        refreshFirebaseAuthUser,
         signOutFirebase,
         syncLocalDataToFirebase,
         setAdminMode,

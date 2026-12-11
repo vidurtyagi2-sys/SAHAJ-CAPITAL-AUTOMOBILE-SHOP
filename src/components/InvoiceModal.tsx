@@ -1,6 +1,7 @@
 import React from 'react';
 import { Order, StoreSettings } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { BUSINESS_DETAILS } from '../data/policiesData';
 import { X, Printer } from 'lucide-react';
 
 interface InvoiceModalProps {
@@ -11,6 +12,13 @@ interface InvoiceModalProps {
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onClose }) => {
   if (!order) return null;
+
+  const displayPhone = (settings.phone || '').trim() || BUSINESS_DETAILS.supportPhone;
+  const primaryEmail = (settings.email || '').trim() || BUSINESS_DETAILS.primaryEmail;
+  const secondaryEmail =
+    primaryEmail.toLowerCase() === BUSINESS_DETAILS.supportEmail.toLowerCase()
+      ? BUSINESS_DETAILS.primaryEmail
+      : BUSINESS_DETAILS.supportEmail;
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
@@ -53,9 +61,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
               </div>
               <p className="text-slate-600 max-w-sm leading-relaxed">{settings.address}</p>
               <p className="text-slate-600 mt-1">
-                Phone: <strong>{settings.phone}{settings.secondaryPhone ? ` / ${settings.secondaryPhone}` : ''}</strong> · Email: {settings.email}
+                Phone / WhatsApp: <strong>{displayPhone}</strong>
               </p>
-              <p className="font-mono text-slate-800 font-bold mt-0.5">GSTIN: {settings.gstin || '09BJDPT6746B1Z0'}</p>
+              <p className="text-slate-600 mt-0.5">
+                Email: <strong>{primaryEmail}</strong> · Support: {secondaryEmail}
+              </p>
+              <p className="font-mono text-slate-800 font-bold mt-0.5">GSTIN: {settings.gstin || BUSINESS_DETAILS.gstin}</p>
             </div>
 
             <div className="text-right">

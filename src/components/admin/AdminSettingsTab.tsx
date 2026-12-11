@@ -491,7 +491,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 Official Google Pay Merchant Standee &amp; QR Card
               </span>
               <span className="text-[11px] text-slate-400">
-                SAHAJ CAPITAL AUTOMOBILE (+91 95489 84717 · 9548984717@okbizaxis)
+                SAHAJ CAPITAL AUTOMOBILE (+91 9548984717 · 9548984717@okbizaxis)
               </span>
             </div>
             <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 text-[10px] font-bold rounded-md border border-emerald-500/30">
@@ -504,23 +504,13 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-slate-300 font-semibold mb-1">Primary Contact Phone</label>
             <input
               type="text"
               value={settings.phone}
               onChange={(e) => updateSettings({ phone: e.target.value })}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500"
-            />
-          </div>
-          <div>
-            <label className="block text-slate-300 font-semibold mb-1">2nd Contact Phone</label>
-            <input
-              type="text"
-              value={settings.secondaryPhone || ''}
-              onChange={(e) => updateSettings({ secondaryPhone: e.target.value })}
-              placeholder="9540356260"
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -541,7 +531,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             type="email"
             value={settings.email}
             onChange={(e) => updateSettings({ email: e.target.value })}
-            placeholder="sahajcapitalautomobileindia@gmail.com"
+            placeholder="sahajcapitalautomobile@zohomail.in"
             className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500"
           />
         </div>

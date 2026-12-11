@@ -19,6 +19,7 @@ import { Footer } from './components/Footer';
 import { PoliciesModal } from './components/PoliciesModal';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { SparePart, Order } from './types';
+import { PolicyTab } from './data/policiesData';
 import { ShoppingBag, ArrowUp } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
 
@@ -33,7 +34,7 @@ function StorefrontApp() {
   const [isCustomerAuthOpen, setIsCustomerAuthOpen] = useState(false);
   const [isCustomerPortalOpen, setIsCustomerPortalOpen] = useState(false);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
-  const [policiesModalTab, setPoliciesModalTab] = useState<'shipping' | 'returns' | null>(null);
+  const [policiesModalTab, setPoliciesModalTab] = useState<PolicyTab | null>(null);
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -94,13 +95,9 @@ function StorefrontApp() {
       <ProductDetailModal
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
-        onOpenCheckoutWithItem={(part, qty) => {
+        onOpenCheckoutWithItem={() => {
           setSelectedProduct(null);
-          if (!currentUser) {
-            setIsCustomerAuthOpen(true);
-          } else {
-            setIsCheckoutOpen(true);
-          }
+          setIsCheckoutOpen(true);
         }}
       />
 
@@ -109,11 +106,8 @@ function StorefrontApp() {
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         onProceedToCheckout={() => {
-          if (!currentUser) {
-            setIsCustomerAuthOpen(true);
-          } else {
-            setIsCheckoutOpen(true);
-          }
+          setIsCartOpen(false);
+          setIsCheckoutOpen(true);
         }}
       />
 

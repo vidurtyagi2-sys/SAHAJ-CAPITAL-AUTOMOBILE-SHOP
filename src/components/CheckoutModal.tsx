@@ -41,6 +41,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setDeliveryPincode,
     preferredPaymentType,
     setPreferredPaymentType,
+    signInFirebaseWithGoogle,
+    signInFirebaseWithEmailPassword,
+    signUpFirebaseWithEmailPassword,
+    loginCustomer,
     loginWithEmailPassword,
     signupWithEmailPassword,
   } = useStore();
@@ -53,10 +57,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     fullName: currentUser?.name || '',
     phone: currentUser?.phone ? formatPhoneForCheckoutInput(currentUser.phone) : '+91 ',
     email: currentUser?.email || '',
-    street: currentUser?.address || '82, G NO-3, KH NO- 529, Ram Shyam Enclave',
-    city: currentUser?.city || 'Ghaziabad',
+    street: currentUser?.address || '',
+    city: currentUser?.city || '',
     state: currentUser?.state || 'Uttar Pradesh',
-    pincode: currentUser?.pincode || '201009',
+    pincode: currentUser?.pincode || deliveryPincode || '',
     bikeModel:
       currentUser?.bikeModel ||
       (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350'),
@@ -156,9 +160,37 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const codTotalPreview = Math.max(0, subtotal + shippingFee);
   const grandTotal = Math.max(0, subtotal - activePrepaidDiscount + shippingFee);
 
-  const handleQuickCustomerLogin = () => {
-    loginWithEmailPassword('vidurtyagi2@gmail.com', 'password123');
-    setStep('details');
+  const handleCheckoutGuestMobileLogin = (guestName: string, guestPhone: string) => {
+    loginCustomer({ name: guestName, phone: guestPhone });
+    setCustomer((prev) => ({
+      ...prev,
+      fullName: guestName,
+      phone: formatPhoneForCheckoutInput(guestPhone),
+    }));
+  };
+
+  const handleCheckoutEmailLogin = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const fbRes = await signInFirebaseWithEmailPassword(email, password);
+    if (fbRes.success) return { success: true, message: 'Logged in successfully!' };
+    const localRes = loginWithEmailPassword(email, password);
+    if (localRes.success) return localRes;
+    return { success: false, message: fbRes.error || localRes.message };
+  };
+
+  const handleCheckoutEmailSignup = async (
+    email: string,
+    password: string,
+    name?: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const fbRes = await signUpFirebaseWithEmailPassword(email, password, name);
+    if (fbRes.success) return { success: true, message: 'Account created!' };
+    if (fbRes.error?.toLowerCase().includes('not yet enabled')) {
+      return signupWithEmailPassword(email, password, name);
+    }
+    return { success: false, message: fbRes.error || 'Unable to create account.' };
   };
 
   const validateDetails = (): boolean => {
@@ -358,12 +390,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           )}
         </div>
 
-        {/* STEP 0: CUSTOMER LOGIN */}
+        {/* STEP 0: CUSTOMER LOGIN / GUEST MOBILE CHECKOUT */}
         {step === 'auth' && (
           <CheckoutAuthStep
-            onQuickCustomerLogin={handleQuickCustomerLogin}
-            loginWithEmailPassword={loginWithEmailPassword}
-            signupWithEmailPassword={signupWithEmailPassword}
+            onGoogleLogin={signInFirebaseWithGoogle}
+            onGuestMobileLogin={handleCheckoutGuestMobileLogin}
+            onEmailLogin={handleCheckoutEmailLogin}
+            onEmailSignup={handleCheckoutEmailSignup}
             onSuccess={() => setStep('details')}
             onOpenCustomerAuth={onOpenCustomerAuth}
           />
