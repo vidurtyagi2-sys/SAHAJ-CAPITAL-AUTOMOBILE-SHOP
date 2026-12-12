@@ -388,12 +388,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           config: {
             display: {
               blocks: {
-                upi_only: {
-                  name: 'Pay via UPI',
-                  instruments: [{ method: 'upi' }],
+                allowed_methods: {
+                  name: 'Pay Online (UPI, Cards, Netbanking & Wallets)',
+                  instruments: [
+                    { method: 'upi' },
+                    { method: 'card' },
+                    { method: 'netbanking' },
+                    { method: 'wallet' },
+                  ],
                 },
               },
-              sequence: ['block.upi_only'],
+              hide: [
+                { method: 'emi' },
+                { method: 'paylater' },
+              ],
+              sequence: ['block.allowed_methods'],
               preferences: {
                 show_default_blocks: false,
               },

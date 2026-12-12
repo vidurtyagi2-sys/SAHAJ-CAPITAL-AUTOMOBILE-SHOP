@@ -82,7 +82,10 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
     enabledTabs.push({
       id: 'razorpay',
       label: 'Online Payment',
-      sublabel: prepaidDiscountActive && prepaidPercent > 0 ? `Razorpay UPI · ${prepaidPercent}% OFF` : 'Pay via UPI',
+      sublabel:
+        prepaidDiscountActive && prepaidPercent > 0
+          ? `UPI, Cards & More · ${prepaidPercent}% OFF`
+          : 'UPI, Cards, Netbanking & Wallets',
       isPrepaid: true,
     });
   }
@@ -324,7 +327,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-700 leading-relaxed">
-            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> securely via UPI (Google Pay, PhonePe, Paytm, BHIM &amp; all UPI apps) using Razorpay Checkout.
+            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> securely via UPI (Google Pay, PhonePe, Paytm, BHIM), Debit/Credit Cards, Netbanking, or Wallets using Razorpay Checkout.
           </p>
           {!hasRazorpayKey && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950 flex items-start gap-2">
