@@ -98,7 +98,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     pickupLocation: 'Sahaj Capital Automobile',
   });
   const [delhiveryStatusLoading, setDelhiveryStatusLoading] = useState(true);
-  const [testPincode, setTestPincode] = useState('201009');
+  const [testPincode, setTestPincode] = useState('201016');
   const [testPincodeLoading, setTestPincodeLoading] = useState(false);
   const [testPincodeResult, setTestPincodeResult] = useState<DelhiveryServiceabilityResult | null>(null);
   const [serverAdminToken, setServerAdminToken] = useState<string | null>(null);
@@ -237,7 +237,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         ? await checkFshipPincodeServiceability(clean, {
             env: settings.fshipEnv || 'staging',
             clientKey: fshipApiSignature,
-            sourcePincode: settings.fshipSourcePincode || '201009',
+            sourcePincode: settings.fshipSourcePincode || '201016',
           })
         : await checkDelhiveryServiceability(clean);
       setTestPincodeResult(res);

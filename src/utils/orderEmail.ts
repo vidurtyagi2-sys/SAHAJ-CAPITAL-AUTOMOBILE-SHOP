@@ -1,5 +1,6 @@
 import emailjs, { EmailJSResponseStatus } from '@emailjs/browser';
 import { Order } from '../types';
+import { BUSINESS_DETAILS } from '../data/policiesData';
 
 export const EMAILJS_SERVICE_ID =
   (import.meta.env.VITE_EMAILJS_SERVICE_ID as string | undefined)?.trim() || 'service_7e4m0on';
@@ -57,6 +58,15 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
   const formattedShipping = `Rs.${order.shippingFee.toLocaleString('en-IN')}`;
   const formattedTotal = `Rs.${order.total.toLocaleString('en-IN')}`;
 
+  const gstBillingAddress =
+    order.gstBillingAddress || BUSINESS_DETAILS.registeredAddress;
+  const pickupAddress =
+    order.pickupAddress ||
+    `${BUSINESS_DETAILS.warehouseAddress} (Pincode: ${BUSINESS_DETAILS.pickupPincode})`;
+  const rtoAddress =
+    order.rtoAddress ||
+    `${BUSINESS_DETAILS.rtoAddress} (Pincode: ${BUSINESS_DETAILS.pickupPincode})`;
+
   const templateParams = {
     to_email: toEmail,
     email: toEmail,
@@ -80,6 +90,15 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     delivery_address: deliveryAddress,
     address: deliveryAddress,
     store_name: 'Sahaj Capital Automobile',
+    store_phone: `${BUSINESS_DETAILS.supportPhone} (${BUSINESS_DETAILS.localPhone})`,
+    gstin: BUSINESS_DETAILS.gstin,
+    gst_billing_address: gstBillingAddress,
+    gstBillingAddress,
+    pickup_address: pickupAddress,
+    pickupAddress,
+    rto_address: rtoAddress,
+    rtoAddress,
+    pickup_pincode: BUSINESS_DETAILS.pickupPincode,
   };
 
   try {

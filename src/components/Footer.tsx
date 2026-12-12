@@ -40,6 +40,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
       : BUSINESS_DETAILS.supportEmail;
 
   const registeredAddress = settings.address?.trim() || BUSINESS_DETAILS.registeredAddress;
+  const warehouseAddress = settings.warehouseAddress?.trim() || BUSINESS_DETAILS.warehouseAddress;
   const gstin = settings.gstin?.trim() || BUSINESS_DETAILS.gstin;
   const rawWa = (settings.whatsapp || '').replace(/\D/g, '');
   const whatsappDigits = rawWa.length >= 10 ? rawWa : BUSINESS_DETAILS.whatsappDigits;
@@ -81,7 +82,16 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
             <ul className="space-y-2 text-slate-300 text-[11px]">
               <li className="flex items-start gap-2">
                 <MapPin className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                <span className="leading-relaxed">{registeredAddress}</span>
+                <div className="space-y-1 leading-relaxed">
+                  <p>
+                    <span className="text-slate-400 font-semibold">Registered GST Billing Address: </span>
+                    <span>{registeredAddress}</span>
+                  </p>
+                  <p>
+                    <span className="text-slate-400 font-semibold">Warehouse / Pickup &amp; RTO: </span>
+                    <span>{warehouseAddress}</span>
+                  </p>
+                </div>
               </li>
               <li className="flex items-start gap-2">
                 <Phone className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
@@ -93,6 +103,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
                   >
                     {supportPhone}
                   </a>
+                  <span className="text-slate-400"> ({BUSINESS_DETAILS.localPhone})</span>
                 </span>
               </li>
               <li className="flex items-start gap-2">

@@ -52,19 +52,19 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="relative w-full max-w-2xl bg-[#141822] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden my-6 animate-in fade-in zoom-in-95">
-        <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-gradient-to-r from-sky-950/40 via-slate-900 to-amber-950/30">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400">
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+      <div className="relative w-full max-w-2xl max-h-[92dvh] bg-[#141822] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in-95">
+        <div className="shrink-0 p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between gap-3 bg-gradient-to-r from-sky-950/40 via-slate-900 to-amber-950/30">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400 shrink-0">
               <Edit3 className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2 flex-wrap">
                 <span>Edit Complete Order Details (आर्डर एडिट करें)</span>
                 <span className="text-amber-400 font-mono text-xs">{order.id}</span>
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
                 ग्राहक की जानकारी, पता, पेमेंट व डिलीवरी स्थिति बदलें
               </p>
             </div>
@@ -72,13 +72,14 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+            aria-label="Close edit order modal"
+            className="shrink-0 p-2 bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white rounded-xl transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-4 text-xs">
           {/* Customer Info Section */}
           <div className="space-y-3 p-4 rounded-xl bg-slate-900/60 border border-slate-800">
             <h4 className="font-bold text-xs uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
@@ -203,7 +204,8 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
                   }
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500"
                 >
-                  <option value="paid">Paid (भुगतान प्राप्त)</option>
+                  <option value="Paid">Paid (भुगतान प्राप्त)</option>
+                  <option value="paid">paid (Legacy)</option>
                   <option value="pending">Pending (लंबित)</option>
                 </select>
               </div>
@@ -217,8 +219,10 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
                       paymentMethod: e.target.value as Order['paymentMethod'],
                     }))
                   }
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500 uppercase"
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500"
                 >
+                  <option value="Online (Razorpay)">Online (Razorpay)</option>
+                  <option value="razorpay">Razorpay</option>
                   <option value="upi">UPI (GPay / PhonePe / Paytm)</option>
                   <option value="cod">Cash on Delivery (COD)</option>
                   <option value="card">Debit / Credit Card</option>

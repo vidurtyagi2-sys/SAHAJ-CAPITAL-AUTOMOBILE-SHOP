@@ -1,4 +1,5 @@
 import { Order } from '../types';
+import { BUSINESS_DETAILS } from '../data/policiesData';
 
 export const DEFAULT_MAKE_WEBHOOK_URL =
   'https://hook.eu1.make.com/igoo943i0yc629xfi7r67rasefgb24o3';
@@ -14,6 +15,11 @@ export interface OrderWebhookPayload {
   orderNumber: string;
   itemName: string;
   orderAmount: string;
+  gstBillingAddress: string;
+  pickupAddress: string;
+  rtoAddress: string;
+  pickupPincode: string;
+  storePhone: string;
 }
 
 const dispatchedOrderNumbers = new Set<string>();
@@ -100,6 +106,18 @@ export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | nu
     return null;
   }
 
+  const gstBillingAddress = sanitizeSmsText(
+    order.gstBillingAddress || BUSINESS_DETAILS.registeredAddress
+  );
+  const pickupAddress = sanitizeSmsText(
+    order.pickupAddress ||
+      `${BUSINESS_DETAILS.warehouseAddress}, Pincode: ${BUSINESS_DETAILS.pickupPincode}`
+  );
+  const rtoAddress = sanitizeSmsText(
+    order.rtoAddress ||
+      `${BUSINESS_DETAILS.rtoAddress}, Pincode: ${BUSINESS_DETAILS.pickupPincode}`
+  );
+
   return {
     customerName,
     customerPhone,
@@ -107,6 +125,11 @@ export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | nu
     orderNumber,
     itemName,
     orderAmount,
+    gstBillingAddress,
+    pickupAddress,
+    rtoAddress,
+    pickupPincode: BUSINESS_DETAILS.pickupPincode,
+    storePhone: BUSINESS_DETAILS.supportPhone,
   };
 }
 

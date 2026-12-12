@@ -356,18 +356,18 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             </div>
             <div>
               <label className="block text-slate-300 font-semibold text-[11px] mb-1">
-                Source / Pickup Pincode
+                Pickup / RTO Pincode (Warehouse Origin)
               </label>
               <input
                 type="text"
                 maxLength={6}
-                value={settings.fshipSourcePincode || '201009'}
+                value={settings.fshipSourcePincode || '201016'}
                 onChange={(e) =>
                   updateSettings({
                     fshipSourcePincode: e.target.value.replace(/\D/g, '').slice(0, 6),
                   })
                 }
-                placeholder="201009"
+                placeholder="201016"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono text-xs focus:outline-none focus:border-red-500"
               />
             </div>
@@ -391,7 +391,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               </span>
             </div>
             <span className="text-[10px] text-slate-400 font-mono">
-              Origin: {settings.fshipSourcePincode || '201009'}
+              Pickup/RTO Origin: {settings.fshipSourcePincode || '201016'}
             </span>
           </div>
 
@@ -406,7 +406,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 maxLength={6}
                 value={testPincode}
                 onChange={(e) => setTestPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="Enter 6-digit pincode (e.g. 201009)"
+                placeholder="Enter 6-digit pincode (e.g. 201016)"
                 className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono text-xs focus:outline-none focus:border-red-500"
               />
               <button
@@ -491,7 +491,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 Official Google Pay Merchant Standee &amp; QR Card
               </span>
               <span className="text-[11px] text-slate-400">
-                SAHAJ CAPITAL AUTOMOBILE (+91 9548984717 · 9548984717@okbizaxis)
+                SAHAJ CAPITAL AUTOMOBILE (+91 95489 84717 / 095489 84717 · 9548984717@okbizaxis)
               </span>
             </div>
             <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 text-[10px] font-bold rounded-md border border-emerald-500/30">
@@ -671,16 +671,83 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
           </div>
         </div>
 
-        <div>
-          <label className="block text-slate-300 font-semibold mb-1">
-            Physical Store &amp; Workshop Address
-          </label>
-          <textarea
-            rows={3}
-            value={settings.address}
-            onChange={(e) => updateSettings({ address: e.target.value })}
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500"
-          />
+        <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-4">
+          <div>
+            <span className="text-amber-400 font-extrabold text-xs uppercase tracking-wider block">
+              Store Addresses: Registered GST Billing vs. Warehouse / Pickup &amp; RTO
+            </span>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Tax Invoices &amp; legal headers show the Registered GST Billing Address (201009), while courier pickup, shipping calculation &amp; RTO returns use the Warehouse Address (201016).
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-slate-200 font-semibold mb-1">
+              Registered GST Billing Address (Tax Invoices, Receipts &amp; Footer)
+            </label>
+            <textarea
+              rows={2}
+              value={settings.address}
+              onChange={(e) => updateSettings({ address: e.target.value })}
+              placeholder="82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009"
+              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-emerald-300 font-semibold mb-1">
+              Warehouse / Pickup Address (Courier Dispatch &amp; Shipping Origin)
+            </label>
+            <textarea
+              rows={2}
+              value={
+                settings.warehouseAddress ??
+                'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016'
+              }
+              onChange={(e) => updateSettings({ warehouseAddress: e.target.value })}
+              placeholder="Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016"
+              className="w-full bg-slate-900 border border-emerald-500/40 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-emerald-400"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-sky-300 font-semibold mb-1">
+                RTO (Return to Origin) Address
+              </label>
+              <textarea
+                rows={2}
+                value={
+                  settings.rtoAddress ??
+                  settings.warehouseAddress ??
+                  'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016'
+                }
+                onChange={(e) => updateSettings({ rtoAddress: e.target.value })}
+                placeholder="Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016"
+                className="w-full bg-slate-900 border border-sky-500/40 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1">
+                Pickup / RTO Pincode
+              </label>
+              <input
+                type="text"
+                maxLength={6}
+                value={settings.fshipSourcePincode || '201016'}
+                onChange={(e) =>
+                  updateSettings({
+                    fshipSourcePincode: e.target.value.replace(/\D/g, '').slice(0, 6),
+                  })
+                }
+                placeholder="201016"
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-amber-300 font-mono font-bold text-sm focus:outline-none focus:border-amber-500"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Used for Fship/courier rate checks, pickups &amp; RTO returns.
+              </p>
+            </div>
+          </div>
         </div>
 
         <div className="pt-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-3">

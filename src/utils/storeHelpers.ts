@@ -170,6 +170,23 @@ export function loadInitialSettings(): StoreSettings {
       const parsed = JSON.parse(saved);
       const isOldStore = !parsed.storeName || parsed.storeName.toLowerCase().includes('tyagi');
       const isOldUpi = !parsed.upiId || parsed.upiId === '9548984717@upi' || !parsed.upiId.includes('@okbizaxis');
+      const rawAddress = typeof parsed.address === 'string' ? parsed.address.trim() : '';
+      const isLegacyBillingAddr =
+        !rawAddress || /g\s*no[\s-]*3/i.test(rawAddress) || /kh\s*no[\s-]*529/i.test(rawAddress);
+      const rawWarehouse = typeof parsed.warehouseAddress === 'string' ? parsed.warehouseAddress.trim() : '';
+      const rawRto = typeof parsed.rtoAddress === 'string' ? parsed.rtoAddress.trim() : '';
+      const rawSourcePin =
+        typeof parsed.fshipSourcePincode === 'string' ? parsed.fshipSourcePincode.replace(/\D/g, '').slice(0, 6) : '';
+      const resolvedSourcePin =
+        rawSourcePin.length === 6 && !(rawSourcePin === '201009' && !rawWarehouse)
+          ? rawSourcePin
+          : '201016';
+      const rawPhone = typeof parsed.phone === 'string' ? parsed.phone.trim() : '';
+      const resolvedPhone =
+        !rawPhone || rawPhone.replace(/\D/g, '').endsWith('9548984717')
+          ? INITIAL_SETTINGS.phone
+          : rawPhone;
+
       return {
         ...INITIAL_SETTINGS,
         ...parsed,
@@ -177,8 +194,10 @@ export function loadInitialSettings(): StoreSettings {
         gstin: parsed.gstin || '09BJDPT6746B1Z0',
         upiId: isOldUpi ? '9548984717@okbizaxis' : parsed.upiId,
         merchantName: 'SAHAJ CAPITAL AUTOMOBILE',
-        address: INITIAL_SETTINGS.address,
-        phone: INITIAL_SETTINGS.phone,
+        address: isLegacyBillingAddr ? INITIAL_SETTINGS.address : rawAddress,
+        warehouseAddress: rawWarehouse || INITIAL_SETTINGS.warehouseAddress,
+        rtoAddress: rawRto || rawWarehouse || INITIAL_SETTINGS.rtoAddress,
+        phone: resolvedPhone,
         secondaryPhone: '',
         whatsapp: INITIAL_SETTINGS.whatsapp,
         email: parsed.email ? String(parsed.email).trim() : INITIAL_SETTINGS.email,
@@ -201,10 +220,7 @@ export function loadInitialSettings(): StoreSettings {
         fshipEnabled: typeof parsed.fshipEnabled === 'boolean' ? parsed.fshipEnabled : false,
         fshipEnv: parsed.fshipEnv === 'production' ? 'production' : 'staging',
         fshipPickupAddressId: typeof parsed.fshipPickupAddressId === 'string' ? parsed.fshipPickupAddressId : '',
-        fshipSourcePincode:
-          typeof parsed.fshipSourcePincode === 'string' && /^\d{6}$/.test(parsed.fshipSourcePincode.trim())
-            ? parsed.fshipSourcePincode.trim()
-            : '201009',
+        fshipSourcePincode: resolvedSourcePin,
         fshipPaymentModeAllowance:
           parsed.fshipPaymentModeAllowance === 'cod_and_prepaid' ? 'cod_and_prepaid' : 'cod_only',
       };
@@ -374,6 +390,9 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
     pickupRegistered: typeof d.pickupRegistered === 'boolean' ? d.pickupRegistered : undefined,
     transactionRef: d.transactionRef ? String(d.transactionRef) : undefined,
     razorpayPaymentId: d.razorpayPaymentId ? String(d.razorpayPaymentId) : undefined,
+    gstBillingAddress: d.gstBillingAddress ? String(d.gstBillingAddress) : undefined,
+    pickupAddress: d.pickupAddress ? String(d.pickupAddress) : undefined,
+    rtoAddress: d.rtoAddress ? String(d.rtoAddress) : undefined,
     notes: d.notes ? String(d.notes) : undefined,
     statusHistory: Array.isArray(d.statusHistory) ? (d.statusHistory as Order['statusHistory']) : undefined,
   };
@@ -383,7 +402,17 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
   const remoteEmail = String(d.email || '').trim();
   const normalizedEmail = remoteEmail || INITIAL_SETTINGS.email;
 
+  const rawAddress = typeof d.address === 'string' ? d.address.trim() : '';
+  const isLegacyBillingAddr =
+    !rawAddress || /g\s*no[\s-]*3/i.test(rawAddress) || /kh\s*no[\s-]*529/i.test(rawAddress);
+  const rawWarehouse = typeof d.warehouseAddress === 'string' ? d.warehouseAddress.trim() : '';
+  const rawRto = typeof d.rtoAddress === 'string' ? d.rtoAddress.trim() : '';
+
   const rawSourcePin = typeof d.fshipSourcePincode === 'string' ? d.fshipSourcePincode.replace(/\D/g, '').slice(0, 6) : '';
+  const resolvedSourcePin =
+    rawSourcePin.length === 6 && !(rawSourcePin === '201009' && !rawWarehouse)
+      ? rawSourcePin
+      : prev.fshipSourcePincode || '201016';
 
   const remotePhone = String(d.phone || '').trim();
   const normalizedPhone = !remotePhone || remotePhone.replace(/\D/g, '').endsWith('9548984717')
@@ -399,7 +428,9 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
     whatsapp: String(d.whatsapp || INITIAL_SETTINGS.whatsapp),
     gstin: d.gstin ? String(d.gstin) : prev.gstin,
     email: normalizedEmail,
-    address: String(d.address || prev.address),
+    address: isLegacyBillingAddr ? INITIAL_SETTINGS.address : rawAddress,
+    warehouseAddress: rawWarehouse || prev.warehouseAddress || INITIAL_SETTINGS.warehouseAddress,
+    rtoAddress: rawRto || rawWarehouse || prev.rtoAddress || INITIAL_SETTINGS.rtoAddress,
     upiId: String(d.upiId || prev.upiId),
     merchantName: String(d.merchantName || prev.merchantName),
     freeShippingAbove: typeof d.freeShippingAbove === 'number' ? d.freeShippingAbove : prev.freeShippingAbove,
@@ -423,7 +454,7 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
     fshipEnv: d.fshipEnv === 'production' || d.fshipEnv === 'staging' ? d.fshipEnv : prev.fshipEnv || 'staging',
     fshipPickupAddressId:
       typeof d.fshipPickupAddressId === 'string' ? d.fshipPickupAddressId : prev.fshipPickupAddressId || '',
-    fshipSourcePincode: rawSourcePin.length === 6 ? rawSourcePin : prev.fshipSourcePincode || '201009',
+    fshipSourcePincode: resolvedSourcePin,
     fshipPaymentModeAllowance:
       d.fshipPaymentModeAllowance === 'cod_and_prepaid' || d.fshipPaymentModeAllowance === 'cod_only'
         ? d.fshipPaymentModeAllowance
@@ -496,6 +527,26 @@ export function buildNewOrderRecord(params: {
     minute: '2-digit',
   });
 
+  const pickupPincode =
+    typeof settings.fshipSourcePincode === 'string' && /^\d{6}$/.test(settings.fshipSourcePincode.trim())
+      ? settings.fshipSourcePincode.trim()
+      : '201016';
+  const gstBillingAddress =
+    (settings.address || '').trim() || INITIAL_SETTINGS.address;
+  const rawPickupBase =
+    (settings.warehouseAddress || '').trim() ||
+    INITIAL_SETTINGS.warehouseAddress ||
+    'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016';
+  const rawRtoBase =
+    (settings.rtoAddress || '').trim() ||
+    rawPickupBase;
+  const pickupAddress = rawPickupBase.includes(pickupPincode)
+    ? rawPickupBase
+    : `${rawPickupBase}, Pincode: ${pickupPincode}`;
+  const rtoAddress = rawRtoBase.includes(pickupPincode)
+    ? rawRtoBase
+    : `${rawRtoBase}, Pincode: ${pickupPincode}`;
+
   return {
     id: `SCA-ORD-${Math.floor(1000 + Math.random() * 9000)}`,
     date: new Date().toISOString(),
@@ -529,6 +580,9 @@ export function buildNewOrderRecord(params: {
           ? `UPI/${Date.now().toString().slice(-8)}`
           : undefined),
     razorpayPaymentId: razorpayPaymentId?.trim() || undefined,
+    gstBillingAddress,
+    pickupAddress,
+    rtoAddress,
     statusHistory: [
       {
         status: 'pending',

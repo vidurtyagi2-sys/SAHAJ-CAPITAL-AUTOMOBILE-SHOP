@@ -106,7 +106,9 @@ service cloud.firestore {
           'subtotal', 'discount', 'shippingFee', 'total',
           'paymentMethod', 'paymentStatus', 'orderStatus',
           'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
-          'transactionRef', 'razorpayPaymentId', 'notes', 'statusHistory',
+          'transactionRef', 'razorpayPaymentId',
+          'gstBillingAddress', 'pickupAddress', 'rtoAddress',
+          'notes', 'statusHistory',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -129,6 +131,9 @@ service cloud.firestore {
         && (!('pickupRegistered' in data) || data.pickupRegistered is bool)
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
         && (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 100))
+        && (!('gstBillingAddress' in data) || (data.gstBillingAddress is string && data.gstBillingAddress.size() <= 400))
+        && (!('pickupAddress' in data) || (data.pickupAddress is string && data.pickupAddress.size() <= 400))
+        && (!('rtoAddress' in data) || (data.rtoAddress is string && data.rtoAddress.size() <= 400))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 20))
         && data.createdAt is timestamp
@@ -142,7 +147,8 @@ service cloud.firestore {
           'announcement', 'categories', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'storeName', 'tagline', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email', 'address',
+          'storeName', 'tagline', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
+          'address', 'warehouseAddress', 'rtoAddress',
           'upiId', 'merchantName', 'freeShippingAbove', 'standardShippingFee',
           'prepaidDiscountEnabled', 'prepaidDiscountPercent',
           'announcement',
@@ -158,6 +164,8 @@ service cloud.firestore {
         && (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 32))
         && data.email is string && data.email.size() <= 120
         && data.address is string && data.address.size() <= 400
+        && (!('warehouseAddress' in data) || (data.warehouseAddress is string && data.warehouseAddress.size() <= 400))
+        && (!('rtoAddress' in data) || (data.rtoAddress is string && data.rtoAddress.size() <= 400))
         && data.upiId is string && data.upiId.size() <= 100
         && data.merchantName is string && data.merchantName.size() <= 120
         && data.freeShippingAbove is number && data.freeShippingAbove >= 0 && data.freeShippingAbove <= 1000000
@@ -280,7 +288,9 @@ service cloud.firestore {
               'customer', 'items', 'subtotal', 'discount', 'shippingFee', 'total',
               'paymentMethod', 'paymentStatus', 'orderStatus',
               'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
-              'transactionRef', 'razorpayPaymentId', 'notes', 'statusHistory',
+              'transactionRef', 'razorpayPaymentId',
+              'gstBillingAddress', 'pickupAddress', 'rtoAddress',
+              'notes', 'statusHistory',
               'updatedAt'
             ])
           )
@@ -316,7 +326,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin()
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'storeName', 'tagline', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email', 'address',
+          'storeName', 'tagline', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
+          'address', 'warehouseAddress', 'rtoAddress',
           'upiId', 'merchantName', 'freeShippingAbove', 'standardShippingFee',
           'prepaidDiscountEnabled', 'prepaidDiscountPercent',
           'announcement',

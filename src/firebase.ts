@@ -231,6 +231,9 @@ export function sanitizeOrderForFirestore(
   if (typeof order.pickupRegistered === 'boolean') payload.pickupRegistered = order.pickupRegistered;
   if (order.transactionRef) payload.transactionRef = clampStr(order.transactionRef, 120);
   if (order.razorpayPaymentId) payload.razorpayPaymentId = clampStr(order.razorpayPaymentId, 100);
+  if (order.gstBillingAddress) payload.gstBillingAddress = clampStr(order.gstBillingAddress, 400);
+  if (order.pickupAddress) payload.pickupAddress = clampStr(order.pickupAddress, 400);
+  if (order.rtoAddress) payload.rtoAddress = clampStr(order.rtoAddress, 400);
   if (order.notes) payload.notes = clampStr(order.notes, 500);
   if (Array.isArray(order.statusHistory) && order.statusHistory.length > 0) {
     payload.statusHistory = order.statusHistory.slice(0, 20);
@@ -257,7 +260,7 @@ export function sanitizeSettingsForFirestore(
   const safeFshipEnv = settings.fshipEnv === 'production' ? 'production' : 'staging';
   const safeFshipAllowance =
     settings.fshipPaymentModeAllowance === 'cod_and_prepaid' ? 'cod_and_prepaid' : 'cod_only';
-  const rawSourcePin = clampStr(settings.fshipSourcePincode || '201009', 12).replace(/\D/g, '').slice(0, 6);
+  const rawSourcePin = clampStr(settings.fshipSourcePincode || '201016', 12).replace(/\D/g, '').slice(0, 6);
 
   const payload: Record<string, unknown> = {
     storeName: clampStr(settings.storeName, 150, 'Sahaj Capital Automobile'),
@@ -266,6 +269,17 @@ export function sanitizeSettingsForFirestore(
     whatsapp: clampStr(settings.whatsapp, 40),
     email: clampStr(settings.email, 120),
     address: clampStr(settings.address, 400),
+    warehouseAddress: clampStr(
+      settings.warehouseAddress ||
+        'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016',
+      400
+    ),
+    rtoAddress: clampStr(
+      settings.rtoAddress ||
+        settings.warehouseAddress ||
+        'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016',
+      400
+    ),
     upiId: clampStr(settings.upiId, 100),
     merchantName: clampStr(settings.merchantName, 120),
     freeShippingAbove: Math.max(0, Math.min(1000000, Number(settings.freeShippingAbove) || 0)),
@@ -283,7 +297,7 @@ export function sanitizeSettingsForFirestore(
     fshipEnabled: settings.fshipEnabled === true,
     fshipEnv: safeFshipEnv,
     fshipPickupAddressId: clampStr(settings.fshipPickupAddressId || '', 64),
-    fshipSourcePincode: rawSourcePin.length === 6 ? rawSourcePin : '201009',
+    fshipSourcePincode: rawSourcePin.length === 6 ? rawSourcePin : '201016',
     fshipPaymentModeAllowance: safeFshipAllowance,
     categories: safeCats,
     updatedAt: serverTimestamp(),

@@ -1,18 +1,28 @@
 import React from 'react';
-import { Order } from '../../types';
+import { Order, StoreSettings } from '../../types';
+import { BUSINESS_DETAILS } from '../../data/policiesData';
 import { CheckCircle2, PackageCheck, Printer } from 'lucide-react';
 
 interface CheckoutSuccessViewProps {
   order: Order;
+  settings?: StoreSettings;
   onClose: () => void;
   onOpenCustomerPortal?: () => void;
 }
 
 export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
   order,
+  settings,
   onClose,
   onOpenCustomerPortal,
 }) => {
+  const gstBillingAddress =
+    order.gstBillingAddress || settings?.address?.trim() || BUSINESS_DETAILS.registeredAddress;
+  const pickupAddress =
+    order.pickupAddress || settings?.warehouseAddress?.trim() || BUSINESS_DETAILS.warehouseAddress;
+  const gstin = settings?.gstin?.trim() || BUSINESS_DETAILS.gstin;
+  const supportPhone = settings?.phone?.trim() || BUSINESS_DETAILS.supportPhone;
+
   return (
     <div className="p-6 sm:p-8 text-center space-y-6">
       <div className="w-16 h-16 bg-emerald-50 border-2 border-emerald-500 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
@@ -30,35 +40,45 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
       </div>
 
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-left text-xs space-y-2">
-        <div className="flex justify-between border-b border-slate-200 pb-2">
-          <span className="text-slate-500">Customer:</span>
-          <span className="text-slate-900 font-bold">
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <span className="text-slate-500 shrink-0">Customer:</span>
+          <span className="text-slate-900 font-bold text-right">
             {order.customer.fullName} ({order.customer.phone})
           </span>
         </div>
-        <div className="flex justify-between border-b border-slate-200 pb-2">
-          <span className="text-slate-500">Delivery Address:</span>
-          <span className="text-slate-900 font-medium text-right max-w-xs truncate">
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <span className="text-slate-500 shrink-0">Delivery Address:</span>
+          <span className="text-slate-900 font-medium text-right max-w-xs">
             {order.customer.street}, {order.customer.city} - {order.customer.pincode}
           </span>
         </div>
-        <div className="flex justify-between border-b border-slate-200 pb-2">
-          <span className="text-slate-500">Payment Status:</span>
-          <span className="text-emerald-700 font-bold uppercase">
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <span className="text-slate-500 shrink-0">Payment Status:</span>
+          <span className="text-emerald-700 font-bold uppercase text-right">
             {order.paymentStatus} via {order.paymentMethod}
           </span>
         </div>
         {order.razorpayPaymentId && (
-          <div className="flex justify-between border-b border-slate-200 pb-2">
-            <span className="text-slate-500">Razorpay Payment ID:</span>
-            <span className="text-slate-900 font-mono font-bold">{order.razorpayPaymentId}</span>
+          <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+            <span className="text-slate-500 shrink-0">Razorpay Payment ID:</span>
+            <span className="text-slate-900 font-mono font-bold text-right">{order.razorpayPaymentId}</span>
           </div>
         )}
-        <div className="flex justify-between pt-1">
+        <div className="flex justify-between pt-1 pb-2 border-b border-slate-200">
           <span className="text-slate-500">Total Amount:</span>
           <span className="text-red-600 font-black text-sm tabular-nums">
             ₹{order.total.toLocaleString('en-IN')}
           </span>
+        </div>
+        <div className="pt-1 space-y-1 text-[11px] text-slate-600">
+          <p>
+            <strong className="text-slate-800">Registered GST Billing Address:</strong> {gstBillingAddress} ·{' '}
+            <span className="font-mono font-bold text-slate-800">GSTIN: {gstin}</span>
+          </p>
+          <p>
+            <strong className="text-slate-800">Dispatch Warehouse / Pickup:</strong> {pickupAddress} ·{' '}
+            <span>Support: {supportPhone}</span>
+          </p>
         </div>
       </div>
 

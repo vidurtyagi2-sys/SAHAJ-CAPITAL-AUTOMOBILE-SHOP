@@ -26,8 +26,14 @@ export const BUSINESS_DETAILS = {
   businessName: 'SAHAJ CAPITAL AUTOMOBILE',
   gstin: '09BJDPT6746B1Z0',
   registeredAddress:
-    '82, G No-3, KH No 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh - 201009',
-  supportPhone: '+91 9548984717',
+    '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009',
+  warehouseAddress:
+    'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016',
+  rtoAddress:
+    'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016',
+  pickupPincode: '201016',
+  supportPhone: '+91 95489 84717',
+  localPhone: '095489 84717',
   phoneDigits: '9548984717',
   whatsappDigits: '919548984717',
   primaryEmail: 'sahajcapitalautomobile@zohomail.in',
@@ -107,8 +113,9 @@ export const SHIPPING_POLICY: PolicyDocument = {
       content: [
         `Business Name: ${BUSINESS_DETAILS.businessName}`,
         `GSTIN: ${BUSINESS_DETAILS.gstin}`,
-        `Warehouse & Registered Address: ${BUSINESS_DETAILS.registeredAddress}`,
-        `Phone / WhatsApp: ${BUSINESS_DETAILS.supportPhone}`,
+        `Registered GST Billing Address: ${BUSINESS_DETAILS.registeredAddress}`,
+        `Warehouse / Pickup & RTO Address: ${BUSINESS_DETAILS.warehouseAddress} (PIN: ${BUSINESS_DETAILS.pickupPincode})`,
+        `Phone / WhatsApp: ${BUSINESS_DETAILS.supportPhone} (${BUSINESS_DETAILS.localPhone})`,
         `Primary Email: ${BUSINESS_DETAILS.primaryEmail}`,
         `Secondary / Support Email: ${BUSINESS_DETAILS.supportEmail}`,
       ],
@@ -194,8 +201,9 @@ export const RETURN_REFUND_POLICY: PolicyDocument = {
       content: [
         `Business Name: ${BUSINESS_DETAILS.businessName}`,
         `GSTIN: ${BUSINESS_DETAILS.gstin}`,
-        `Return Warehouse Address: ${BUSINESS_DETAILS.registeredAddress}`,
-        `Phone / WhatsApp: ${BUSINESS_DETAILS.supportPhone}`,
+        `Return / RTO Warehouse Address: ${BUSINESS_DETAILS.rtoAddress} (PIN: ${BUSINESS_DETAILS.pickupPincode})`,
+        `Registered GST Billing Address: ${BUSINESS_DETAILS.registeredAddress}`,
+        `Phone / WhatsApp: ${BUSINESS_DETAILS.supportPhone} (${BUSINESS_DETAILS.localPhone})`,
         `Primary Email: ${BUSINESS_DETAILS.primaryEmail}`,
         `Secondary / Support Email: ${BUSINESS_DETAILS.supportEmail}`,
       ],
@@ -224,7 +232,8 @@ export const CONTACT_US_POLICY: PolicyDocument = {
       content: [
         `Legal Business Name: ${BUSINESS_DETAILS.businessName}`,
         `GSTIN: ${BUSINESS_DETAILS.gstin}`,
-        `Registered Office & Dispatch Warehouse: ${BUSINESS_DETAILS.registeredAddress}`,
+        `Registered GST Billing Address: ${BUSINESS_DETAILS.registeredAddress}`,
+        `Warehouse / Pickup & RTO Address: ${BUSINESS_DETAILS.warehouseAddress} (PIN: ${BUSINESS_DETAILS.pickupPincode})`,
       ],
     },
     {

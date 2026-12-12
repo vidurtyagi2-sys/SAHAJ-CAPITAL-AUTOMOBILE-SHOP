@@ -103,6 +103,9 @@ export interface Order {
   pickupRegistered?: boolean;
   transactionRef?: string;
   razorpayPaymentId?: string;
+  gstBillingAddress?: string;
+  pickupAddress?: string;
+  rtoAddress?: string;
   notes?: string;
   statusHistory?: Array<{
     status: string;
@@ -125,6 +128,8 @@ export interface StoreSettings {
   gstin?: string;
   email: string;
   address: string;
+  warehouseAddress?: string;
+  rtoAddress?: string;
   upiId: string;
   merchantName: string;
   freeShippingAbove: number;

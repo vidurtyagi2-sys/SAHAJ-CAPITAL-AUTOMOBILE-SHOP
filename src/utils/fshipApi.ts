@@ -162,7 +162,7 @@ export async function checkFshipPincodeServiceability(
       method: 'POST',
       headers: buildFshipHeaders(undefined, options.clientKey),
       body: JSON.stringify({
-        source_Pincode: options.sourcePincode || '201009',
+        source_Pincode: options.sourcePincode || '201016',
         destination_Pincode: clean,
         env: options.env || 'staging',
       }),
@@ -233,7 +233,7 @@ export async function calculateFshipRates(
       method: 'POST',
       headers: buildFshipHeaders(undefined, options.clientKey),
       body: JSON.stringify({
-        source_Pincode: options.sourcePincode || '201009',
+        source_Pincode: options.sourcePincode || '201016',
         destination_Pincode: cleanPin,
         payment_Mode: params.paymentMode,
         amount: params.orderAmount,

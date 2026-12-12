@@ -10,12 +10,17 @@ const FALLBACK_WORKSHOP_HERO = resolvePublicAssetUrl('assets/aistudio/hero_motor
 export const INITIAL_SETTINGS: StoreSettings = {
   storeName: "SAHAJ CAPITAL AUTOMOBILE",
   tagline: "100% Genuine Motorcycle Spare Parts & OEM Accessories",
-  phone: "+91 9548984717",
+  phone: "+91 95489 84717",
   secondaryPhone: "",
   whatsapp: "919548984717",
   gstin: "09BJDPT6746B1Z0",
   email: "sahajcapitalautomobile@zohomail.in",
-  address: "82, G No-3, KH No 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh - 201009",
+  address:
+    "82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009",
+  warehouseAddress:
+    "Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016",
+  rtoAddress:
+    "Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016",
   upiId: "9548984717@okbizaxis",
   merchantName: "SAHAJ CAPITAL AUTOMOBILE",
   freeShippingAbove: 999,
@@ -30,7 +35,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
   fshipEnabled: false,
   fshipEnv: "staging",
   fshipPickupAddressId: "",
-  fshipSourcePincode: "201009",
+  fshipSourcePincode: "201016",
   fshipPaymentModeAllowance: "cod_only",
 };
 
@@ -48,10 +53,10 @@ export const INITIAL_CATEGORIES: string[] = [
 export const INITIAL_CUSTOMER: CustomerUser = {
   id: "cust-01",
   name: "Vidur Tyagi",
-  phone: "+91 9548984717",
+  phone: "+91 95489 84717",
   email: "vidurtyagi2@gmail.com",
   password: "password123",
-  street: "82 ,G NO-3, KH NO- 529,Ram Shyam Enclave Chipiyana Buzurg",
+  street: "82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg",
   city: "Ghaziabad",
   state: "Uttar Pradesh",
   pincode: "201009",
@@ -65,8 +70,8 @@ export const INITIAL_ACCOUNTS: CustomerAccount[] = [
     email: "vidurtyagi2@gmail.com",
     password: "password123",
     name: "Vidur Tyagi",
-    phone: "+91 9548984717",
-    address: "82 ,G NO-3, KH NO- 529,Ram Shyam Enclave Chipiyana Buzurg",
+    phone: "+91 95489 84717",
+    address: "82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg",
     city: "Ghaziabad",
     state: "Uttar Pradesh",
     pincode: "201009",

@@ -23,9 +23,11 @@ interface ZoneRule {
   isRemoteOda?: boolean;
 }
 
+export const DEFAULT_ORIGIN_PINCODE = '201016';
+
 const ZONE_RULES: Record<'NCR' | 'NORTH' | 'WEST_CENTRAL_EAST' | 'SOUTH' | 'REMOTE', ZoneRule> = {
   NCR: {
-    zoneLabel: 'Local Delhi-NCR (From Ghaziabad)',
+    zoneLabel: 'Local Delhi-NCR (From Crossings Republik, Ghaziabad 201016)',
     baseApprox: 49,
     baseMax: 69,
     extraPerKgApprox: 15,
@@ -97,7 +99,7 @@ function resolveIndianPincodeRegion(pin: string): {
   const p2 = Number(pin.slice(0, 2));
   const p3 = Number(pin.slice(0, 3));
 
-  // Local Delhi-NCR around Ghaziabad (201009)
+  // Local Delhi-NCR around Warehouse Origin (Crossings Republik, Ghaziabad - 201016)
   if (p3 === 201 || p3 === 110 || p3 === 121 || p3 === 122) {
     const state =
       p3 === 110 ? 'Delhi' : p3 === 201 ? 'Uttar Pradesh (NCR)' : 'Haryana (NCR)';
@@ -165,7 +167,7 @@ export function estimateDeliveryByPincode(
       maxDeliveryCharge: 0,
       estimatedDays: '',
       isRemoteOda: false,
-      error: clean.length === 6 ? 'Valid 6-digit Indian PIN code डालें (e.g. 201009, 110001, 400001)' : undefined,
+      error: clean.length === 6 ? 'Valid 6-digit Indian PIN code डालें (e.g. 201016, 110001, 400001)' : undefined,
     };
   }
 

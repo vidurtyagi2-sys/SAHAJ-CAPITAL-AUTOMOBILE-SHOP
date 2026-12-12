@@ -95,18 +95,25 @@ export const ShippingLabelModal: React.FC<ShippingLabelModalProps> = ({
     }
   };
 
+  const pickupRtoAddress =
+    order.rtoAddress ||
+    order.pickupAddress ||
+    settings.rtoAddress?.trim() ||
+    settings.warehouseAddress?.trim() ||
+    BUSINESS_DETAILS.warehouseAddress;
+
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="relative w-full max-w-xl bg-[#141822] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden my-6">
-        {/* Modal Top Action Bar (hidden when printing) */}
-        <div className="print:hidden p-4 border-b border-slate-800 bg-slate-900/90 flex flex-wrap items-center justify-between gap-2">
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:static print:bg-white print:p-0 print:block">
+      <div className="relative w-full max-w-xl max-h-[92dvh] bg-[#141822] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col print:max-h-none print:max-w-none print:border-0 print:rounded-none print:shadow-none">
+        {/* Sticky Modal Top Action Bar (hidden when printing) */}
+        <div className="print:hidden shrink-0 p-3.5 sm:p-4 border-b border-slate-800 bg-slate-900/95 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-red-600/20 border border-red-500/30 flex items-center justify-center text-red-400">
               <Printer className="w-4 h-4" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Shipping Label (शिपिंग लेबल प्रिंट)</h3>
-              <p className="text-[11px] text-slate-400">4×6 Thermal & A4 Ready · AWB: {awbCode}</p>
+              <p className="text-[11px] text-slate-400">4×6 Thermal &amp; A4 Ready · AWB: {awbCode}</p>
             </div>
           </div>
 
@@ -133,13 +140,15 @@ export const ShippingLabelModal: React.FC<ShippingLabelModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+              aria-label="Close shipping label"
+              className="p-2 bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
+        <div className="flex-1 overflow-y-auto overscroll-contain print:overflow-visible">
         {/* Official FShip Label Link / Info Banner */}
         {(officialLabelUrl || officialError) && (
           <div className="print:hidden px-4 pt-3">
@@ -293,18 +302,19 @@ export const ShippingLabelModal: React.FC<ShippingLabelModalProps> = ({
             {/* Return / Pickup Address */}
             <div className="p-3 bg-slate-50 text-[10px] text-slate-700 leading-snug">
               <p className="font-black uppercase text-slate-950">
-                RETURN / PICKUP ADDRESS: {settings.storeName}
+                RETURN (RTO) / PICKUP WAREHOUSE: {settings.storeName}
               </p>
-              <p>{settings.address}</p>
+              <p>{pickupRtoAddress}</p>
               <p className="mt-0.5 font-semibold text-slate-900">
                 GSTIN: <span className="font-mono">{settings.gstin || BUSINESS_DETAILS.gstin}</span> · Phone:{' '}
-                {settings.phone?.trim() || BUSINESS_DETAILS.supportPhone}
+                {settings.phone?.trim() || BUSINESS_DETAILS.supportPhone} ({BUSINESS_DETAILS.localPhone})
               </p>
               <p className="mt-0.5 text-slate-700">
                 Email: {settings.email?.trim() || BUSINESS_DETAILS.primaryEmail} · Support: {BUSINESS_DETAILS.supportEmail}
               </p>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

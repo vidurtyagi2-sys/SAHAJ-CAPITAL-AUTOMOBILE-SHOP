@@ -43,7 +43,7 @@ function getCourierConfig() {
 
   const sourcePincode = /^\d{6}$/.test((process.env.SOURCE_PINCODE || '').trim())
     ? (process.env.SOURCE_PINCODE || '').trim()
-    : '201009';
+    : '201016';
   const pickupAddressId = (process.env.FSHIP_PICKUP_ADDRESS_ID || '').trim();
   const pickupLocation = (process.env.DELHIVERY_PICKUP_LOCATION || 'Sahaj Capital Automobile').trim();
 
@@ -711,10 +711,11 @@ async function startServer() {
             phone,
             order: orderId,
             payment_mode: paymentMode,
-            return_pin: '201009',
+            return_pin: '201016',
             return_city: 'Ghaziabad',
             return_phone: '9548984717',
-            return_add: '82, G NO-3, KH NO-529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad',
+            return_add:
+              'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016',
             return_state: 'Uttar Pradesh',
             return_country: 'India',
             products_desc: productsDesc,
@@ -722,7 +723,8 @@ async function startServer() {
             cod_amount: paymentMode === 'COD' ? String(totalAmount) : '0',
             order_date: new Date().toISOString().slice(0, 10),
             total_amount: String(totalAmount),
-            seller_add: '82, G NO-3, KH NO-529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, UP 201009',
+            seller_add:
+              '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009',
             seller_name: 'Sahaj Capital Automobile',
             seller_inv: `INV-${orderId}`,
             quantity: String(quantity),
@@ -1495,13 +1497,36 @@ async function startServer() {
     }
     dispatchedWebhookOrders.set(orderNumber, now);
 
-    // Exact 5-field JSON payload for Make.com / Traccar SMS webhook
+    const defaultGstAddress =
+      '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009';
+    const defaultWarehouseAddress =
+      'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016';
+
+    const gstBillingAddress =
+      typeof req.body?.gstBillingAddress === 'string' && req.body.gstBillingAddress.trim()
+        ? req.body.gstBillingAddress.trim().slice(0, 400)
+        : defaultGstAddress;
+    const pickupAddress =
+      typeof req.body?.pickupAddress === 'string' && req.body.pickupAddress.trim()
+        ? req.body.pickupAddress.trim().slice(0, 400)
+        : `${defaultWarehouseAddress}, Pincode: 201016`;
+    const rtoAddress =
+      typeof req.body?.rtoAddress === 'string' && req.body.rtoAddress.trim()
+        ? req.body.rtoAddress.trim().slice(0, 400)
+        : `${defaultWarehouseAddress}, Pincode: 201016`;
+
+    // JSON payload for Make.com / Traccar SMS webhook with labeled store addresses
     const payload = {
       phone,
       customerName,
       orderNumber,
       orderAmount,
       itemName,
+      gstBillingAddress,
+      pickupAddress,
+      rtoAddress,
+      pickupPincode: '201016',
+      storePhone: '+91 95489 84717',
     };
 
     const controller = new AbortController();

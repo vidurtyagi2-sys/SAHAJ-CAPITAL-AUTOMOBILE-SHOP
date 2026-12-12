@@ -67,7 +67,7 @@ export const PoliciesModal: React.FC<PoliciesModalProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Effective Date: {BUSINESS_DETAILS.effectiveDate} · Ghaziabad, Uttar Pradesh - 201009
+              Effective Date: {BUSINESS_DETAILS.effectiveDate} · Ghaziabad, Uttar Pradesh (Billing: 201009 · Warehouse: 201016)
             </p>
           </div>
 
@@ -137,13 +137,16 @@ export const PoliciesModal: React.FC<PoliciesModalProps> = ({
                 GSTIN: {BUSINESS_DETAILS.gstin}
               </p>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-red-400 flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5" />
-                <span>Registered Address</span>
+                <span>Registered GST Billing &amp; Warehouse Addresses</span>
               </span>
               <p className="text-slate-200 leading-relaxed text-[11px]">
-                {BUSINESS_DETAILS.registeredAddress}
+                <strong className="text-white">GST Billing:</strong> {BUSINESS_DETAILS.registeredAddress}
+              </p>
+              <p className="text-slate-200 leading-relaxed text-[11px]">
+                <strong className="text-white">Warehouse / Pickup &amp; RTO:</strong> {BUSINESS_DETAILS.warehouseAddress}
               </p>
               <p className="text-[10px] text-slate-400 flex items-center gap-1 pt-0.5">
                 <Clock className="w-3 h-3 text-emerald-400" />

@@ -141,7 +141,7 @@ export const AdminDispatchModal: React.FC<AdminDispatchModalProps> = ({
         {
           env: fshipEnv,
           clientKey: fshipApiSignature,
-          sourcePincode: settings.fshipSourcePincode || '201009',
+          sourcePincode: settings.fshipSourcePincode || '201016',
         }
       );
 

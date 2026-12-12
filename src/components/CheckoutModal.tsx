@@ -452,20 +452,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-      <div className="relative w-full max-w-2xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden my-6">
-        {/* Header with Sahaj Capital Automobile Logo */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-          <div className="flex items-center gap-3">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+      <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+        {/* Sticky Header with Sahaj Capital Automobile Logo & Always-Visible Close (X) Button */}
+        <div className="shrink-0 p-3.5 sm:p-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
+          <div className="flex items-center gap-3 min-w-0">
             <BrandLogo size="sm" />
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900 leading-tight">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 leading-tight truncate">
                 {step === 'auth' && 'Customer Login for Booking'}
                 {step === 'details' && 'Step 1: Shipping & Delivery Details'}
                 {step === 'payment' && 'Step 2: Payment & Booking Confirmation'}
                 {step === 'success' && 'Booking Confirmed Successfully!'}
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                 {step === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}
                 {step === 'details' && 'Confirm your shipping address in Ghaziabad or across India'}
                 {step === 'payment' && 'Razorpay Online Payment, Google Pay UPI QR or Cash on Delivery'}
@@ -473,99 +473,103 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </p>
             </div>
           </div>
-          {step !== 'success' && (
-            <button
-              onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-200/60 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close checkout"
+            className="shrink-0 p-2 bg-slate-200/80 hover:bg-red-600 text-slate-700 hover:text-white rounded-xl transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        {/* STEP 0: CUSTOMER LOGIN / GUEST MOBILE CHECKOUT */}
-        {step === 'auth' && (
-          <CheckoutAuthStep
-            onGoogleLogin={signInFirebaseWithGoogle}
-            onGuestMobileLogin={handleCheckoutGuestMobileLogin}
-            onEmailLogin={handleCheckoutEmailLogin}
-            onEmailSignup={handleCheckoutEmailSignup}
-            onSuccess={() => setStep('details')}
-            onOpenCustomerAuth={onOpenCustomerAuth}
-          />
-        )}
+        {/* Scrollable Modal Body */}
+        <div className="flex-1 overflow-y-auto overscroll-contain">
+          {/* STEP 0: CUSTOMER LOGIN / GUEST MOBILE CHECKOUT */}
+          {step === 'auth' && (
+            <CheckoutAuthStep
+              onGoogleLogin={signInFirebaseWithGoogle}
+              onGuestMobileLogin={handleCheckoutGuestMobileLogin}
+              onEmailLogin={handleCheckoutEmailLogin}
+              onEmailSignup={handleCheckoutEmailSignup}
+              onSuccess={() => setStep('details')}
+              onOpenCustomerAuth={onOpenCustomerAuth}
+            />
+          )}
 
-        {/* STEP 1: SHIPPING ADDRESS & PINCODE ESTIMATOR */}
-        {step === 'details' && (
-          <CheckoutAddressStep
-            currentUser={currentUser}
-            cart={cart}
-            customer={customer}
-            setCustomer={setCustomer}
-            formErrors={formErrors}
-            pincodeEstimate={pincodeEstimate}
-            pincodeCheckLoading={pincodeCheckLoading}
-            pincodeResult={pincodeResult}
-            setPincodeResult={setPincodeResult}
-            setDeliveryPincode={setDeliveryPincode}
-            onCheckPincode={handleCheckPincode}
-            paymentMethod={paymentMethod}
-            setPaymentMethod={setPaymentMethod}
-            setPreferredPaymentType={setPreferredPaymentType}
-            enableCod={enableCod}
-            enableUpiQr={enableUpiQr}
-            enableRazorpay={enableRazorpay}
-            isPrepaidSelected={isPrepaidSelected}
-            prepaidDiscountActive={prepaidDiscountActive}
-            prepaidPercent={prepaidPercent}
-            potentialPrepaidSavings={potentialPrepaidSavings}
-            activePrepaidDiscount={activePrepaidDiscount}
-            subtotal={subtotal}
-            shippingFee={shippingFee}
-            prepaidTotalPreview={prepaidTotalPreview}
-            codTotalPreview={codTotalPreview}
-            grandTotal={grandTotal}
-            onSubmit={handleDetailsSubmit}
-            onClose={onClose}
-          />
-        )}
+          {/* STEP 1: SHIPPING ADDRESS & PINCODE ESTIMATOR */}
+          {step === 'details' && (
+            <CheckoutAddressStep
+              currentUser={currentUser}
+              cart={cart}
+              customer={customer}
+              setCustomer={setCustomer}
+              formErrors={formErrors}
+              pincodeEstimate={pincodeEstimate}
+              pincodeCheckLoading={pincodeCheckLoading}
+              pincodeResult={pincodeResult}
+              setPincodeResult={setPincodeResult}
+              setDeliveryPincode={setDeliveryPincode}
+              onCheckPincode={handleCheckPincode}
+              paymentMethod={paymentMethod}
+              setPaymentMethod={setPaymentMethod}
+              setPreferredPaymentType={setPreferredPaymentType}
+              enableCod={enableCod}
+              enableUpiQr={enableUpiQr}
+              enableRazorpay={enableRazorpay}
+              isPrepaidSelected={isPrepaidSelected}
+              prepaidDiscountActive={prepaidDiscountActive}
+              prepaidPercent={prepaidPercent}
+              potentialPrepaidSavings={potentialPrepaidSavings}
+              activePrepaidDiscount={activePrepaidDiscount}
+              subtotal={subtotal}
+              shippingFee={shippingFee}
+              prepaidTotalPreview={prepaidTotalPreview}
+              codTotalPreview={codTotalPreview}
+              grandTotal={grandTotal}
+              onSubmit={handleDetailsSubmit}
+              onClose={onClose}
+            />
+          )}
 
-        {/* STEP 2: PAYMENT METHOD & CONFIRMATION */}
-        {step === 'payment' && (
-          <CheckoutPaymentStep
-            customer={customer}
-            paymentMethod={paymentMethod}
-            setPaymentMethod={setPaymentMethod}
-            setPreferredPaymentType={setPreferredPaymentType}
-            enableCod={enableCod}
-            enableUpiQr={enableUpiQr}
-            enableRazorpay={enableRazorpay}
-            razorpayKeyId={razorpayKeyId}
-            utrNumber={utrNumber}
-            setUtrNumber={setUtrNumber}
-            paymentError={paymentError}
-            isPrepaidSelected={isPrepaidSelected}
-            prepaidDiscountActive={prepaidDiscountActive}
-            prepaidPercent={prepaidPercent}
-            potentialPrepaidSavings={potentialPrepaidSavings}
-            activePrepaidDiscount={activePrepaidDiscount}
-            subtotal={subtotal}
-            shippingFee={shippingFee}
-            grandTotal={grandTotal}
-            isProcessing={isProcessing}
-            onBack={() => setStep('details')}
-            onExecutePayment={handleExecutePayment}
-          />
-        )}
+          {/* STEP 2: PAYMENT METHOD & CONFIRMATION */}
+          {step === 'payment' && (
+            <CheckoutPaymentStep
+              customer={customer}
+              paymentMethod={paymentMethod}
+              setPaymentMethod={setPaymentMethod}
+              setPreferredPaymentType={setPreferredPaymentType}
+              enableCod={enableCod}
+              enableUpiQr={enableUpiQr}
+              enableRazorpay={enableRazorpay}
+              razorpayKeyId={razorpayKeyId}
+              utrNumber={utrNumber}
+              setUtrNumber={setUtrNumber}
+              paymentError={paymentError}
+              isPrepaidSelected={isPrepaidSelected}
+              prepaidDiscountActive={prepaidDiscountActive}
+              prepaidPercent={prepaidPercent}
+              potentialPrepaidSavings={potentialPrepaidSavings}
+              activePrepaidDiscount={activePrepaidDiscount}
+              subtotal={subtotal}
+              shippingFee={shippingFee}
+              grandTotal={grandTotal}
+              isProcessing={isProcessing}
+              onBack={() => setStep('details')}
+              onExecutePayment={handleExecutePayment}
+            />
+          )}
 
-        {/* STEP 3: ORDER SUCCESS SCREEN */}
-        {step === 'success' && createdOrder && (
-          <CheckoutSuccessView
-            order={createdOrder}
-            onClose={onClose}
-            onOpenCustomerPortal={onOpenCustomerPortal}
-          />
-        )}
+          {/* STEP 3: ORDER SUCCESS SCREEN */}
+          {step === 'success' && createdOrder && (
+            <CheckoutSuccessView
+              order={createdOrder}
+              settings={settings}
+              onClose={onClose}
+              onOpenCustomerPortal={onOpenCustomerPortal}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
