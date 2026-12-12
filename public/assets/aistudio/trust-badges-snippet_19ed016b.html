@@ -1,0 +1,73 @@
+<!-- Trust Badges: paste anywhere in your page -->
+<style>
+
+.tb{--tb-card:#fff;--tb-ink:#14172b;--tb-mute:#5b6080;--tb-glow:.4;max-width:900px;margin:0 auto;padding:24px 16px;color:var(--tb-ink);font-family:inherit;box-sizing:border-box}
+.tb *,.tb *::before,.tb *::after{box-sizing:border-box}
+@media (prefers-color-scheme:dark){.tb{--tb-card:#141829;--tb-ink:#f1f3ff;--tb-mute:#a0a6c8;--tb-glow:.6}}
+.tb-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.tb-b{position:relative;overflow:hidden;text-align:center;padding:20px 14px 18px;border-radius:20px;border:2px solid transparent;
+background:linear-gradient(var(--tb-card),var(--tb-card)) padding-box,conic-gradient(from var(--tb-a),transparent 0 55%,var(--tb-c) 85%,transparent) border-box;
+animation:tb-in .7s both,tb-rot 5s linear infinite;animation-delay:calc(var(--tb-i)*.12s),0s;transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s}
+.tb-b::before{content:"";position:absolute;left:50%;top:8px;width:110px;height:110px;margin-left:-55px;border-radius:50%;background:radial-gradient(circle,var(--tb-c),transparent 68%);opacity:.22;filter:blur(8px)}
+.tb-b::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.22),transparent);transform:skewX(-20deg);transition:left .8s}
+.tb-b:hover{transform:translateY(-8px) scale(1.02);box-shadow:0 22px 40px -16px color-mix(in srgb,var(--tb-c) 75%,transparent)}
+.tb-b:hover::after{left:130%}
+.tb-b svg{position:relative;width:84px;height:84px;overflow:visible;color:var(--tb-c);animation:tb-float 4s ease-in-out infinite;animation-delay:calc(var(--tb-i)*-.8s)}
+.tb-b h2{position:relative;margin:10px 0 3px;font-size:.98rem;letter-spacing:-.01em}
+.tb-b p{position:relative;margin:0;font-size:.8rem;color:var(--tb-mute)}
+.tb-ring{transform-origin:48px 48px;animation:tb-spin 14s linear infinite}
+.tb-halo{opacity:var(--tb-glow);transform-origin:48px 48px;animation:tb-pulse 3.2s ease-in-out infinite}
+.tb-sp{transform-box:fill-box;transform-origin:center;animation:tb-tw 2.4s ease-in-out infinite}
+.tb-shine{animation:tb-sweep 4s ease-in-out infinite}
+.tb-draw{stroke-dasharray:60;stroke-dashoffset:60;animation:tb-draw 1.1s .5s ease forwards}
+.tb-b:hover .tb-ring{animation-duration:3s}
+@keyframes tb-rot{to{--tb-a:360deg}}
+@keyframes tb-spin{to{transform:rotate(360deg)}}
+@keyframes tb-pulse{50%{transform:scale(1.12);opacity:calc(var(--tb-glow)*.4)}}
+@keyframes tb-sweep{0%,55%{transform:translateX(-70px)}100%{transform:translateX(90px)}}
+@keyframes tb-draw{to{stroke-dashoffset:0}}
+@keyframes tb-float{50%{transform:translateY(-7px)}}
+@keyframes tb-tw{0%,100%{transform:scale(.2);opacity:0}50%{transform:scale(1);opacity:1}}
+@keyframes tb-in{from{opacity:0;transform:translateY(16px)}}
+@media (max-width:560px){.tb-row{grid-template-columns:1fr 1fr;gap:12px}.tb-b{padding:16px 8px 14px}.tb-b svg{width:68px;height:68px}.tb-b h2{font-size:.85rem}.tb-b p{font-size:.72rem}}
+@media (prefers-reduced-motion:reduce){*{animation:tb-none!important;transition:none!important}.tb-draw{stroke-dashoffset:0}}
+</style>
+<section class="tb">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<linearGradient id="tb-gR" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a8a"/><stop offset="1" stop-color="#d4121f"/></linearGradient>
+<linearGradient id="tb-gG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ff0b0"/><stop offset="1" stop-color="#0a8f63"/></linearGradient>
+<linearGradient id="tb-gO" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc46b"/><stop offset="1" stop-color="#e8641b"/></linearGradient>
+<linearGradient id="tb-gB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7aa2ff"/><stop offset="1" stop-color="#2f5bea"/></linearGradient>
+<linearGradient id="tb-gS" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<radialGradient id="tb-gH" cx=".35" cy=".25" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<clipPath id="tb-cl"><circle cx="48" cy="48" r="34"/></clipPath>
+<symbol id="tb-medal" viewBox="0 0 96 96"><circle class="tb-halo" cx="48" cy="48" r="45" fill="currentColor"/><circle class="tb-ring" cx="48" cy="48" r="42" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 7" stroke-linecap="round"/><circle cx="48" cy="48" r="38" fill="none" stroke="currentColor" stroke-opacity=".35"/><circle cx="48" cy="48" r="34"/><circle cx="48" cy="48" r="34" fill="url(#tb-gH)"/><circle cx="48" cy="48" r="31" fill="none" stroke="#fff" stroke-opacity=".4"/>
+<g transform="translate(88,14)"><path class="tb-sp" d="M0-6l1.6 4.4L6 0 1.6 1.6 0 6-1.6 1.6-6 0l4.4-1.6z" fill="currentColor"/></g>
+<g transform="translate(8,76)"><path class="tb-sp" style="animation-delay:1.2s" d="M0-5l1.3 3.7L5 0 1.3 1.3 0 5-1.3 1.3-5 0l3.7-1.3z" fill="currentColor"/></g></symbol>
+</defs>
+</svg>
+<div class="tb-row">
+
+<div class="tb-b" style="--tb-i:0;--tb-c:#e11d2e"><svg viewBox="0 0 96 96" role="img" aria-label="100% Genuine OEM"><use href="#tb-medal" fill="url(#tb-gR)"/>
+<g clip-path="url(#tb-cl)"><rect class="tb-shine" x="0" y="0" width="40" height="96" fill="url(#tb-gS)" transform="skewX(-20)"/></g>
+<path d="M48 29l14 5.5v11c0 10-6 16-14 20-8-4-14-10-14-20v-11z" fill="#fff"/><path class="tb-draw" d="M41 47l5 5 9-10" fill="none" stroke="#d4121f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<h2>100% Genuine OEM</h2><p>Authentic manufacturer certified parts</p></div>
+
+<div class="tb-b" style="--tb-i:1;--tb-c:#12a150"><svg viewBox="0 0 96 96" role="img" aria-label="All India Delivery"><use href="#tb-medal" fill="url(#tb-gG)"/>
+<g clip-path="url(#tb-cl)"><rect class="tb-shine" x="0" y="0" width="40" height="96" fill="url(#tb-gS)" transform="skewX(-20)" style="animation-delay:.6s"/></g>
+<g fill="#fff"><rect x="29" y="37" width="23" height="17" rx="2"/><path d="M54 42h8l6 6v6H54z"/><circle cx="39" cy="57" r="4.5" stroke="#0a8f63" stroke-width="2"/><circle cx="60" cy="57" r="4.5" stroke="#0a8f63" stroke-width="2"/></g></svg>
+<h2>All India Delivery</h2><p>Doorstep delivery with live tracking</p></div>
+
+<div class="tb-b" style="--tb-i:2;--tb-c:#f08a1c"><svg viewBox="0 0 96 96" role="img" aria-label="Easy returns"><use href="#tb-medal" fill="url(#tb-gO)"/>
+<g clip-path="url(#tb-cl)"><rect class="tb-shine" x="0" y="0" width="40" height="96" fill="url(#tb-gS)" transform="skewX(-20)" style="animation-delay:1.2s"/></g>
+<path d="M60 41A14 14 0 1 0 62 55" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M63 32v13H50z" fill="#fff"/></svg>
+<h2>Easy returns</h2><p>Hassle-free process</p></div>
+
+<div class="tb-b" style="--tb-i:3;--tb-c:#2f6bf0"><svg viewBox="0 0 96 96" role="img" aria-label="Instant Online Payment"><use href="#tb-medal" fill="url(#tb-gB)"/>
+<g clip-path="url(#tb-cl)"><rect class="tb-shine" x="0" y="0" width="40" height="96" fill="url(#tb-gS)" transform="skewX(-20)" style="animation-delay:1.8s"/></g>
+<g fill="none" stroke="#fff" stroke-width="3"><rect x="31" y="31" width="13" height="13" rx="2"/><rect x="52" y="31" width="13" height="13" rx="2"/><rect x="31" y="52" width="13" height="13" rx="2"/></g><g fill="#fff"><rect x="36" y="36" width="3" height="3"/><rect x="57" y="36" width="3" height="3"/><rect x="36" y="57" width="3" height="3"/><rect x="52" y="52" width="5" height="5"/><rect x="60" y="60" width="5" height="5"/><rect x="60" y="52" width="5" height="3"/></g></svg>
+<h2>Instant Online Payment</h2><p>Google Pay QR, UPI &amp; COD options</p></div>
+
+</div>
+</section>
