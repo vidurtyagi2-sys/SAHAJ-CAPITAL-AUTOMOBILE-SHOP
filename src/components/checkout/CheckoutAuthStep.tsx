@@ -218,7 +218,7 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
                 type="email"
                 value={authEmail}
                 onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="name@example.com"
+                placeholder="Enter your email address"
                 className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-slate-900 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 required
               />

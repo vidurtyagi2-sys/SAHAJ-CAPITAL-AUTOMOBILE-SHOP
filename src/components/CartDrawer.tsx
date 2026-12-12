@@ -192,7 +192,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     didAutoPrefillPinRef.current = true;
                     setDeliveryPincode(e.target.value);
                   }}
-                  placeholder="Enter 6-digit PIN (e.g. 201009, 400001)"
+                  placeholder="Enter 6-digit delivery pincode"
                   className="flex-1 bg-white border border-slate-300 focus:border-red-600 focus:ring-1 focus:ring-red-600 rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
                 />
                 {deliveryPincode && (
@@ -475,7 +475,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   type="text"
                   value={couponCode}
                   onChange={(e) => setCouponCode(e.target.value)}
-                  placeholder="Coupon Code (e.g. SAHAJ10)"
+                  placeholder="Enter coupon code"
                   className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 uppercase focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
               </div>

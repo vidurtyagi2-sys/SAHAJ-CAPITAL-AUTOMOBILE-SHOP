@@ -283,7 +283,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
                 setUtrNumber(digits);
                 if (digits.length === 12) setUtrError('');
               }}
-              placeholder="Enter 12-digit UTR / UPI Ref No. (e.g. 428910284910)"
+              placeholder="Enter 12-digit UTR / UPI Reference Number"
               className={`w-full bg-slate-50 border rounded-lg px-3 py-2.5 text-sm text-slate-900 focus:outline-none font-mono tracking-wider ${
                 utrError
                   ? 'border-rose-500 focus:border-rose-600'

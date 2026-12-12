@@ -93,7 +93,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
             type="text"
             value={customer.fullName}
             onChange={(e) => setCustomer({ ...customer, fullName: e.target.value })}
-            placeholder="e.g. Rahul Tyagi"
+            placeholder="Enter your full name"
             className={`w-full bg-white border ${formErrors.fullName ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600`}
           />
           {formErrors.fullName && <p className="text-[11px] text-rose-600 mt-1">{formErrors.fullName}</p>}
@@ -110,12 +110,12 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
               const sanitized = e.target.value.replace(/[^\d+\s-]/g, '');
               setCustomer({ ...customer, phone: sanitized });
             }}
-            placeholder="+91 9876543210"
+            placeholder="+91 10-digit mobile number"
             maxLength={16}
             className={`w-full bg-white border ${formErrors.phone ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-mono`}
           />
           <p className="text-[10px] text-slate-500 mt-0.5">
-            Country code +91 ke saath number dalein (e.g. +91 9876543210)
+            Country code +91 ke saath 10-digit mobile number dalein
           </p>
           {formErrors.phone && <p className="text-[11px] text-rose-600 mt-1">{formErrors.phone}</p>}
         </div>
@@ -130,7 +130,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
             type="email"
             value={customer.email}
             onChange={(e) => setCustomer({ ...customer, email: e.target.value })}
-            placeholder="name@example.com"
+            placeholder="Enter your email address"
             className="w-full bg-white border border-slate-300 text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
           />
         </div>
@@ -143,7 +143,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
             type="text"
             value={customer.bikeModel}
             onChange={(e) => setCustomer({ ...customer, bikeModel: e.target.value })}
-            placeholder="e.g. Royal Enfield Classic 350 / Pulsar 150"
+            placeholder="Enter your motorcycle brand & model"
             className="w-full bg-white border border-slate-300 text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
           />
         </div>
@@ -170,7 +170,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
             type="text"
             value={customer.city}
             onChange={(e) => setCustomer({ ...customer, city: e.target.value })}
-            placeholder="e.g. Ghaziabad"
+            placeholder="Enter your city"
             className={`w-full bg-white border ${formErrors.city ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600`}
           />
           {formErrors.city && <p className="text-[11px] text-rose-600 mt-1">{formErrors.city}</p>}
@@ -182,6 +182,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
             type="text"
             value={customer.state}
             onChange={(e) => setCustomer({ ...customer, state: e.target.value })}
+            placeholder="Enter your state"
             className="w-full bg-white border border-slate-300 text-slate-900 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
           />
         </div>
@@ -203,7 +204,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
                 setDeliveryPincode(val);
                 setPincodeResult(null);
               }}
-              placeholder="201009"
+              placeholder="6-digit PIN"
               maxLength={6}
               className={`w-full bg-white border ${formErrors.pincode ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-2.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-mono`}
             />

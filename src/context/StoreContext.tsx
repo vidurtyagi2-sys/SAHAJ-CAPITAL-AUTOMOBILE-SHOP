@@ -563,8 +563,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       email: email || prev?.email || '',
       street: prev && prev.email?.toLowerCase() === email ? prev.street : undefined,
       address: prev && prev.email?.toLowerCase() === email ? prev.address : undefined,
-      city: prev && prev.email?.toLowerCase() === email ? prev.city : 'Ghaziabad',
-      state: prev && prev.email?.toLowerCase() === email ? prev.state : 'Uttar Pradesh',
+      city: prev && prev.email?.toLowerCase() === email ? prev.city : '',
+      state: prev && prev.email?.toLowerCase() === email ? prev.state : '',
       pincode: prev && prev.email?.toLowerCase() === email ? prev.pincode : deliveryPincode || '',
       bikeModel:
         prev && prev.email?.toLowerCase() === email
@@ -780,7 +780,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       city: '',
       state: '',
       pincode: deliveryPincode || '',
-      bikeModel: selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350',
+      bikeModel: selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : '',
       createdAt: new Date().toISOString(),
     };
 
@@ -838,7 +838,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       city: found.city || '',
       state: found.state || '',
       pincode: found.pincode || '',
-      bikeModel: found.bikeModel || (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350'),
+      bikeModel: found.bikeModel || (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : ''),
       joinedAt: found.createdAt,
     };
     setCurrentUser(user);
@@ -877,7 +877,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       city: '',
       state: '',
       pincode: '',
-      bikeModel: selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350',
+      bikeModel: selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : '',
       createdAt: new Date().toISOString(),
     };
     setCustomerAccounts((prev) => [newAcc, ...prev]);
@@ -905,7 +905,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       city: data.city || '',
       state: data.state || '',
       pincode: data.pincode || deliveryPincode || '',
-      bikeModel: data.bikeModel || (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350'),
+      bikeModel: data.bikeModel || (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : ''),
       joinedAt: new Date().toISOString(),
     };
     setCurrentUser(user);

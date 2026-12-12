@@ -57,11 +57,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     email: currentUser?.email || '',
     street: currentUser?.address || '',
     city: currentUser?.city || '',
-    state: currentUser?.state || 'Uttar Pradesh',
+    state: currentUser?.state || '',
     pincode: currentUser?.pincode || deliveryPincode || '',
     bikeModel:
       currentUser?.bikeModel ||
-      (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : 'Royal Enfield Classic 350'),
+      (selectedBike ? `${selectedBike.brand} ${selectedBike.model}` : ''),
   });
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -195,7 +195,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const errors: Record<string, string> = {};
     if (!customer.fullName.trim()) errors.fullName = 'Please enter your full name';
     if (!normalizePhoneToE164(customer.phone)) {
-      errors.phone = 'Valid mobile number with +91 required (e.g. +91 9876543210)';
+      errors.phone = 'Please enter a valid 10-digit mobile number with +91';
     }
     if (!customer.street.trim()) errors.street = 'Delivery address is required';
     if (!customer.city.trim()) errors.city = 'City name is required';
