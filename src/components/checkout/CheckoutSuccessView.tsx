@@ -48,6 +48,12 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
             {order.paymentStatus} via {order.paymentMethod}
           </span>
         </div>
+        {order.razorpayPaymentId && (
+          <div className="flex justify-between border-b border-slate-200 pb-2">
+            <span className="text-slate-500">Razorpay Payment ID:</span>
+            <span className="text-slate-900 font-mono font-bold">{order.razorpayPaymentId}</span>
+          </div>
+        )}
         <div className="flex justify-between pt-1">
           <span className="text-slate-500">Total Amount:</span>
           <span className="text-red-600 font-black text-sm tabular-nums">

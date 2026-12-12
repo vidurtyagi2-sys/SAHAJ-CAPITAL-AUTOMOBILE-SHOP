@@ -106,7 +106,7 @@ service cloud.firestore {
           'subtotal', 'discount', 'shippingFee', 'total',
           'paymentMethod', 'paymentStatus', 'orderStatus',
           'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
-          'transactionRef', 'notes', 'statusHistory',
+          'transactionRef', 'razorpayPaymentId', 'notes', 'statusHistory',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -120,14 +120,15 @@ service cloud.firestore {
         && data.discount is number && data.discount >= 0 && data.discount <= 10000000
         && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 100000
         && data.total is number && data.total >= 0 && data.total <= 10000000
-        && data.paymentMethod in ['upi', 'card', 'netbanking', 'razorpay', 'cod']
-        && data.paymentStatus in ['paid', 'pending', 'failed']
+        && data.paymentMethod in ['upi', 'card', 'netbanking', 'razorpay', 'Online (Razorpay)', 'cod']
+        && data.paymentStatus in ['paid', 'Paid', 'pending', 'failed']
         && data.orderStatus in ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled']
         && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
         && (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 100))
         && (!('fshipOrderId' in data) || (data.fshipOrderId is string && data.fshipOrderId.size() <= 80))
         && (!('pickupRegistered' in data) || data.pickupRegistered is bool)
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
+        && (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 100))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 20))
         && data.createdAt is timestamp
@@ -251,6 +252,15 @@ service cloud.firestore {
             incoming().customerUid == request.auth.uid
             && incoming().orderStatus in ['pending', 'confirmed']
             && (incoming().paymentMethod != 'cod' || incoming().paymentStatus == 'pending')
+            && (
+              incoming().paymentMethod != 'Online (Razorpay)'
+              || (
+                incoming().paymentStatus == 'Paid'
+                && 'razorpayPaymentId' in incoming()
+                && incoming().razorpayPaymentId is string
+                && incoming().razorpayPaymentId.size() >= 4
+              )
+            )
             && (!('trackingNumber' in incoming()) || incoming().trackingNumber == '')
           )
         );
@@ -270,7 +280,7 @@ service cloud.firestore {
               'customer', 'items', 'subtotal', 'discount', 'shippingFee', 'total',
               'paymentMethod', 'paymentStatus', 'orderStatus',
               'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
-              'transactionRef', 'notes', 'statusHistory',
+              'transactionRef', 'razorpayPaymentId', 'notes', 'statusHistory',
               'updatedAt'
             ])
           )

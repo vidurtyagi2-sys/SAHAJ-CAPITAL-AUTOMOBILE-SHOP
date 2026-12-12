@@ -231,17 +231,22 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                     onClick={() =>
                       onUpdatePaymentStatus(
                         order.id,
-                        order.paymentStatus === 'paid' ? 'pending' : 'paid'
+                        order.paymentStatus?.toLowerCase() === 'paid' ? 'pending' : 'paid'
                       )
                     }
                     className={`text-xs px-2.5 py-1 rounded font-bold uppercase transition-colors ${
-                      order.paymentStatus === 'paid'
+                      order.paymentStatus?.toLowerCase() === 'paid'
                         ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                         : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                     }`}
-                    title="Click to toggle Paid/Pending"
+                    title={
+                      order.razorpayPaymentId
+                        ? `Razorpay ID: ${order.razorpayPaymentId} · Click to toggle Paid/Pending`
+                        : 'Click to toggle Paid/Pending'
+                    }
                   >
                     {order.paymentStatus} ({order.paymentMethod})
+                    {order.razorpayPaymentId ? ` · ${order.razorpayPaymentId}` : ''}
                   </button>
 
                   <select

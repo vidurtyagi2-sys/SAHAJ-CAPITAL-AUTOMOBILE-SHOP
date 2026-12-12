@@ -190,8 +190,14 @@ export function loadInitialSettings(): StoreSettings {
             : 10,
         enableCod: typeof parsed.enableCod === 'boolean' ? parsed.enableCod : true,
         enableUpiQr: typeof parsed.enableUpiQr === 'boolean' ? parsed.enableUpiQr : true,
-        enableRazorpay: typeof parsed.enableRazorpay === 'boolean' ? parsed.enableRazorpay : false,
-        razorpayKeyId: typeof parsed.razorpayKeyId === 'string' ? parsed.razorpayKeyId : '',
+        enableRazorpay:
+          typeof parsed.enableRazorpay === 'boolean'
+            ? parsed.enableRazorpay || !String(parsed.razorpayKeyId || '').trim()
+            : true,
+        razorpayKeyId:
+          typeof parsed.razorpayKeyId === 'string' && parsed.razorpayKeyId.trim()
+            ? parsed.razorpayKeyId.trim()
+            : INITIAL_SETTINGS.razorpayKeyId || 'rzp_test_UB62kZEaySbopx',
         fshipEnabled: typeof parsed.fshipEnabled === 'boolean' ? parsed.fshipEnabled : false,
         fshipEnv: parsed.fshipEnv === 'production' ? 'production' : 'staging',
         fshipPickupAddressId: typeof parsed.fshipPickupAddressId === 'string' ? parsed.fshipPickupAddressId : '',
@@ -367,6 +373,7 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
     fshipOrderId: d.fshipOrderId ? String(d.fshipOrderId) : undefined,
     pickupRegistered: typeof d.pickupRegistered === 'boolean' ? d.pickupRegistered : undefined,
     transactionRef: d.transactionRef ? String(d.transactionRef) : undefined,
+    razorpayPaymentId: d.razorpayPaymentId ? String(d.razorpayPaymentId) : undefined,
     notes: d.notes ? String(d.notes) : undefined,
     statusHistory: Array.isArray(d.statusHistory) ? (d.statusHistory as Order['statusHistory']) : undefined,
   };
@@ -404,8 +411,14 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
     announcement: String(d.announcement || prev.announcement),
     enableCod: typeof d.enableCod === 'boolean' ? d.enableCod : prev.enableCod !== false,
     enableUpiQr: typeof d.enableUpiQr === 'boolean' ? d.enableUpiQr : prev.enableUpiQr !== false,
-    enableRazorpay: typeof d.enableRazorpay === 'boolean' ? d.enableRazorpay : prev.enableRazorpay === true,
-    razorpayKeyId: typeof d.razorpayKeyId === 'string' ? d.razorpayKeyId : prev.razorpayKeyId || '',
+    enableRazorpay:
+      typeof d.enableRazorpay === 'boolean'
+        ? d.enableRazorpay || !String(d.razorpayKeyId || '').trim()
+        : prev.enableRazorpay !== false,
+    razorpayKeyId:
+      typeof d.razorpayKeyId === 'string' && d.razorpayKeyId.trim()
+        ? d.razorpayKeyId.trim()
+        : prev.razorpayKeyId || INITIAL_SETTINGS.razorpayKeyId || 'rzp_test_UB62kZEaySbopx',
     fshipEnabled: typeof d.fshipEnabled === 'boolean' ? d.fshipEnabled : prev.fshipEnabled === true,
     fshipEnv: d.fshipEnv === 'production' || d.fshipEnv === 'staging' ? d.fshipEnv : prev.fshipEnv || 'staging',
     fshipPickupAddressId:
@@ -431,6 +444,7 @@ export function buildNewOrderRecord(params: {
   transactionRef?: string;
   shippingFeeOverride?: number;
   discountOverride?: number;
+  razorpayPaymentId?: string;
 }): Order {
   const {
     cart,
@@ -441,6 +455,7 @@ export function buildNewOrderRecord(params: {
     transactionRef,
     shippingFeeOverride,
     discountOverride,
+    razorpayPaymentId,
   } = params;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
@@ -499,9 +514,21 @@ export function buildNewOrderRecord(params: {
     shippingFee,
     total,
     paymentMethod,
-    paymentStatus: paymentMethod === 'cod' ? 'pending' : 'paid',
+    paymentStatus:
+      paymentMethod === 'cod'
+        ? 'pending'
+        : paymentMethod === 'Online (Razorpay)'
+          ? 'Paid'
+          : 'paid',
     orderStatus: 'pending',
-    transactionRef: transactionRef || (paymentMethod === 'upi' ? `UPI/${Date.now().toString().slice(-8)}` : undefined),
+    transactionRef:
+      transactionRef ||
+      (razorpayPaymentId
+        ? `RZP: ${razorpayPaymentId}`
+        : paymentMethod === 'upi'
+          ? `UPI/${Date.now().toString().slice(-8)}`
+          : undefined),
+    razorpayPaymentId: razorpayPaymentId?.trim() || undefined,
     statusHistory: [
       {
         status: 'pending',

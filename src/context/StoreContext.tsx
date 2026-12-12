@@ -185,7 +185,8 @@ interface StoreContextType {
     paymentMethod: Order['paymentMethod'],
     transactionRef?: string,
     shippingFeeOverride?: number,
-    discountOverride?: number
+    discountOverride?: number,
+    razorpayPaymentId?: string
   ) => Order;
   updateOrderStatus: (
     orderId: string,
@@ -1145,7 +1146,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     paymentMethod: Order['paymentMethod'],
     transactionRef?: string,
     shippingFeeOverride?: number,
-    discountOverride?: number
+    discountOverride?: number,
+    razorpayPaymentId?: string
   ): Order => {
     const newOrder = buildNewOrderRecord({
       cart,
@@ -1156,6 +1158,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       transactionRef,
       shippingFeeOverride,
       discountOverride,
+      razorpayPaymentId,
     });
 
     cart.forEach((item) => updateStock(item.part.id, -item.quantity, false));

@@ -109,7 +109,8 @@ export function exportOrdersToExcel(orders: Order[], options?: ExcelExportOption
       'पिनकोड (Pincode)': order.customer?.pincode || '',
       'कुल राशि ₹ (Total Amount)': order.total,
       'पेमेंट मोड (Payment)': order.paymentMethod?.toUpperCase(),
-      'पेमेंट स्थिति (Payment Status)': order.paymentStatus === 'paid' ? 'Paid (भुगतान पूर्ण)' : 'Pending (बाकी)',
+      'पेमेंट स्थिति (Payment Status)':
+        order.paymentStatus?.toLowerCase() === 'paid' ? 'Paid (भुगतान पूर्ण)' : 'Pending (बाकी)',
       'आर्डर स्थिति (Order Status)': order.orderStatus,
       'आइटम संख्या (Items Count)': order.items?.length || 0,
       'सामान विवरण (Items Summary)': order.items?.map(i => `${i.name} (x${i.quantity})`).join('; ') || '',
@@ -165,7 +166,8 @@ export function exportCodReportToExcel(orders: Order[], options?: ExcelExportOpt
     'कूरियर पार्टनर (Courier)': order.courierName || 'FShip / Delhivery',
     'ऑर्डर स्थिति (Order Status)': order.orderStatus.toUpperCase(),
     'COD राशि ₹ (COD Amount)': order.total,
-    'COD कलेक्शन स्थिति': order.paymentStatus === 'paid' ? 'Collected / Paid (मिला)' : 'Pending Collection (बाकी)',
+    'COD कलेक्शन स्थिति':
+      order.paymentStatus?.toLowerCase() === 'paid' ? 'Collected / Paid (मिला)' : 'Pending Collection (बाकी)',
     'सामान (Items)': order.items?.map((i) => `${i.name} x${i.quantity}`).join('; ') || '',
   }));
 

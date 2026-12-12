@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { ShippingAddress, Order } from '../types';
 import { BrandLogo } from './BrandLogo';
@@ -13,6 +13,32 @@ import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
 import { CheckoutAddressStep } from './checkout/CheckoutAddressStep';
 import { CheckoutPaymentStep } from './checkout/CheckoutPaymentStep';
 import { CheckoutSuccessView } from './checkout/CheckoutSuccessView';
+
+const DEFAULT_RAZORPAY_KEY_ID = 'rzp_test_UB62kZEaySbopx';
+const RAZORPAY_CHECKOUT_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
+
+interface RazorpayPaymentSuccessResponse {
+  razorpay_payment_id?: string;
+  razorpay_order_id?: string;
+  razorpay_signature?: string;
+}
+
+interface RazorpayPaymentFailedResponse {
+  error?: {
+    code?: string;
+    description?: string;
+    reason?: string;
+  };
+}
+
+interface RazorpayInstance {
+  open: () => void;
+  on: (event: string, callback: (response: RazorpayPaymentFailedResponse) => void) => void;
+}
+
+interface RazorpayWindow extends Window {
+  Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
+}
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -68,16 +94,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [pincodeCheckLoading, setPincodeCheckLoading] = useState(false);
   const [pincodeResult, setPincodeResult] = useState<DelhiveryServiceabilityResult | null>(null);
 
-  // Dynamic Payment Settings from StoreSettings (COD & UPI QR default ON, Razorpay default OFF)
+  // Dynamic Payment Settings from StoreSettings (Razorpay Standard Checkout, UPI QR & COD)
   const enableUpiQr = settings.enableUpiQr !== false;
-  const enableRazorpay = settings.enableRazorpay === true;
+  const enableRazorpay = settings.enableRazorpay !== false;
   const enableCod = settings.enableCod !== false || (!enableUpiQr && !enableRazorpay);
-  const razorpayKeyId = (settings.razorpayKeyId || '').trim();
+  const razorpayKeyId = (settings.razorpayKeyId || '').trim() || DEFAULT_RAZORPAY_KEY_ID;
 
   const resolveEnabledMethod = (pref: 'prepaid' | 'cod'): Order['paymentMethod'] => {
     if (pref === 'cod' && enableCod) return 'cod';
-    if (enableUpiQr) return 'upi';
     if (enableRazorpay) return 'razorpay';
+    if (enableUpiQr) return 'upi';
     return 'cod';
   };
 
@@ -88,6 +114,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [utrNumber, setUtrNumber] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const paymentHandledRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -240,7 +267,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   };
 
-  const finalizePlacedOrder = (method: Order['paymentMethod'], transactionRef?: string) => {
+  const finalizePlacedOrder = (
+    method: Order['paymentMethod'],
+    transactionRef?: string,
+    razorpayPaymentId?: string
+  ) => {
     const normalizedPhone = normalizePhoneToE164(customer.phone) || customer.phone.trim();
     const normalizedCustomer: ShippingAddress = {
       ...customer,
@@ -251,7 +282,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       method,
       transactionRef,
       shippingFee,
-      activePrepaidDiscount
+      activePrepaidDiscount,
+      razorpayPaymentId
     );
 
     setIsProcessing(false);
@@ -264,21 +296,38 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const loadRazorpayCheckoutScript = (): Promise<boolean> => {
     return new Promise((resolve) => {
-      if ((window as unknown as { Razorpay?: unknown }).Razorpay) {
+      const rzpWin = window as unknown as RazorpayWindow;
+      if (rzpWin.Razorpay) {
         resolve(true);
         return;
       }
-      const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+      const existing = document.querySelector<HTMLScriptElement>(
+        `script[src="${RAZORPAY_CHECKOUT_SCRIPT_URL}"]`
+      );
       if (existing) {
-        existing.addEventListener('load', () => resolve(true), { once: true });
-        existing.addEventListener('error', () => resolve(false), { once: true });
-        return;
+        if (existing.dataset.rzpLoadState === 'error') {
+          existing.remove();
+        } else {
+          existing.addEventListener(
+            'load',
+            () => resolve(Boolean((window as unknown as RazorpayWindow).Razorpay)),
+            { once: true }
+          );
+          existing.addEventListener('error', () => resolve(false), { once: true });
+          return;
+        }
       }
       const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.src = RAZORPAY_CHECKOUT_SCRIPT_URL;
       script.async = true;
-      script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
+      script.onload = () => {
+        script.dataset.rzpLoadState = 'loaded';
+        resolve(Boolean((window as unknown as RazorpayWindow).Razorpay));
+      };
+      script.onerror = () => {
+        script.dataset.rzpLoadState = 'error';
+        resolve(false);
+      };
       document.body.appendChild(script);
     });
   };
@@ -297,52 +346,102 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       return;
     }
 
-    if (paymentMethod === 'razorpay') {
+    if (paymentMethod === 'razorpay' || paymentMethod === 'Online (Razorpay)') {
       if (!enableRazorpay || !razorpayKeyId) {
-        setPaymentError('Razorpay is not configured yet. Please select another payment method.');
+        setPaymentError('Online payment is currently unavailable. Please choose Cash on Delivery.');
         return;
       }
+      const amountInPaise = Math.round(grandTotal * 100);
+      if (!Number.isFinite(amountInPaise) || amountInPaise <= 0) {
+        setPaymentError('Order total must be greater than ₹0 to pay online.');
+        return;
+      }
+
+      paymentHandledRef.current = false;
       setIsProcessing(true);
+
       const loaded = await loadRazorpayCheckoutScript();
-      const RazorpayCtor = (window as unknown as { Razorpay?: new (opts: Record<string, unknown>) => { open: () => void; on: (evt: string, cb: (res: unknown) => void) => void } }).Razorpay;
+      const RazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
       if (!loaded || !RazorpayCtor) {
         setIsProcessing(false);
-        setPaymentError('Could not load Razorpay Checkout. Please check your internet connection or use UPI QR / COD.');
+        setPaymentError(
+          'Could not load Razorpay Checkout. Please check your internet connection and try again, or use Cash on Delivery.'
+        );
         return;
       }
+
+      const contactNumber =
+        normalizePhoneToE164(customer.phone) || customer.phone.replace(/\D/g, '').slice(-10);
+
       try {
         const rzp = new RazorpayCtor({
           key: razorpayKeyId,
-          amount: Math.round(grandTotal * 100),
+          amount: amountInPaise,
           currency: 'INR',
-          name: settings.storeName || 'Sahaj Capital Automobile',
-          description: `Spare Parts Booking (${cart.reduce((s, i) => s + i.quantity, 0)} items)`,
+          name: 'SAHAJ CAPITAL AUTOMOBILE',
+          description: 'Two-Wheeler Genuine Spare Parts Order',
           prefill: {
-            name: customer.fullName,
-            email: customer.email || settings.email,
-            contact: customer.phone.replace(/\D/g, '').slice(-10),
+            name: customer.fullName.trim(),
+            email: customer.email.trim(),
+            contact: contactNumber,
+          },
+          config: {
+            display: {
+              blocks: {
+                upi_only: {
+                  name: 'Pay via UPI',
+                  instruments: [{ method: 'upi' }],
+                },
+              },
+              sequence: ['block.upi_only'],
+              preferences: {
+                show_default_blocks: false,
+              },
+            },
           },
           theme: { color: '#dc2626' },
-          handler: (response: { razorpay_payment_id?: string }) => {
-            const ref = response?.razorpay_payment_id
-              ? `RZP: ${response.razorpay_payment_id}`
-              : `RZP: ${Date.now()}`;
-            finalizePlacedOrder('razorpay', ref);
+          handler: (response: RazorpayPaymentSuccessResponse) => {
+            if (paymentHandledRef.current) return;
+            const paymentId = (response?.razorpay_payment_id || '').trim();
+            if (!paymentId) {
+              setIsProcessing(false);
+              setPaymentError(
+                'Payment verification failed because no Razorpay payment ID was returned. Please try again.'
+              );
+              return;
+            }
+            paymentHandledRef.current = true;
+            finalizePlacedOrder('Online (Razorpay)', `RZP: ${paymentId}`, paymentId);
           },
           modal: {
             ondismiss: () => {
+              if (paymentHandledRef.current) return;
               setIsProcessing(false);
+              setPaymentError(
+                'Payment was cancelled before completion. No order was placed — you can retry or select Cash on Delivery.'
+              );
             },
           },
         });
-        rzp.on('payment.failed', () => {
+
+        rzp.on('payment.failed', (failureResponse: RazorpayPaymentFailedResponse) => {
+          if (paymentHandledRef.current) return;
+          paymentHandledRef.current = true;
           setIsProcessing(false);
-          setPaymentError('Razorpay payment was cancelled or failed. You can retry or switch payment mode.');
+          const reason = failureResponse?.error?.description?.trim();
+          setPaymentError(
+            reason
+              ? `Payment failed: ${reason}. No order was placed — please try again or choose Cash on Delivery.`
+              : 'Online payment failed or was declined. No order was placed — please try again or choose Cash on Delivery.'
+          );
         });
+
         rzp.open();
       } catch {
         setIsProcessing(false);
-        setPaymentError('Unable to launch Razorpay Checkout. Please verify the Razorpay Key ID in Admin Settings.');
+        setPaymentError(
+          'Unable to open Razorpay Checkout. Please retry or select another payment method.'
+        );
       }
       return;
     }
@@ -369,7 +468,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <p className="text-xs text-slate-500">
                 {step === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}
                 {step === 'details' && 'Confirm your shipping address in Ghaziabad or across India'}
-                {step === 'payment' && 'Official Google Pay QR, Instant UPI or Cash on Delivery'}
+                {step === 'payment' && 'Razorpay Online Payment, Google Pay UPI QR or Cash on Delivery'}
                 {step === 'success' && `Order ID: ${createdOrder?.id} · Track anytime in your account`}
               </p>
             </div>

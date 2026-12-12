@@ -190,13 +190,17 @@ export function sanitizeOrderForFirestore(
       imageUrl: clampStr(item.imageUrl, 1000),
     }));
 
-  const paymentMethod = (['upi', 'card', 'netbanking', 'razorpay', 'cod'] as const).includes(order.paymentMethod)
+  const paymentMethod = (
+    ['upi', 'card', 'netbanking', 'razorpay', 'Online (Razorpay)', 'cod'] as const
+  ).includes(order.paymentMethod)
     ? order.paymentMethod
     : 'cod';
-  const paymentStatus = (['paid', 'pending', 'failed'] as const).includes(order.paymentStatus)
+  const paymentStatus = (['paid', 'Paid', 'pending', 'failed'] as const).includes(order.paymentStatus)
     ? order.paymentStatus
     : paymentMethod === 'cod'
     ? 'pending'
+    : paymentMethod === 'Online (Razorpay)'
+    ? 'Paid'
     : 'paid';
   const orderStatus = (['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'] as const).includes(
     order.orderStatus
@@ -226,6 +230,7 @@ export function sanitizeOrderForFirestore(
   if (order.fshipOrderId) payload.fshipOrderId = clampStr(order.fshipOrderId, 80);
   if (typeof order.pickupRegistered === 'boolean') payload.pickupRegistered = order.pickupRegistered;
   if (order.transactionRef) payload.transactionRef = clampStr(order.transactionRef, 120);
+  if (order.razorpayPaymentId) payload.razorpayPaymentId = clampStr(order.razorpayPaymentId, 100);
   if (order.notes) payload.notes = clampStr(order.notes, 500);
   if (Array.isArray(order.statusHistory) && order.statusHistory.length > 0) {
     payload.statusHistory = order.statusHistory.slice(0, 20);

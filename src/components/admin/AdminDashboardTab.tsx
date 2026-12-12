@@ -172,8 +172,8 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
             <tbody className="divide-y divide-slate-800/80">
               {orders
                 .filter((o) => {
-                  if (dashboardFilter === 'paid') return o.paymentStatus === 'paid';
-                  if (dashboardFilter === 'pending') return o.paymentStatus === 'pending';
+                  if (dashboardFilter === 'paid') return o.paymentStatus?.toLowerCase() === 'paid';
+                  if (dashboardFilter === 'pending') return o.paymentStatus?.toLowerCase() === 'pending';
                   if (dashboardFilter === 'cod') return o.paymentMethod === 'cod';
                   return true;
                 })
@@ -227,7 +227,7 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
                     <td className="py-3 px-3 whitespace-nowrap">
                       <span
                         className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
-                          order.paymentStatus === 'paid'
+                          order.paymentStatus?.toLowerCase() === 'paid'
                             ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                             : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                         }`}

@@ -145,11 +145,11 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["upi", "card", "netbanking", "razorpay", "cod"]
+          "enum": ["upi", "card", "netbanking", "razorpay", "Online (Razorpay)", "cod"]
         },
         "paymentStatus": {
           "type": "string",
-          "enum": ["paid", "pending", "failed"]
+          "enum": ["paid", "Paid", "pending", "failed"]
         },
         "orderStatus": {
           "type": "string",
@@ -173,6 +173,10 @@
         "transactionRef": {
           "type": "string",
           "maxLength": 120
+        },
+        "razorpayPaymentId": {
+          "type": "string",
+          "maxLength": 100
         },
         "notes": {
           "type": "string",

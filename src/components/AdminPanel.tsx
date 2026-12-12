@@ -130,7 +130,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   }, []);
 
   // Derived metrics & filtered views
-  const totalRevenue = orders.reduce((sum, o) => (o.paymentStatus === 'paid' ? sum + o.total : sum), 0);
+  const totalRevenue = orders.reduce(
+    (sum, o) => (o.paymentStatus?.toLowerCase() === 'paid' ? sum + o.total : sum),
+    0
+  );
   const newOrdersCount = orders.filter((o) => o.orderStatus === 'pending').length;
   const confirmedReadyCount = orders.filter(
     (o) => o.orderStatus === 'confirmed' || o.orderStatus === 'packed'

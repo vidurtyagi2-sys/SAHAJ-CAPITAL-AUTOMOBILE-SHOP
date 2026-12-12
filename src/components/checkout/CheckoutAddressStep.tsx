@@ -69,8 +69,8 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
 }) => {
   const hasAnyPrepaidEnabled = enableUpiQr || enableRazorpay;
   const effectiveCod = enableCod || !hasAnyPrepaidEnabled;
-  const firstPrepaidMethod: Order['paymentMethod'] = enableUpiQr ? 'upi' : 'razorpay';
-  const prepaidSubtitle = [enableUpiQr ? 'Google Pay / UPI QR' : null, enableRazorpay ? 'Razorpay' : null]
+  const firstPrepaidMethod: Order['paymentMethod'] = enableRazorpay ? 'razorpay' : 'upi';
+  const prepaidSubtitle = [enableRazorpay ? 'Online Payment (Razorpay)' : null, enableUpiQr ? 'Google Pay / UPI QR' : null]
     .filter(Boolean)
     .join(' · ');
   return (

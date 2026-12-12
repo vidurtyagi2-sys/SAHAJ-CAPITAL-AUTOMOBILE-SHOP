@@ -65,10 +65,10 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
   const utrInputRef = useRef<HTMLInputElement | null>(null);
 
   const effectiveCod = enableCod || (!enableUpiQr && !enableRazorpay);
-  const firstPrepaidMethod: Order['paymentMethod'] | null = enableUpiQr
-    ? 'upi'
-    : enableRazorpay
-      ? 'razorpay'
+  const firstPrepaidMethod: Order['paymentMethod'] | null = enableRazorpay
+    ? 'razorpay'
+    : enableUpiQr
+      ? 'upi'
       : null;
 
   const enabledTabs: Array<{
@@ -78,19 +78,19 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
     isPrepaid: boolean;
   }> = [];
 
+  if (enableRazorpay) {
+    enabledTabs.push({
+      id: 'razorpay',
+      label: 'Online Payment',
+      sublabel: prepaidDiscountActive && prepaidPercent > 0 ? `Razorpay UPI · ${prepaidPercent}% OFF` : 'Pay via UPI',
+      isPrepaid: true,
+    });
+  }
   if (enableUpiQr) {
     enabledTabs.push({
       id: 'upi',
       label: 'Google Pay / UPI QR',
       sublabel: prepaidDiscountActive && prepaidPercent > 0 ? `${prepaidPercent}% OFF` : 'Instant UPI',
-      isPrepaid: true,
-    });
-  }
-  if (enableRazorpay) {
-    enabledTabs.push({
-      id: 'razorpay',
-      label: 'Razorpay Online',
-      sublabel: prepaidDiscountActive && prepaidPercent > 0 ? `${prepaidPercent}% OFF` : 'Cards / UPI / Bank',
       isPrepaid: true,
     });
   }
@@ -324,7 +324,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-700 leading-relaxed">
-            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> securely using UPI, Debit/Credit Card, NetBanking, or Wallets via Razorpay Checkout.
+            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> securely via UPI (Google Pay, PhonePe, Paytm, BHIM &amp; all UPI apps) using Razorpay Checkout.
           </p>
           {!hasRazorpayKey && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950 flex items-start gap-2">
@@ -422,11 +422,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
           type="button"
           disabled={isProcessing || (paymentMethod === 'razorpay' && !hasRazorpayKey)}
           onClick={handleConfirmClick}
-          className={`px-6 py-3 text-white font-black text-sm rounded-xl transition-all flex items-center gap-2 shadow-lg active:scale-[0.99] disabled:opacity-50 ${
-            paymentMethod === 'razorpay'
-              ? 'bg-sky-600 hover:bg-sky-700 shadow-sky-600/20'
-              : 'bg-red-600 hover:bg-red-700 shadow-red-600/20'
-          }`}
+          className="px-6 py-3 bg-red-600 hover:bg-red-700 shadow-red-600/20 text-white font-black text-sm rounded-xl transition-all flex items-center gap-2 shadow-lg active:scale-[0.99] disabled:opacity-50"
         >
           {isProcessing ? (
             <span>Processing Secure Payment...</span>
@@ -437,7 +433,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
                 {paymentMethod === 'cod'
                   ? `Confirm COD Order ₹${grandTotal.toLocaleString('en-IN')}`
                   : paymentMethod === 'razorpay'
-                    ? `Pay ₹${grandTotal.toLocaleString('en-IN')} with Razorpay`
+                    ? `Pay Online ₹${grandTotal.toLocaleString('en-IN')}`
                     : `Confirm & Pay ₹${grandTotal.toLocaleString('en-IN')}`}
               </span>
             </>

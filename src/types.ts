@@ -94,14 +94,15 @@ export interface Order {
   discount: number;
   shippingFee: number;
   total: number;
-  paymentMethod: 'upi' | 'card' | 'netbanking' | 'razorpay' | 'cod';
-  paymentStatus: 'paid' | 'pending' | 'failed';
+  paymentMethod: 'upi' | 'card' | 'netbanking' | 'razorpay' | 'Online (Razorpay)' | 'cod';
+  paymentStatus: 'paid' | 'Paid' | 'pending' | 'failed';
   orderStatus: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled';
   trackingNumber?: string;
   courierName?: string;
   fshipOrderId?: string;
   pickupRegistered?: boolean;
   transactionRef?: string;
+  razorpayPaymentId?: string;
   notes?: string;
   statusHistory?: Array<{
     status: string;
