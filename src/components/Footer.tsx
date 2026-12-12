@@ -11,6 +11,20 @@ interface FooterProps {
   onOpenPolicies?: (tab: PolicyTab) => void;
 }
 
+const POPULAR_BIKE_GROUPS: Array<{ brand: string; summary: string }> = [
+  { brand: 'Hero', summary: 'Splendor Plus, HF Deluxe, Passion Pro/Xtec, Glamour, Xtreme 125R/160R, XPulse 200 4V' },
+  { brand: 'Honda', summary: "Shine 100/125, SP 125, Unicorn, Hornet 2.0, CB350/H'ness CB350, Activa 6G/125, Dio" },
+  { brand: 'Bajaj', summary: 'Platina 100/110, CT 110X/125X, Pulsar 125/NS125/150/N160/NS160/NS200/RS200, Avenger Street 160/Cruise 220, Dominar 250/400' },
+  { brand: 'TVS', summary: 'Sport, Radeon, Star City Plus, Raider 125, Apache RTR 160/160 4V/200 4V, Ronin, Jupiter, NTORQ 125, XL100' },
+  { brand: 'Royal Enfield', summary: 'Classic 350, Bullet 350, Hunter 350, Meteor 350, Himalayan 450, Continental GT 650/Interceptor 650' },
+  { brand: 'Yamaha', summary: 'FZ-S Fi/FZ-X, MT-15 V2, R15 V4/R15S, Fascino 125, RayZR 125' },
+  { brand: 'Suzuki', summary: 'Gixxer/Gixxer SF, Access 125, Burgman Street 125' },
+  { brand: 'KTM', summary: '125/200/250/390 Duke, RC 200/390' },
+  { brand: 'Triumph', summary: 'Speed 400/Scrambler 400 X' },
+  { brand: 'Jawa', summary: '42/Perak' },
+  { brand: 'Yezdi', summary: 'Roadster/Adventure' },
+];
+
 export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies }) => {
   const { settings } = useStore();
   const [showQrModal, setShowQrModal] = useState(false);
@@ -33,9 +47,9 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
   return (
     <footer id="footer-section" className="bg-[#0b0f19] border-t-2 border-red-600 text-slate-400 text-xs">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           {/* Brand & Mission */}
-          <div className="space-y-3 md:col-span-1">
+          <div className="space-y-3">
             <div className="flex items-center gap-2.5">
               <div className="bg-white rounded-lg px-1.5 py-0.5 shrink-0 shadow-xs">
                 <BrandLogo size="sm" />
@@ -50,29 +64,12 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
               </div>
             </div>
             <p className="leading-relaxed text-slate-400 text-[11px]">
-              India&apos;s trusted online store for genuine OEM motorcycle spare parts. Fast 0–2 business days dispatch, 2–7 days pan-India delivery, and 7-Day Fitment Guarantee across Royal Enfield, Hero, Bajaj, Yamaha, KTM, TVS &amp; Honda.
+              India&apos;s trusted online store for genuine OEM motorcycle spare parts. Fast 0–2 business days dispatch, 2–7 days pan-India delivery, and 7-Day Fitment Guarantee across Hero, Honda, Bajaj, TVS, Royal Enfield, Yamaha, Suzuki, KTM, Triumph, Jawa &amp; Yezdi.
             </p>
             <div className="flex items-center gap-2 text-red-400 font-semibold pt-1 text-[11px]">
               <ShieldCheck className="w-4 h-4 text-red-500" />
               <span>100% Genuine OEM · GST Verified</span>
             </div>
-          </div>
-
-          {/* Supported Motorcycles */}
-          <div className="space-y-2">
-            <h4 className="text-white font-bold uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-              <span>Popular Bikes</span>
-            </h4>
-            <ul className="space-y-1.5 text-slate-400 text-[11px]">
-              <li>Royal Enfield Classic &amp; Bullet 350</li>
-              <li>Hero Splendor Plus &amp; HF Deluxe</li>
-              <li>Bajaj Pulsar 150 / 220F / NS200</li>
-              <li>Yamaha R15 V4 &amp; MT-15 V2</li>
-              <li>KTM Duke 200 &amp; Duke 390</li>
-              <li>Honda Activa 6G &amp; Shine 125</li>
-              <li>TVS Apache RTR 160 &amp; 200 4V</li>
-            </ul>
           </div>
 
           {/* Verified Business Contact, GSTIN & Registered Address */}
@@ -146,7 +143,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
             </div>
           </div>
 
-          {/* Mandatory E-Commerce Policies (Razorpay & Fship Verification Ready) */}
+          {/* Policies & Compliance */}
           <div className="space-y-2">
             <h4 className="text-white font-bold uppercase tracking-wider text-[11px] flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
@@ -189,6 +186,27 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
                 </a>
               </li>
             </ul>
+          </div>
+        </div>
+
+        {/* Popular Bikes — Single Compact Box */}
+        <div className="mt-7 pt-5 border-t border-slate-800/80">
+          <div className="bg-slate-900/50 border border-slate-800/80 rounded-xl px-4 py-3">
+            <h4 className="text-white font-bold uppercase tracking-wider text-[10px] flex items-center gap-1.5 mb-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+              <span>Popular Bikes</span>
+            </h4>
+            <p className="text-[10.5px] leading-relaxed text-slate-400">
+              {POPULAR_BIKE_GROUPS.map((group, idx) => (
+                <React.Fragment key={group.brand}>
+                  <span className="text-red-400 font-bold">{group.brand}:</span>{' '}
+                  <span className="text-slate-300">{group.summary}</span>
+                  {idx < POPULAR_BIKE_GROUPS.length - 1 && (
+                    <span className="mx-1.5 text-slate-600">|</span>
+                  )}
+                </React.Fragment>
+              ))}
+            </p>
           </div>
         </div>
 
