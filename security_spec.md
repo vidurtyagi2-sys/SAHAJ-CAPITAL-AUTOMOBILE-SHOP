@@ -10,6 +10,8 @@
 5. **Store Settings Protection**: `/settings/{settingId}` is publicly readable via single-doc `get` (only `settingId == 'store'`), `list` is denied, and writes require `isAdmin()` with strict key allowlists and bounded `categories` array (`<= 50`).
 6. **Privilege Escalation Prevention**: `/admins/{adminId}` can only be created, updated, or deleted by the bootstrapped verified owner (`vidurtyagi2@gmail.com` with `email_verified == true`). Self-assignment of admin privileges is blocked.
 7. **Live Visitor Presence Safety (Zero-PII)**: `/liveVisitors/{sessionId}` stores only non-PII presence metadata (`sessionId`, `page`, `region`, `createdAt`, `lastSeenAt`). `sessionId` must be 12–64 chars matching `^[a-zA-Z0-9_\-]+$`, `page` must be in the strict allowlist, `region` must be `<= 60` chars, `createdAt` and `lastSeenAt` must equal `request.time` on create (`createdAt` immutable on update), and shadow/PII fields are strictly rejected.
+8. **Walk-In Shop Sales Admin Isolation**: `/walkInSales/{saleId}` contains customer invoice PII (name, phone, address, city, state, pincode, email, optional GSTIN) and billing/GST figures; all reads (`get`/`list`) and writes (`create`/`update`/`delete`) are strictly restricted to verified store admins (`isAdmin()` / `isBootstrappedAdmin()` for list), with strict field allowlists, bounded items (`1..50`), GST rate bounds (`0..50`), and server-enforced timestamps.
+9. **Customer Directory Admin-Only PII Isolation**: `/customers/{customerId}` contains admin-managed customer PII (`name`, `email`, `phone`, `address`, `city`, `state`, `pincode`, `bikeModel`, `notes`) and never stores passwords. All `get`, `list`, `create`, `update`, and `delete` operations are restricted exclusively to verified store admins (`isAdmin()` / `isBootstrappedAdmin()` for list), with strict key allowlists and server-enforced timestamps.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
 1. **Unauthenticated Product Creation**: Anonymous client tries to create `/products/part-hack`.
@@ -25,3 +27,5 @@
 11. **Admin Email Spoofing (Unverified Email)**: Caller has token email `vidurtyagi2@gmail.com` but `email_verified: false` and attempts to write `/settings/store`.
 12. **Self-Assigned Admin Escalation**: Regular verified user tries to create `/admins/{theirUid}` with `{ role: "admin" }`.
 13. **LiveVisitor PII/Shadow Injection**: Client tries to write extra fields (`ip`, `phone`, `email`) or an oversized `region` (> 60 chars) or spoofed `lastSeenAt` to `/liveVisitors/{sessionId}`.
+14. **Non-Admin Walk-In Sales Read/Write**: Regular customer or anonymous visitor tries to read, list, create, update, or delete `/walkInSales/SCA-SHOP-1001`.
+15. **Non-Admin Customer Directory Read/Write or Password Injection**: Non-admin user tries to read/modify `/customers/cust-1`, or any caller attempts to inject a `password` shadow field into `/customers/cust-1`.

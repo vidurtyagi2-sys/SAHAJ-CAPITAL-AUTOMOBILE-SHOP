@@ -31,6 +31,7 @@ import {
   CustomerAccount,
   TeamMember,
   BlogPost,
+  WalkInSale,
 } from '../types';
 import {
   INITIAL_PRODUCTS,
@@ -100,6 +101,19 @@ import {
   persistBlogPostDoc,
   deleteBlogPostDoc,
 } from '../utils/contentFirestore';
+import {
+  loadInitialWalkInSales,
+  saveLocalWalkInSales,
+  sortWalkInSales,
+  mapFirestoreWalkInDoc,
+  persistWalkInSaleDoc,
+  deleteWalkInSaleDoc,
+} from '../utils/walkInFirestore';
+import {
+  mapFirestoreCustomerDoc,
+  persistCustomerProfileDoc,
+  deleteCustomerProfileDoc,
+} from '../utils/customerFirestore';
 
 export interface FirebaseCloudState {
   projectId: string;
@@ -226,6 +240,34 @@ interface StoreContextType {
   addBlogPost: (post: Omit<BlogPost, 'id' | 'createdAt' | 'slug'> & { slug?: string }) => BlogPost;
   updateBlogPost: (id: string, updates: Partial<BlogPost>) => void;
   deleteBlogPost: (id: string) => void;
+  walkInSales: WalkInSale[];
+  addWalkInSale: (
+    sale: Omit<WalkInSale, 'id' | 'createdAt'>,
+    deductStock?: boolean
+  ) => WalkInSale;
+  updateWalkInSale: (id: string, updates: Partial<WalkInSale>) => void;
+  deleteWalkInSale: (id: string) => void;
+  addCustomerDirectoryEntry: (
+    input: Omit<CustomerAccount, 'id' | 'password' | 'createdAt'>
+  ) => CustomerAccount;
+  updateCustomerDirectoryEntry: (
+    accountId: string | null,
+    updates: Partial<CustomerAccount>,
+    options?: {
+      syncOrders?: boolean;
+      matchEmail?: string;
+      matchPhone?: string;
+      orderIds?: string[];
+    }
+  ) => CustomerAccount;
+  deleteCustomerDirectoryEntry: (target: {
+    accountId?: string;
+    email?: string;
+    phone?: string;
+    name?: string;
+    orderIds?: string[];
+    deleteOrders?: boolean;
+  }) => void;
   resetToDefaults: () => void;
 }
 
@@ -246,8 +288,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [wishlist, setWishlist] = useState<string[]>(() => safeReadLocalJson('sahaj_moto_wishlist', []));
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(loadInitialTeamMembers);
   const [blogs, setBlogs] = useState<BlogPost[]>(loadInitialBlogPosts);
+  const [walkInSales, setWalkInSales] = useState<WalkInSale[]>(loadInitialWalkInSales);
   const teamCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
   const blogCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
+  const walkInCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
+  const walkInSalesRef = useRef<WalkInSale[]>(walkInSales);
+  const customerCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
+  const customerAccountsRef = useRef<CustomerAccount[]>(customerAccounts);
+
+  useEffect(() => {
+    walkInSalesRef.current = walkInSales;
+  }, [walkInSales]);
+
+  useEffect(() => {
+    customerAccountsRef.current = customerAccounts;
+  }, [customerAccounts]);
 
   const [adminMode, setAdminMode] = useState<boolean>(false);
   const [selectedBike, setSelectedBike] = useState<SelectedBike | null>(loadInitialSelectedBike);
@@ -597,6 +652,108 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => unsub();
   }, []);
 
+  // 4d. Admin-Only Real-Time Listener: Walk-In Shop Counter Sales (/walkInSales)
+  useEffect(() => {
+    if (
+      !firebaseAuthReady ||
+      !isFirebaseAdmin ||
+      !firebaseUser ||
+      !firebaseUser.emailVerified ||
+      !isAuthorizedAdminEmail(firebaseUser.email)
+    ) {
+      return;
+    }
+
+    const path = 'walkInSales';
+    const walkInQuery = query(collection(db, path), limit(500));
+    const unsub = onSnapshot(
+      walkInQuery,
+      (snapshot) => {
+        const nextMap = new Map<string, Timestamp>();
+        const list: WalkInSale[] = [];
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d.createdAt && typeof d.createdAt.toDate === 'function') {
+            nextMap.set(docSnap.id, d.createdAt as Timestamp);
+          }
+          list.push(mapFirestoreWalkInDoc(docSnap.id, d));
+        });
+        walkInCreatedAtRef.current = nextMap;
+        if (list.length > 0 || walkInSalesRef.current.length === 0) {
+          const sorted = sortWalkInSales(list);
+          setWalkInSales(sorted);
+          saveLocalWalkInSales(sorted);
+          markSyncedNow();
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    );
+    return () => unsub();
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+
+  // 4e. Admin-Only Real-Time Listener: Customers Directory (/customers)
+  useEffect(() => {
+    if (
+      !firebaseAuthReady ||
+      !isFirebaseAdmin ||
+      !firebaseUser ||
+      !firebaseUser.emailVerified ||
+      !isAuthorizedAdminEmail(firebaseUser.email)
+    ) {
+      return;
+    }
+
+    const path = 'customers';
+    const customersQuery = query(collection(db, path), limit(500));
+    const unsub = onSnapshot(
+      customersQuery,
+      (snapshot) => {
+        const nextMap = new Map<string, Timestamp>();
+        const localById = new Map(customerAccountsRef.current.map((a) => [a.id, a]));
+        const cloudList: CustomerAccount[] = [];
+        const cloudIds = new Set<string>();
+        const cloudEmails = new Set<string>();
+        const cloudPhones = new Set<string>();
+
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d.createdAt && typeof d.createdAt.toDate === 'function') {
+            nextMap.set(docSnap.id, d.createdAt as Timestamp);
+          }
+          const mapped = mapFirestoreCustomerDoc(docSnap.id, d, localById.get(docSnap.id));
+          cloudList.push(mapped);
+          cloudIds.add(mapped.id);
+          if (mapped.email.trim()) cloudEmails.add(mapped.email.trim().toLowerCase());
+          const p = (mapped.phone || '').replace(/\D/g, '').slice(-10);
+          if (p) cloudPhones.add(p);
+        });
+
+        customerCreatedAtRef.current = nextMap;
+
+        if (cloudList.length > 0) {
+          setCustomerAccounts((prev) => {
+            const localOnly = prev.filter((acc) => {
+              if (cloudIds.has(acc.id)) return false;
+              const emailKey = (acc.email || '').trim().toLowerCase();
+              const phoneKey = (acc.phone || '').replace(/\D/g, '').slice(-10);
+              if (emailKey && cloudEmails.has(emailKey)) return false;
+              if (phoneKey && cloudPhones.has(phoneKey)) return false;
+              return true;
+            });
+            return [...cloudList, ...localOnly];
+          });
+          markSyncedNow();
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    );
+    return () => unsub();
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+
   // Firestore Write Wrappers (delegated to storeHelpers)
   const persistProductToFirestore = async (part: SparePart) => {
     const ok = await persistProductDoc(part, isFirebaseAdmin, productCreatedAtRef.current);
@@ -850,7 +1007,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!cleanPass || cleanPass.length < 4) {
       return { success: false, message: 'Password must be at least 4 characters (पासवर्ड कम से कम 4 अक्षरों का होना चाहिए)' };
     }
-    if (customerAccounts.some((a) => a.email.toLowerCase() === cleanEmail)) {
+    if (customerAccounts.some((a) => !a.deleted && a.email.toLowerCase() === cleanEmail)) {
       return { success: false, message: 'Account with this email already exists! Please click Login or Forgot Password.' };
     }
 
@@ -903,7 +1060,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!cleanEmail) return { success: false, message: 'Please enter your email address (ईमेल आईडी दर्ज करें)' };
     if (!cleanPass) return { success: false, message: 'Please enter your password (पासवर्ड दर्ज करें)' };
 
-    const found = customerAccounts.find((a) => a.email.toLowerCase() === cleanEmail);
+    const found = customerAccounts.find((a) => !a.deleted && a.email.toLowerCase() === cleanEmail);
     if (!found) {
       return {
         success: false,
@@ -1457,6 +1614,295 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  // ============================================================================
+  // Walk-In / Physical Shop Counter Sales Operations
+  // ============================================================================
+  const addWalkInSale = (
+    saleInput: Omit<WalkInSale, 'id' | 'createdAt'>,
+    deductStock = true
+  ): WalkInSale => {
+    const randomSix = Math.floor(100000 + Math.random() * 900000);
+    const newSale: WalkInSale = {
+      ...saleInput,
+      id: `SCA-SHOP-${randomSix}`,
+      deductedStock: deductStock,
+      createdAt: new Date().toISOString(),
+    };
+    const next = sortWalkInSales([newSale, ...walkInSalesRef.current]);
+    setWalkInSales(next);
+    saveLocalWalkInSales(next);
+
+    if (deductStock) {
+      newSale.items.forEach((item) => {
+        if (item.productId) {
+          updateStock(item.productId, -item.quantity);
+        }
+      });
+    }
+
+    if (isFirebaseAdmin) {
+      void persistWalkInSaleDoc(newSale, isFirebaseAdmin, walkInCreatedAtRef.current).then(
+        (ok) => {
+          if (ok) markSyncedNow();
+        }
+      );
+    }
+    return newSale;
+  };
+
+  const updateWalkInSale = (id: string, updates: Partial<WalkInSale>) => {
+    const existing = walkInSalesRef.current.find((s) => s.id === id);
+    if (!existing) return;
+    const updated: WalkInSale = { ...existing, ...updates, id };
+    const next = sortWalkInSales(walkInSalesRef.current.map((s) => (s.id === id ? updated : s)));
+    setWalkInSales(next);
+    saveLocalWalkInSales(next);
+    if (isFirebaseAdmin) {
+      void persistWalkInSaleDoc(updated, isFirebaseAdmin, walkInCreatedAtRef.current).then(
+        (ok) => {
+          if (ok) markSyncedNow();
+        }
+      );
+    }
+  };
+
+  const deleteWalkInSale = (id: string) => {
+    const next = walkInSalesRef.current.filter((s) => s.id !== id);
+    setWalkInSales(next);
+    saveLocalWalkInSales(next);
+    if (isFirebaseAdmin) {
+      void deleteWalkInSaleDoc(id, isFirebaseAdmin, walkInCreatedAtRef.current).then((ok) => {
+        if (ok) markSyncedNow();
+      });
+    }
+  };
+
+  // ============================================================================
+  // Admin Customers Directory Management (Add / Edit / Delete + Firestore Sync)
+  // ============================================================================
+  const addCustomerDirectoryEntry = (
+    input: Omit<CustomerAccount, 'id' | 'password' | 'createdAt'>
+  ): CustomerAccount => {
+    const cleanEmail = (input.email || '').trim().toLowerCase();
+    const cleanPhone = (input.phone || '').trim();
+    const phoneDigits = cleanPhone.replace(/\D/g, '').slice(-10);
+
+    // If an old deleted tombstone matches this email/phone, reuse & reactivate it
+    const existingTombstone = customerAccountsRef.current.find((a) => {
+      if (!a.deleted) return false;
+      const eMatch = cleanEmail && a.email.trim().toLowerCase() === cleanEmail;
+      const pMatch = phoneDigits && (a.phone || '').replace(/\D/g, '').slice(-10) === phoneDigits;
+      return Boolean(eMatch || pMatch);
+    });
+
+    const newAccount: CustomerAccount = {
+      id: existingTombstone?.id || `cust-${Date.now()}`,
+      name: (input.name || 'Customer').trim() || 'Customer',
+      email: cleanEmail,
+      phone: cleanPhone,
+      address: (input.address || '').trim(),
+      city: (input.city || '').trim(),
+      state: (input.state || '').trim(),
+      pincode: (input.pincode || '').replace(/\D/g, '').slice(0, 6),
+      bikeModel: (input.bikeModel || '').trim(),
+      notes: input.notes?.trim() || undefined,
+      password: existingTombstone?.password || '',
+      deleted: false,
+      createdAt: existingTombstone?.createdAt || new Date().toISOString(),
+    };
+
+    setCustomerAccounts((prev) => {
+      if (existingTombstone) {
+        return prev.map((a) => (a.id === existingTombstone.id ? newAccount : a));
+      }
+      return [newAccount, ...prev];
+    });
+
+    if (isFirebaseAdmin) {
+      void persistCustomerProfileDoc(newAccount, isFirebaseAdmin, customerCreatedAtRef.current).then(
+        (ok) => {
+          if (ok) markSyncedNow();
+        }
+      );
+    }
+
+    return newAccount;
+  };
+
+  const updateCustomerDirectoryEntry = (
+    accountId: string | null,
+    updates: Partial<CustomerAccount>,
+    options?: {
+      syncOrders?: boolean;
+      matchEmail?: string;
+      matchPhone?: string;
+      orderIds?: string[];
+    }
+  ): CustomerAccount => {
+    const matchEmail = (options?.matchEmail || '').trim().toLowerCase();
+    const matchPhoneDigits = (options?.matchPhone || '').replace(/\D/g, '').slice(-10);
+
+    const existing =
+      (accountId && customerAccountsRef.current.find((a) => a.id === accountId)) ||
+      customerAccountsRef.current.find((a) => {
+        const eMatch = matchEmail && a.email.trim().toLowerCase() === matchEmail;
+        const pMatch =
+          matchPhoneDigits && (a.phone || '').replace(/\D/g, '').slice(-10) === matchPhoneDigits;
+        return Boolean(eMatch || pMatch);
+      });
+
+    const merged: CustomerAccount = {
+      id: existing?.id || accountId || `cust-${Date.now()}`,
+      name: (updates.name ?? existing?.name ?? 'Customer').trim() || 'Customer',
+      email: (updates.email ?? existing?.email ?? '').trim().toLowerCase(),
+      phone: (updates.phone ?? existing?.phone ?? '').trim(),
+      address: (updates.address ?? existing?.address ?? '').trim(),
+      city: (updates.city ?? existing?.city ?? '').trim(),
+      state: (updates.state ?? existing?.state ?? '').trim(),
+      pincode: (updates.pincode ?? existing?.pincode ?? '').replace(/\D/g, '').slice(0, 6),
+      bikeModel: (updates.bikeModel ?? existing?.bikeModel ?? '').trim(),
+      notes:
+        updates.notes !== undefined
+          ? updates.notes.trim() || undefined
+          : existing?.notes,
+      password: existing?.password || '',
+      deleted: false,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+    };
+
+    setCustomerAccounts((prev) => {
+      if (prev.some((a) => a.id === merged.id)) {
+        return prev.map((a) => (a.id === merged.id ? merged : a));
+      }
+      return [merged, ...prev];
+    });
+
+    if (isFirebaseAdmin) {
+      void persistCustomerProfileDoc(merged, isFirebaseAdmin, customerCreatedAtRef.current).then(
+        (ok) => {
+          if (ok) markSyncedNow();
+        }
+      );
+    }
+
+    if (options?.syncOrders) {
+      const targetOrderIds = new Set(options.orderIds || []);
+      const matchingOrders = ordersRef.current.filter((ord) => {
+        if (targetOrderIds.size > 0 && targetOrderIds.has(ord.id)) return true;
+        const ordEmail = (ord.customer.email || '').trim().toLowerCase();
+        const ordPhone = (ord.customer.phone || '').replace(/\D/g, '').slice(-10);
+        return Boolean(
+          (matchEmail && ordEmail === matchEmail) ||
+            (matchPhoneDigits && ordPhone === matchPhoneDigits)
+        );
+      });
+
+      matchingOrders.forEach((ord) => {
+        editOrder(ord.id, {
+          customer: {
+            ...ord.customer,
+            fullName: merged.name || ord.customer.fullName,
+            phone: merged.phone || ord.customer.phone,
+            email: merged.email || ord.customer.email,
+            street: merged.address || ord.customer.street,
+            city: merged.city || ord.customer.city,
+            state: merged.state || ord.customer.state,
+            pincode: merged.pincode || ord.customer.pincode,
+            bikeModel: merged.bikeModel || ord.customer.bikeModel,
+          },
+        });
+      });
+    }
+
+    return merged;
+  };
+
+  const deleteCustomerDirectoryEntry = (target: {
+    accountId?: string;
+    email?: string;
+    phone?: string;
+    name?: string;
+    orderIds?: string[];
+    deleteOrders?: boolean;
+  }) => {
+    const emailKey = (target.email || '').trim().toLowerCase();
+    const phoneDigits = (target.phone || '').replace(/\D/g, '').slice(-10);
+    const matchingOrderIds = target.orderIds || [];
+
+    // Optionally delete associated orders if admin explicitly checked that option
+    if (target.deleteOrders && matchingOrderIds.length > 0) {
+      matchingOrderIds.forEach((oid) => deleteOrder(oid));
+    }
+
+    const existingAccounts = customerAccountsRef.current.filter((a) => {
+      if (target.accountId && a.id === target.accountId) return true;
+      const eMatch = emailKey && a.email.trim().toLowerCase() === emailKey;
+      const pMatch = phoneDigits && (a.phone || '').replace(/\D/g, '').slice(-10) === phoneDigits;
+      return Boolean(eMatch || pMatch);
+    });
+
+    const hasRemainingOrders = !target.deleteOrders && matchingOrderIds.length > 0;
+
+    if (hasRemainingOrders) {
+      // Keep order history intact, but store a deleted tombstone so this buyer stays removed from Customers Directory
+      const primary = existingAccounts[0];
+      const tombstone: CustomerAccount = {
+        id: primary?.id || target.accountId || `cust-del-${Date.now()}`,
+        name: (target.name || primary?.name || 'Deleted Customer').trim() || 'Deleted Customer',
+        email: emailKey || primary?.email || '',
+        phone: (target.phone || primary?.phone || '').trim(),
+        address: primary?.address || '',
+        city: primary?.city || '',
+        state: primary?.state || '',
+        pincode: primary?.pincode || '',
+        bikeModel: primary?.bikeModel || '',
+        notes: primary?.notes,
+        password: '',
+        deleted: true,
+        createdAt: primary?.createdAt || new Date().toISOString(),
+      };
+
+      const duplicateIds = new Set(existingAccounts.slice(1).map((a) => a.id));
+      setCustomerAccounts((prev) => {
+        const cleaned = prev.filter((a) => !duplicateIds.has(a.id));
+        if (cleaned.some((a) => a.id === tombstone.id)) {
+          return cleaned.map((a) => (a.id === tombstone.id ? tombstone : a));
+        }
+        return [tombstone, ...cleaned];
+      });
+
+      if (isFirebaseAdmin) {
+        void persistCustomerProfileDoc(
+          tombstone,
+          isFirebaseAdmin,
+          customerCreatedAtRef.current
+        ).then((ok) => {
+          if (ok) markSyncedNow();
+        });
+        duplicateIds.forEach((dupId) => {
+          void deleteCustomerProfileDoc(dupId, isFirebaseAdmin, customerCreatedAtRef.current);
+        });
+      }
+      return;
+    }
+
+    // No remaining orders: permanently delete the customer record locally and in Firestore
+    const removeIds = new Set(existingAccounts.map((a) => a.id));
+    if (target.accountId) removeIds.add(target.accountId);
+
+    setCustomerAccounts((prev) => prev.filter((a) => !removeIds.has(a.id)));
+
+    if (isFirebaseAdmin) {
+      removeIds.forEach((cid) => {
+        void deleteCustomerProfileDoc(cid, isFirebaseAdmin, customerCreatedAtRef.current).then(
+          (ok) => {
+            if (ok) markSyncedNow();
+          }
+        );
+      });
+    }
+  };
+
   const resetToDefaults = () => {
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
@@ -1553,6 +1999,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addBlogPost,
         updateBlogPost,
         deleteBlogPost,
+        walkInSales,
+        addWalkInSale,
+        updateWalkInSale,
+        deleteWalkInSale,
+        addCustomerDirectoryEntry,
+        updateCustomerDirectoryEntry,
+        deleteCustomerDirectoryEntry,
         resetToDefaults,
       }}
     >

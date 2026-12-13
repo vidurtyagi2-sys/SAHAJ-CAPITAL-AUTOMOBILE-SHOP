@@ -27,20 +27,47 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
   const pickupPincode = settings.fshipSourcePincode?.trim() || BUSINESS_DETAILS.pickupPincode;
 
   const isPartialCod = order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
-  const advancePaid = isPartialCod ? order.advancePaid ?? 150 : order.paymentMethod === 'cod' ? 0 : order.total;
+  const isFullCod = order.paymentMode === 'COD' || order.paymentMethod === 'cod';
+  const advancePaid = isPartialCod
+    ? order.advancePaid ?? (order.isWalkInBill ? 0 : 150)
+    : isFullCod
+      ? order.paymentStatus?.toLowerCase() === 'paid'
+        ? order.total
+        : 0
+      : order.total;
   const codBalanceDue = isPartialCod
-    ? order.codBalanceDue ?? Math.max(0, order.total - 150)
-    : order.paymentMethod === 'cod'
-      ? order.total
+    ? order.codBalanceDue ?? Math.max(0, order.total - advancePaid)
+    : isFullCod
+      ? order.paymentStatus?.toLowerCase() === 'paid'
+        ? 0
+        : order.codBalanceDue ?? order.total
       : 0;
-  const refundDueIfAny = isPartialCod ? order.refundDueIfAny ?? Math.max(0, 150 - order.total) : 0;
+  const refundDueIfAny =
+    !order.isWalkInBill && isPartialCod
+      ? order.refundDueIfAny ?? Math.max(0, advancePaid - order.total)
+      : 0;
+
+  const hasExplicitGst = order.gstMode !== undefined;
+  const isNonGstInvoice =
+    hasExplicitGst && (order.gstMode === 'none' || (order.gstPercent ?? 0) <= 0);
+  const resolvedGstPercent = hasExplicitGst ? order.gstPercent ?? 0 : 18;
+  const resolvedGstAmount = hasExplicitGst
+    ? order.gstAmount ?? 0
+    : Math.round((order.subtotal * 0.18) / 1.18);
+  const isIntraState =
+    !order.customer.state?.trim() ||
+    order.customer.state.trim().toLowerCase().includes('uttar pradesh');
+  const showHsnColumn = order.items.some((item) => Boolean(item.hsnCode));
+  const displayInvoiceNumber = order.invoiceNumber?.trim() || `INV-${order.id}`;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:static print:bg-white print:p-0 print:block">
       <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col print:max-h-none print:max-w-none print:rounded-none print:shadow-none">
         {/* Sticky Modal Controls (Not printed) */}
         <div className="print:hidden shrink-0 p-3.5 sm:p-4 bg-slate-900 text-white flex items-center justify-between gap-2">
-          <span className="text-xs font-bold truncate">Tax Invoice &amp; Dispatch Receipt</span>
+          <span className="text-xs font-bold truncate">
+            {isNonGstInvoice ? 'Retail Bill & Counter Receipt' : 'Tax Invoice & Dispatch Receipt'}
+          </span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -92,17 +119,26 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                 <p className="text-slate-600">
                   Email: <strong>{primaryEmail}</strong> · Support: {secondaryEmail}
                 </p>
-                <p className="font-mono text-slate-900 font-bold">
-                  GSTIN: {settings.gstin || BUSINESS_DETAILS.gstin}
-                </p>
+                {!isNonGstInvoice && (
+                  <p className="font-mono text-slate-900 font-bold">
+                    GSTIN: {settings.gstin || BUSINESS_DETAILS.gstin}
+                  </p>
+                )}
               </div>
 
               <div className="sm:text-right shrink-0">
-                <span className="text-lg font-bold text-slate-900 uppercase">Tax Invoice</span>
+                <span className="text-lg font-bold text-slate-900 uppercase">
+                  {isNonGstInvoice ? 'Retail Invoice / Bill' : 'Tax Invoice'}
+                </span>
                 <p className="font-mono text-slate-600 mt-1">
-                  Invoice #: <strong>INV-{order.id}</strong>
+                  Invoice #: <strong>{displayInvoiceNumber}</strong>
                 </p>
-                <p className="text-slate-600">Date: {new Date(order.date).toLocaleDateString('en-IN')}</p>
+                <p className="text-slate-600">
+                  Date: {new Date(order.date).toLocaleDateString('en-IN')}
+                </p>
+                <p className="text-slate-600">
+                  Billing Mode: <strong>{order.paymentMode || 'Full Prepaid'}</strong>
+                </p>
                 <p className="text-slate-600">
                   Status: <strong className="uppercase text-emerald-700">{order.paymentStatus}</strong> ({order.paymentMethod})
                 </p>
@@ -117,26 +153,48 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
             {/* Customer & Shipping Details */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <div>
-                <h3 className="font-bold text-slate-900 uppercase text-[11px] mb-1">Billed &amp; Shipped To:</h3>
+                <h3 className="font-bold text-slate-900 uppercase text-[11px] mb-1">
+                  Billed &amp; Shipped To:
+                </h3>
                 <p className="font-bold text-slate-900 text-sm">{order.customer.fullName}</p>
-                <p className="text-slate-600">{order.customer.street}</p>
-                <p className="text-slate-600">
-                  {order.customer.city}, {order.customer.state} - {order.customer.pincode}
-                </p>
+                {order.customer.street && <p className="text-slate-600">{order.customer.street}</p>}
+                {(order.customer.city || order.customer.state || order.customer.pincode) && (
+                  <p className="text-slate-600">
+                    {[order.customer.city, order.customer.state].filter(Boolean).join(', ')}
+                    {order.customer.pincode ? ` - ${order.customer.pincode}` : ''}
+                  </p>
+                )}
                 <p className="text-slate-600">Mobile: {order.customer.phone}</p>
+                {order.customer.email && (
+                  <p className="text-slate-600">Email: {order.customer.email}</p>
+                )}
+                {order.customerGstin && (
+                  <p className="font-mono text-slate-900 font-semibold mt-0.5">
+                    Customer GSTIN: {order.customerGstin}
+                  </p>
+                )}
               </div>
 
               <div>
-                <h3 className="font-bold text-slate-900 uppercase text-[11px] mb-1">Shipment Information:</h3>
+                <h3 className="font-bold text-slate-900 uppercase text-[11px] mb-1">
+                  {order.isWalkInBill ? 'Counter / Dispatch Information:' : 'Shipment Information:'}
+                </h3>
                 <p className="text-slate-700">
                   Vehicle Fitment: <strong>{order.customer.bikeModel || 'Motorcycle OEM'}</strong>
                 </p>
                 <p className="text-slate-700">
-                  Courier Partner: <strong>{order.courierName || 'Fship / Delhivery Express'}</strong>
+                  Delivery / Courier:{' '}
+                  <strong>
+                    {order.courierName ||
+                      (order.isWalkInBill ? 'Shop Counter Pickup' : 'Fship / Delhivery Express')}
+                  </strong>
                 </p>
-                <p className="text-slate-700">
-                  Waybill / Tracking: <strong className="font-mono">{order.trackingNumber || 'Pending Dispatch'}</strong>
-                </p>
+                {(!order.isWalkInBill || order.trackingNumber) && (
+                  <p className="text-slate-700">
+                    Waybill / Tracking:{' '}
+                    <strong className="font-mono">{order.trackingNumber || 'Pending Dispatch'}</strong>
+                  </p>
+                )}
                 <p className="text-slate-700">
                   Dispatch Origin PIN: <strong className="font-mono">{pickupPincode}</strong>
                 </p>
@@ -154,6 +212,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                 <tr className="border-b-2 border-slate-300 text-slate-600 text-[11px] uppercase">
                   <th className="py-2">Item Description</th>
                   <th className="py-2">OEM Code</th>
+                  {showHsnColumn && <th className="py-2">HSN</th>}
                   <th className="py-2 text-right">Price</th>
                   <th className="py-2 text-center">Qty</th>
                   <th className="py-2 text-right">Total (₹)</th>
@@ -164,7 +223,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                   <tr key={i} className="py-2">
                     <td className="py-2.5 font-medium text-slate-900 max-w-xs">{item.name}</td>
                     <td className="py-2.5 font-mono text-slate-500">{item.partNumber}</td>
-                    <td className="py-2.5 text-right tabular-nums">₹{item.price.toLocaleString('en-IN')}</td>
+                    {showHsnColumn && (
+                      <td className="py-2.5 font-mono text-slate-500">{item.hsnCode || '—'}</td>
+                    )}
+                    <td className="py-2.5 text-right tabular-nums">
+                      ₹{item.price.toLocaleString('en-IN')}
+                    </td>
                     <td className="py-2.5 text-center tabular-nums">{item.quantity}</td>
                     <td className="py-2.5 text-right font-bold tabular-nums">
                       ₹{(item.price * item.quantity).toLocaleString('en-IN')}
@@ -176,40 +240,77 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
 
             {/* Calculations Summary */}
             <div className="flex justify-end pt-2">
-              <div className="w-72 space-y-1.5 text-right">
+              <div className="w-80 space-y-1.5 text-right">
                 <div className="flex justify-between text-slate-600">
                   <span>Subtotal:</span>
                   <span className="tabular-nums">₹{order.subtotal.toLocaleString('en-IN')}</span>
                 </div>
                 {order.discount > 0 && (
                   <div className="flex justify-between text-emerald-700 font-semibold">
-                    <span>Prepaid Discount:</span>
+                    <span>{order.isWalkInBill ? 'Discount:' : 'Prepaid Discount:'}</span>
                     <span className="tabular-nums">-₹{order.discount.toLocaleString('en-IN')}</span>
                   </div>
                 )}
+
+                {isNonGstInvoice ? (
+                  <div className="flex justify-between text-slate-600">
+                    <span>GST:</span>
+                    <span className="tabular-nums font-medium">Not Applicable (0%)</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>
+                        {hasExplicitGst
+                          ? `GST (${resolvedGstPercent}% ${
+                              order.gstMode === 'exclusive' ? 'Extra' : 'Incl.'
+                            }):`
+                          : 'Estimated GST (18% Incl.):'}
+                      </span>
+                      <span className="tabular-nums">
+                        {order.gstMode === 'exclusive' ? '+' : ''}₹
+                        {resolvedGstAmount.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    {hasExplicitGst && resolvedGstAmount > 0 && (
+                      <div className="text-[10px] text-slate-500 text-right tabular-nums">
+                        {isIntraState
+                          ? `CGST (${resolvedGstPercent / 2}%): ₹${(
+                              resolvedGstAmount / 2
+                            ).toFixed(2)} + SGST (${resolvedGstPercent / 2}%): ₹${(
+                              resolvedGstAmount / 2
+                            ).toFixed(2)}`
+                          : `IGST (${resolvedGstPercent}%): ₹${resolvedGstAmount.toLocaleString(
+                              'en-IN'
+                            )}`}
+                      </div>
+                    )}
+                  </>
+                )}
+
                 <div className="flex justify-between text-slate-600">
-                  <span>Estimated GST (18% Incl.):</span>
-                  <span className="tabular-nums">
-                    ₹{Math.round((order.subtotal * 0.18) / 1.18).toLocaleString('en-IN')}
+                  <span>
+                    {order.isWalkInBill ? 'Shipping / Fitting Charge:' : 'Shipping & Handling:'}
                   </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Shipping &amp; Handling:</span>
                   <span className="tabular-nums">
-                    {order.shippingFee === 0 ? 'FREE' : `₹${order.shippingFee}`}
+                    {order.shippingFee === 0 ? 'FREE' : `₹${order.shippingFee.toLocaleString('en-IN')}`}
                   </span>
                 </div>
                 <div className="flex justify-between text-base font-bold text-slate-900 pt-2 border-t border-slate-300">
-                  <span>Order Total:</span>
-                  <span className="tabular-nums text-blue-700">₹{order.total.toLocaleString('en-IN')}</span>
+                  <span>{order.isWalkInBill ? 'Invoice Total:' : 'Order Total:'}</span>
+                  <span className="tabular-nums text-blue-700">
+                    ₹{order.total.toLocaleString('en-IN')}
+                  </span>
                 </div>
 
-                {isPartialCod && (
+                {(isPartialCod || (order.isWalkInBill && isFullCod && codBalanceDue > 0)) && (
                   <div className="pt-1.5 space-y-1 border-t border-dashed border-slate-300">
-                    <div className="flex justify-between text-emerald-700 font-bold">
-                      <span>Token Advance Paid:</span>
-                      <span className="tabular-nums">₹{advancePaid.toLocaleString('en-IN')}</span>
-                    </div>
+                    {advancePaid > 0 && (
+                      <div className="flex justify-between text-emerald-700 font-bold">
+                        <span>{order.isWalkInBill ? 'Advance Paid:' : 'Token Advance Paid:'}</span>
+                        <span className="tabular-nums">₹{advancePaid.toLocaleString('en-IN')}</span>
+                      </div>
+                    )}
                     {refundDueIfAny > 0 ? (
                       <div className="text-left p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold text-[11px]">
                         Balance Payable on Delivery: ₹0 | Excess Refundable After Delivery: ₹
@@ -217,8 +318,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                       </div>
                     ) : (
                       <div className="flex justify-between text-red-700 font-black text-sm">
-                        <span>Balance Due on Delivery:</span>
-                        <span className="tabular-nums">₹{codBalanceDue.toLocaleString('en-IN')}</span>
+                        <span>
+                          {order.isWalkInBill ? 'Balance Payable:' : 'Balance Due on Delivery:'}
+                        </span>
+                        <span className="tabular-nums">
+                          ₹{codBalanceDue.toLocaleString('en-IN')}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -226,7 +331,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
               </div>
             </div>
 
-            {isPartialCod && (
+            {order.notes && (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
+                <strong className="text-slate-900">Remarks / Notes:</strong> {order.notes}
+              </div>
+            )}
+
+            {isPartialCod && !order.isWalkInBill && (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-950 font-medium leading-relaxed">
                 Note: ₹150 token advance is required to confirm your COD order. Any remaining/excess amount after order delivery &amp; shipping adjustment will be refunded directly to your UPI ID or Bank Account.
               </div>
@@ -252,3 +363,4 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
     </div>
   );
 };
+

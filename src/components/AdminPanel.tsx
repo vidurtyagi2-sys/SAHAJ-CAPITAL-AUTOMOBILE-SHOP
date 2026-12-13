@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
-import { SparePart, Order } from '../types';
+import { SparePart, Order, WalkInSale } from '../types';
 import { ShippingLabelModal } from './ShippingLabelModal';
 import { AdminCodReport } from './AdminCodReport';
 import { AdminTrackOrderModal } from './AdminTrackOrderModal';
 import { AdminFirebaseBar } from './AdminFirebaseBar';
 import { AdminProductsTab } from './admin/AdminProductsTab';
 import { AdminOrdersTab } from './admin/AdminOrdersTab';
-import { AdminCustomersTab } from './admin/AdminCustomersTab';
+import { AdminWalkInSalesTab } from './admin/AdminWalkInSalesTab';
+import {
+  AdminCustomersTab,
+  buildActiveCustomerDirectory,
+} from './admin/AdminCustomersTab';
 import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import { AdminSettingsTab } from './admin/AdminSettingsTab';
 import { AdminTeamTab } from './admin/AdminTeamTab';
@@ -65,6 +69,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     addBlogPost,
     updateBlogPost,
     deleteBlogPost,
+    walkInSales,
+    addWalkInSale,
+    updateWalkInSale,
+    deleteWalkInSale,
+    addCustomerDirectoryEntry,
+    updateCustomerDirectoryEntry,
+    deleteCustomerDirectoryEntry,
     resetToDefaults,
   } = useStore();
 
@@ -131,6 +142,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   ).length;
   const pendingOrdersCount = newOrdersCount + confirmedReadyCount;
   const lowStockCount = products.filter((p) => p.stock <= 5).length;
+  const activeCustomersCount = buildActiveCustomerDirectory(customerAccounts, orders).length;
 
   const filteredPipelineOrders = orders.filter((order) => {
     if (orderPipelineFilter === 'new' && order.orderStatus !== 'pending') return false;
@@ -243,9 +255,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           onSelectTab={setActiveTab}
           productsCount={products.length}
           ordersCount={orders.length}
+          walkInSalesCount={walkInSales.length}
           pendingOrdersCount={pendingOrdersCount}
           codOrdersCount={codOrdersCount}
-          customersCount={customerAccounts.length}
+          customersCount={activeCustomersCount}
           teamCount={teamMembers.length}
           blogsCount={blogs.length}
         />
@@ -337,7 +350,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         )}
 
         {activeTab === 'customers' && (
-          <AdminCustomersTab customerAccounts={customerAccounts} orders={orders} />
+          <AdminCustomersTab
+            customerAccounts={customerAccounts}
+            orders={orders}
+            onAddCustomer={addCustomerDirectoryEntry}
+            onUpdateCustomer={updateCustomerDirectoryEntry}
+            onDeleteCustomer={deleteCustomerDirectoryEntry}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+          />
         )}
 
         {activeTab === 'team' && (
@@ -361,9 +381,109 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           />
         )}
 
+        {activeTab === 'walkin_sales' && (
+          <AdminWalkInSalesTab
+            walkInSales={walkInSales}
+            orders={orders}
+            products={products}
+            onAddSale={addWalkInSale}
+            onUpdateSale={updateWalkInSale}
+            onDeleteSale={deleteWalkInSale}
+            onPrintInvoice={(sale: WalkInSale) => {
+              const billingType =
+                sale.billingType ||
+                (sale.paymentMethod === 'COD'
+                  ? 'COD'
+                  : sale.paymentStatus === 'Partial Paid'
+                    ? 'Partial COD'
+                    : 'Prepaid');
+              const mappedPaymentMode: Order['paymentMode'] =
+                billingType === 'Partial COD'
+                  ? 'Partial COD'
+                  : billingType === 'COD'
+                    ? 'COD'
+                    : 'Full Prepaid';
+              const mappedPaymentMethod: Order['paymentMethod'] =
+                billingType === 'Partial COD'
+                  ? 'Partial COD'
+                  : sale.paymentMethod === 'UPI'
+                    ? 'upi'
+                    : sale.paymentMethod === 'Card'
+                      ? 'card'
+                      : sale.paymentMethod === 'NetBanking'
+                        ? 'netbanking'
+                        : 'cod';
+              const mappedPaymentStatus: Order['paymentStatus'] =
+                sale.paymentStatus === 'Paid'
+                  ? 'Paid'
+                  : sale.paymentStatus === 'Partial Paid'
+                    ? 'Partial Paid'
+                    : 'pending';
+
+              const walkInOrder: Order = {
+                id: sale.id,
+                invoiceNumber: sale.invoiceNumber || `INV-${sale.id}`,
+                date: sale.date,
+                customer: {
+                  fullName: sale.customerName,
+                  phone: sale.phone || 'Counter Customer',
+                  email: sale.email || '',
+                  street:
+                    sale.address || 'Walk-In Counter Purchase — Sahaj Capital Automobile Shop',
+                  city: sale.city || 'Ghaziabad',
+                  state: sale.state || 'Uttar Pradesh',
+                  pincode: sale.pincode || '201016',
+                  bikeModel: sale.bikeModel,
+                },
+                customerGstin: sale.customerGstin,
+                items: sale.items.map((item) => ({
+                  id: item.id,
+                  name: item.name,
+                  partNumber: item.partNumber,
+                  hsnCode: item.hsnCode,
+                  price: item.price,
+                  quantity: item.quantity,
+                  imageUrl: '',
+                })),
+                subtotal: sale.subtotal,
+                discount: sale.discount,
+                shippingFee: sale.shippingFee ?? 0,
+                gstMode: sale.gstMode ?? 'none',
+                gstPercent: sale.gstPercent ?? 0,
+                gstAmount: sale.gstAmount ?? 0,
+                total: sale.total,
+                paymentMethod: mappedPaymentMethod,
+                paymentMode: mappedPaymentMode,
+                paymentStatus: mappedPaymentStatus,
+                advancePaid:
+                  typeof sale.advancePaid === 'number'
+                    ? sale.advancePaid
+                    : mappedPaymentStatus === 'Paid'
+                      ? sale.total
+                      : 0,
+                codBalanceDue:
+                  typeof sale.balanceDue === 'number'
+                    ? sale.balanceDue
+                    : mappedPaymentStatus === 'Paid'
+                      ? 0
+                      : sale.total,
+                courierName: sale.courierName || 'Shop Counter Pickup',
+                trackingNumber: sale.trackingNumber,
+                transactionRef: sale.transactionRef,
+                orderStatus: 'delivered',
+                isWalkInBill: true,
+                notes: sale.notes,
+              };
+              onViewInvoice(walkInOrder);
+            }}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+          />
+        )}
+
         {activeTab === 'dashboard' && (
           <AdminDashboardTab
             orders={orders}
+            walkInSales={walkInSales}
             productsCount={products.length}
             totalRevenue={totalRevenue}
             totalOrdersCount={orders.length}
@@ -378,9 +498,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
               setShowAddModal(true);
             }}
             onManageOrders={() => setActiveTab('orders')}
+            onOpenWalkInSales={() => setActiveTab('walkin_sales')}
             onOpenEditOrder={setEditingOrder}
             onDeleteOrderRequest={setOrderToDelete}
             onViewInvoice={onViewInvoice}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
           />
         )}
 

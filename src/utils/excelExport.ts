@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { SparePart, Order } from '../types';
+import { SparePart, Order, WalkInSale } from '../types';
 
 export interface ExcelExportOptions {
   fileName?: string;
@@ -253,4 +253,354 @@ export function exportCodReportToExcel(orders: Order[], options?: ExcelExportOpt
   const fileName = options?.fileName || `Sahaj_Capital_COD_Report_${timestamp}.xlsx`;
   XLSX.writeFile(workbook, fileName);
 }
+
+/**
+ * Helper to compute paid revenue collected from a Website Order
+ */
+function getWebsiteOrderCollectedAmount(order: Order): number {
+  if (order.paymentStatus?.toLowerCase() === 'paid') return order.total;
+  if (order.paymentStatus === 'Partial Paid') return order.advancePaid ?? 150;
+  return 0;
+}
+
+/**
+ * Helper to compute paid/collected amount from a Walk-In Shop Sale
+ */
+function getWalkInSaleCollectedAmount(sale: WalkInSale): number {
+  if (sale.paymentStatus === 'Paid') return sale.total;
+  if (sale.paymentStatus === 'Partial Paid') {
+    return Math.min(sale.total, Math.max(0, sale.advancePaid ?? 0));
+  }
+  return 0;
+}
+
+function getWalkInSalePendingAmount(sale: WalkInSale): number {
+  if (sale.paymentStatus === 'Paid') return 0;
+  if (typeof sale.balanceDue === 'number') return Math.max(0, sale.balanceDue);
+  return Math.max(0, sale.total - getWalkInSaleCollectedAmount(sale));
+}
+
+function formatWalkInGstLabel(sale: WalkInSale): string {
+  if (!sale.gstMode || sale.gstMode === 'none' || !(sale.gstPercent && sale.gstPercent > 0)) {
+    return 'No GST (0%)';
+  }
+  return `${sale.gstPercent}% (${sale.gstMode === 'inclusive' ? 'Included' : 'Extra'})`;
+}
+
+/**
+ * Exports Walk-In / Shop Counter Sales to a formatted Excel (.xlsx) sheet with a Grand Total row
+ */
+export function exportWalkInSalesToExcel(
+  sales: WalkInSale[],
+  options?: ExcelExportOptions
+): boolean {
+  if (!sales || sales.length === 0) return false;
+
+  const rows: Record<string, string | number>[] = sales.map((sale, index) => {
+    const fullAddress = [sale.address, sale.city, sale.state, sale.pincode]
+      .filter(Boolean)
+      .join(', ');
+    const billingType =
+      sale.billingType ||
+      (sale.paymentMethod === 'COD'
+        ? 'COD'
+        : sale.paymentStatus === 'Partial Paid'
+          ? 'Partial COD'
+          : 'Prepaid');
+    const collected = getWalkInSaleCollectedAmount(sale);
+    const pendingDue = getWalkInSalePendingAmount(sale);
+
+    return {
+      'क्र.सं (S.No)': index + 1,
+      'इनवॉइस नंबर (Invoice #)': sale.invoiceNumber || sale.id,
+      'दिनांक (Date & Time)': new Date(sale.date).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+      }),
+      'ग्राहक का नाम (Customer Name)': sale.customerName,
+      'मोबाइल नंबर (Phone)': sale.phone || 'N/A',
+      'पता (Address)': fullAddress || 'Shop Counter',
+      'ग्राहक GSTIN (Customer GSTIN)': sale.customerGstin || '',
+      'बाइक मॉडल (Bike Model)': sale.bikeModel || 'N/A',
+      'पार्ट्स विवरण (Parts Sold)': sale.items
+        .map(
+          (i) =>
+            `${i.name} (${i.partNumber}${i.hsnCode ? ` / HSN:${i.hsnCode}` : ''}) x${i.quantity} @₹${i.price}`
+        )
+        .join('; '),
+      'कुल मात्रा (Qty Total)': sale.items.reduce((sum, i) => sum + i.quantity, 0),
+      'सबटोटल ₹ (Subtotal)': sale.subtotal,
+      'छूट ₹ (Discount)': sale.discount,
+      'GST प्रकार व % (GST Rate)': formatWalkInGstLabel(sale),
+      'GST राशि ₹ (GST Amount)': sale.gstAmount ?? 0,
+      'शिपिंग / फिटिंग ₹ (Shipping)': sale.shippingFee ?? 0,
+      'कुल बिल राशि ₹ (Grand Total)': sale.total,
+      'बिलिंग प्रकार (Prepaid / COD)': billingType,
+      'पेमेंट माध्यम (Payment Mode)': sale.paymentMethod,
+      'पेमेंट स्थिति (Status)': sale.paymentStatus,
+      'प्राप्त राशि ₹ (Collected / Advance)': collected,
+      'बाकी राशि ₹ (Balance Due)': pendingDue,
+      'कूरियर / डिलीवरी (Courier)': sale.courierName || 'Shop Counter Pickup',
+      'नोट्स (Notes)': sale.notes || '',
+    };
+  });
+
+  const totalSubtotal = sales.reduce((sum, s) => sum + s.subtotal, 0);
+  const totalDiscount = sales.reduce((sum, s) => sum + s.discount, 0);
+  const totalGst = sales.reduce((sum, s) => sum + (s.gstAmount ?? 0), 0);
+  const totalShipping = sales.reduce((sum, s) => sum + (s.shippingFee ?? 0), 0);
+  const totalNet = sales.reduce((sum, s) => sum + s.total, 0);
+  const totalPaid = sales.reduce((sum, s) => sum + getWalkInSaleCollectedAmount(s), 0);
+  const totalPending = sales.reduce((sum, s) => sum + getWalkInSalePendingAmount(s), 0);
+
+  rows.push({
+    'क्र.सं (S.No)': '',
+    'इनवॉइस नंबर (Invoice #)': 'GRAND TOTAL',
+    'दिनांक (Date & Time)': `${sales.length} Walk-In Invoices`,
+    'ग्राहक का नाम (Customer Name)': `Collected: ₹${totalPaid.toLocaleString('en-IN')}`,
+    'मोबाइल नंबर (Phone)': `Due: ₹${totalPending.toLocaleString('en-IN')}`,
+    'पता (Address)': '',
+    'ग्राहक GSTIN (Customer GSTIN)': '',
+    'बाइक मॉडल (Bike Model)': '',
+    'पार्ट्स विवरण (Parts Sold)': '',
+    'कुल मात्रा (Qty Total)': sales.reduce(
+      (sum, s) => sum + s.items.reduce((iSum, item) => iSum + item.quantity, 0),
+      0
+    ),
+    'सबटोटल ₹ (Subtotal)': totalSubtotal,
+    'छूट ₹ (Discount)': totalDiscount,
+    'GST प्रकार व % (GST Rate)': '',
+    'GST राशि ₹ (GST Amount)': totalGst,
+    'शिपिंग / फिटिंग ₹ (Shipping)': totalShipping,
+    'कुल बिल राशि ₹ (Grand Total)': totalNet,
+    'बिलिंग प्रकार (Prepaid / COD)': '',
+    'पेमेंट माध्यम (Payment Mode)': '',
+    'पेमेंट स्थिति (Status)': '',
+    'प्राप्त राशि ₹ (Collected / Advance)': totalPaid,
+    'बाकी राशि ₹ (Balance Due)': totalPending,
+    'कूरियर / डिलीवरी (Courier)': '',
+    'नोट्स (Notes)': '',
+  });
+
+  const worksheet = XLSX.utils.json_to_sheet(rows);
+  worksheet['!cols'] = [
+    { wch: 10 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 36 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 52 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 20 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 22 },
+    { wch: 28 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, options?.sheetName || 'Walk-In Shop Sales');
+
+  const timestamp = new Date().toISOString().slice(0, 10);
+  const fileName =
+    options?.fileName || `Sahaj_Capital_WalkIn_Shop_Sales_${timestamp}.xlsx`;
+  XLSX.writeFile(workbook, fileName);
+  return true;
+}
+
+/**
+ * Exports a 3-sheet Combined Sales Excel workbook:
+ * 1. Total Sales Summary (Website Online vs Walk-In Shop vs Grand Total)
+ * 2. Walk-In Shop Sales
+ * 3. Website Online Orders
+ */
+export function exportCombinedSalesToExcel(
+  orders: Order[],
+  walkInSales: WalkInSale[],
+  options?: ExcelExportOptions
+): boolean {
+  if ((!orders || orders.length === 0) && (!walkInSales || walkInSales.length === 0)) {
+    return false;
+  }
+
+  const websiteBilledTotal = orders
+    .filter((o) => o.orderStatus !== 'cancelled')
+    .reduce((sum, o) => sum + o.total, 0);
+  const websitePaidCollected = orders.reduce(
+    (sum, o) => sum + getWebsiteOrderCollectedAmount(o),
+    0
+  );
+  const websitePendingAmount = Math.max(0, websiteBilledTotal - websitePaidCollected);
+
+  const walkInBilledTotal = walkInSales.reduce((sum, s) => sum + s.total, 0);
+  const walkInPaidCollected = walkInSales.reduce(
+    (sum, s) => sum + getWalkInSaleCollectedAmount(s),
+    0
+  );
+  const walkInPendingAmount = walkInSales.reduce(
+    (sum, s) => sum + getWalkInSalePendingAmount(s),
+    0
+  );
+
+  const grandTotalCollected = websitePaidCollected + walkInPaidCollected;
+  const grandTotalBilled = websiteBilledTotal + walkInBilledTotal;
+  const grandTotalPending = websitePendingAmount + walkInPendingAmount;
+
+  const summaryRows = [
+    {
+      'बिक्री चैनल (Sales Channel)': 'Website Online Orders (वेबसाइट आर्डर)',
+      'कुल बिल / आर्डर (Total Count)': orders.length,
+      'प्राप्त भुगतान ₹ (Paid / Collected)': websitePaidCollected,
+      'बाकी / Pending ₹ (Due / Udhaar)': websitePendingAmount,
+      'कुल बिल राशि ₹ (Total Billed Value)': websiteBilledTotal,
+      'हिस्सा % (Share of Collected)':
+        grandTotalCollected > 0
+          ? `${Math.round((websitePaidCollected / grandTotalCollected) * 100)}%`
+          : '0%',
+    },
+    {
+      'बिक्री चैनल (Sales Channel)': 'Walk-In Shop Counter (दुकान पर सीधी बिक्री)',
+      'कुल बिल / आर्डर (Total Count)': walkInSales.length,
+      'प्राप्त भुगतान ₹ (Paid / Collected)': walkInPaidCollected,
+      'बाकी / Pending ₹ (Due / Udhaar)': walkInPendingAmount,
+      'कुल बिल राशि ₹ (Total Billed Value)': walkInBilledTotal,
+      'हिस्सा % (Share of Collected)':
+        grandTotalCollected > 0
+          ? `${Math.round((walkInPaidCollected / grandTotalCollected) * 100)}%`
+          : '0%',
+    },
+    {
+      'बिक्री चैनल (Sales Channel)': 'GRAND TOTAL (Website + Walk-In Combined)',
+      'कुल बिल / आर्डर (Total Count)': orders.length + walkInSales.length,
+      'प्राप्त भुगतान ₹ (Paid / Collected)': grandTotalCollected,
+      'बाकी / Pending ₹ (Due / Udhaar)': grandTotalPending,
+      'कुल बिल राशि ₹ (Total Billed Value)': grandTotalBilled,
+      'हिस्सा % (Share of Collected)': '100%',
+    },
+  ];
+
+  const walkInRows =
+    walkInSales.length > 0
+      ? walkInSales.map((sale, index) => ({
+          'क्र.सं (S.No)': index + 1,
+          'इनवॉइस नंबर (Invoice #)': sale.invoiceNumber || sale.id,
+          'दिनांक (Date)': new Date(sale.date).toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+          }),
+          'ग्राहक का नाम (Customer)': sale.customerName,
+          'मोबाइल (Phone)': sale.phone || 'N/A',
+          'पता (Address)':
+            [sale.address, sale.city, sale.state, sale.pincode].filter(Boolean).join(', ') ||
+            'Shop Counter',
+          'पार्ट्स (Items)': sale.items
+            .map((i) => `${i.name} (x${i.quantity} @₹${i.price})`)
+            .join('; '),
+          'सबटोटल ₹': sale.subtotal,
+          'छूट ₹': sale.discount,
+          'GST %': formatWalkInGstLabel(sale),
+          'GST ₹': sale.gstAmount ?? 0,
+          'शिपिंग ₹': sale.shippingFee ?? 0,
+          'कुल राशि ₹ (Total)': sale.total,
+          'बिलिंग प्रकार': sale.billingType || 'Prepaid',
+          'पेमेंट माध्यम': sale.paymentMethod,
+          'स्थिति (Status)': sale.paymentStatus,
+          'प्राप्त ₹': getWalkInSaleCollectedAmount(sale),
+          'बाकी ₹': getWalkInSalePendingAmount(sale),
+          'नोट्स (Notes)': sale.notes || '',
+        }))
+      : [{ Info: 'No Walk-In Shop Sales recorded yet.' }];
+
+  const websiteRows =
+    orders.length > 0
+      ? orders.map((order, index) => ({
+          'क्र.सं (S.No)': index + 1,
+          'आर्डर आईडी (Order ID)': order.id,
+          'दिनांक (Date)': new Date(order.date).toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+          }),
+          'ग्राहक का नाम (Customer)': order.customer?.fullName || 'Customer',
+          'मोबाइल (Phone)': order.customer?.phone || '',
+          'शहर (City)': order.customer?.city || '',
+          'पार्ट्स (Items)':
+            order.items?.map((i) => `${i.name} (x${i.quantity})`).join('; ') || '',
+          'कुल राशि ₹ (Total)': order.total,
+          'प्राप्त राशि ₹ (Collected)': getWebsiteOrderCollectedAmount(order),
+          'पेमेंट मोड': order.paymentMode || order.paymentMethod,
+          'पेमेंट स्थिति': order.paymentStatus,
+          'आर्डर स्थिति': order.orderStatus,
+        }))
+      : [{ Info: 'No Website Online Orders recorded yet.' }];
+
+  const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
+  summarySheet['!cols'] = [
+    { wch: 42 },
+    { wch: 24 },
+    { wch: 28 },
+    { wch: 26 },
+    { wch: 28 },
+    { wch: 24 },
+  ];
+
+  const walkInSheet = XLSX.utils.json_to_sheet(walkInRows);
+  walkInSheet['!cols'] = [
+    { wch: 10 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 32 },
+    { wch: 46 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 26 },
+  ];
+
+  const websiteSheet = XLSX.utils.json_to_sheet(websiteRows);
+  websiteSheet['!cols'] = [
+    { wch: 10 },
+    { wch: 20 },
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 48 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 16 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, summarySheet, 'Total Sales Summary');
+  XLSX.utils.book_append_sheet(workbook, walkInSheet, 'Walk-In Shop Sales');
+  XLSX.utils.book_append_sheet(workbook, websiteSheet, 'Website Online Orders');
+
+  const timestamp = new Date().toISOString().slice(0, 10);
+  const fileName =
+    options?.fileName || `Sahaj_Capital_Combined_Sales_Report_${timestamp}.xlsx`;
+  XLSX.writeFile(workbook, fileName);
+  return true;
+}
+
+
 

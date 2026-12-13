@@ -596,6 +596,216 @@
         "createdAt",
         "lastSeenAt"
       ]
+    },
+    "WalkInSale": {
+      "title": "WalkInSale",
+      "description": "Physical shop counter / walk-in customer spare parts sale & invoice record managed exclusively by verified store admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "pincode": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "customerGstin": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "bikeModel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 50 spare part line items sold at the shop counter."
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "discount": {
+          "type": "number"
+        },
+        "shippingFee": {
+          "type": "number"
+        },
+        "gstMode": {
+          "type": "string",
+          "enum": ["none", "inclusive", "exclusive"]
+        },
+        "gstPercent": {
+          "type": "number"
+        },
+        "gstAmount": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "billingType": {
+          "type": "string",
+          "enum": ["Prepaid", "COD", "Partial COD"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Cash", "UPI", "Card", "NetBanking", "COD", "Udhaar / Credit"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Paid", "Partial Paid", "Pending"]
+        },
+        "advancePaid": {
+          "type": "number"
+        },
+        "balanceDue": {
+          "type": "number"
+        },
+        "courierName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "trackingNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "transactionRef": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "deductedStock": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "customerName",
+        "phone",
+        "items",
+        "subtotal",
+        "discount",
+        "total",
+        "paymentMethod",
+        "paymentStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Admin-managed customer directory profile (CRM contact, address, and bike model; never stores passwords).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "pincode": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "bikeModel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email",
+        "phone",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -646,6 +856,18 @@
         "$ref": "#/entities/LiveVisitor"
       },
       "description": "Anonymous, zero-PII storefront presence heartbeats for real-time All-India active viewer tracking."
+    },
+    "/walkInSales/{saleId}": {
+      "schema": {
+        "$ref": "#/entities/WalkInSale"
+      },
+      "description": "Strictly admin-only physical shop counter / walk-in customer sales ledger."
+    },
+    "/customers/{customerId}": {
+      "schema": {
+        "$ref": "#/entities/CustomerProfile"
+      },
+      "description": "Strictly admin-only customer directory profiles for editing and deleting customer contact records."
     }
   }
 }

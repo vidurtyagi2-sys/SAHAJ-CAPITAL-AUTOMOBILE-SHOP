@@ -14,6 +14,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { BrandLogo } from './BrandLogo';
 import { BOOTSTRAPPED_ADMIN_EMAIL, isAuthorizedAdminEmail } from '../firebase';
 
 interface AdminLoginModalProps {
@@ -178,8 +179,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         </button>
 
         <div className="text-center mb-5">
-          <div className="w-12 h-12 bg-red-50 border border-red-200 rounded-full flex items-center justify-center mx-auto mb-3 text-red-600">
-            <ShieldCheck className="w-6 h-6" />
+          <div className="flex justify-center mb-3">
+            <div className="px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 shadow-xs inline-flex items-center justify-center">
+              <BrandLogo size="lg" className="justify-center" />
+            </div>
           </div>
           <h3 className="text-lg font-black text-slate-900 mb-1">
             SAHAJ CAPITAL AUTOMOBILE Admin

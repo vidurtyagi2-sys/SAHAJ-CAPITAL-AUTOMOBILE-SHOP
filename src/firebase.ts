@@ -2,7 +2,15 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer, serverTimestamp, Timestamp } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { SparePart, Order, StoreSettings, TeamMember, BlogPost } from './types';
+import {
+  SparePart,
+  Order,
+  StoreSettings,
+  TeamMember,
+  BlogPost,
+  WalkInSale,
+  CustomerAccount,
+} from './types';
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
@@ -412,4 +420,182 @@ export function sanitizeBlogPostForFirestore(
 
   return payload;
 }
+
+export function sanitizeWalkInSaleForFirestore(
+  sale: WalkInSale,
+  mode: 'create' | 'update',
+  existingCreatedAt?: Timestamp
+): Record<string, unknown> {
+  const id = sanitizeDocId(sale.id, 'SCA-SHOP');
+  const safeItems = (Array.isArray(sale.items) && sale.items.length > 0
+    ? sale.items
+    : [{ id: 'item-1', name: 'Spare Part', partNumber: 'SHOP', price: sale.total || 0, quantity: 1 }]
+  )
+    .slice(0, 50)
+    .map((item) => {
+      const cleanedItem: Record<string, unknown> = {
+        id: clampStr(item.id, 128, `item-${Date.now()}`),
+        name: clampStr(item.name, 200, 'Spare Part'),
+        partNumber: clampStr(item.partNumber, 80, 'COUNTER'),
+        price: Math.max(0, Math.min(10000000, Number(item.price) || 0)),
+        quantity: Math.max(1, Math.min(1000, Math.floor(Number(item.quantity) || 1))),
+      };
+      if (item.productId) {
+        cleanedItem.productId = clampStr(item.productId, 128);
+      }
+      if (item.hsnCode && item.hsnCode.trim()) {
+        cleanedItem.hsnCode = clampStr(item.hsnCode, 30);
+      }
+      return cleanedItem;
+    });
+
+  const paymentMethod = (
+    ['Cash', 'UPI', 'Card', 'NetBanking', 'COD', 'Udhaar / Credit'] as const
+  ).includes(sale.paymentMethod)
+    ? sale.paymentMethod
+    : 'Cash';
+  const paymentStatus: 'Paid' | 'Partial Paid' | 'Pending' =
+    sale.paymentStatus === 'Pending'
+      ? 'Pending'
+      : sale.paymentStatus === 'Partial Paid'
+        ? 'Partial Paid'
+        : 'Paid';
+
+  const subtotal = Math.max(0, Math.min(10000000, Number(sale.subtotal) || 0));
+  const discount = Math.max(0, Math.min(10000000, Number(sale.discount) || 0));
+  const total = Math.max(0, Math.min(10000000, Number(sale.total) || 0));
+
+  const payload: Record<string, unknown> = {
+    id,
+    date: clampStr(sale.date || new Date().toISOString(), 64),
+    customerName: clampStr(sale.customerName, 120, 'Walk-In Customer'),
+    phone: clampStr(sale.phone || '', 30),
+    items: safeItems,
+    subtotal,
+    discount,
+    total,
+    paymentMethod,
+    paymentStatus,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (sale.invoiceNumber && sale.invoiceNumber.trim()) {
+    payload.invoiceNumber = clampStr(sale.invoiceNumber, 64);
+  }
+  if (sale.email && sale.email.trim()) {
+    payload.email = clampStr(sale.email, 120);
+  }
+  if (sale.address && sale.address.trim()) {
+    payload.address = clampStr(sale.address, 300);
+  }
+  if (sale.city && sale.city.trim()) {
+    payload.city = clampStr(sale.city, 100);
+  }
+  if (sale.state && sale.state.trim()) {
+    payload.state = clampStr(sale.state, 100);
+  }
+  if (sale.pincode && sale.pincode.trim()) {
+    payload.pincode = clampStr(sale.pincode, 12);
+  }
+  if (sale.customerGstin && sale.customerGstin.trim()) {
+    payload.customerGstin = clampStr(sale.customerGstin, 32).toUpperCase();
+  }
+  if (sale.bikeModel && sale.bikeModel.trim()) {
+    payload.bikeModel = clampStr(sale.bikeModel, 120);
+  }
+  if (typeof sale.shippingFee === 'number' && Number.isFinite(sale.shippingFee)) {
+    payload.shippingFee = Math.max(0, Math.min(100000, sale.shippingFee));
+  }
+  if (sale.gstMode && (['none', 'inclusive', 'exclusive'] as const).includes(sale.gstMode)) {
+    payload.gstMode = sale.gstMode;
+  }
+  if (typeof sale.gstPercent === 'number' && Number.isFinite(sale.gstPercent)) {
+    payload.gstPercent = Math.max(0, Math.min(50, sale.gstPercent));
+  }
+  if (typeof sale.gstAmount === 'number' && Number.isFinite(sale.gstAmount)) {
+    payload.gstAmount = Math.max(0, Math.min(10000000, sale.gstAmount));
+  }
+  if (
+    sale.billingType &&
+    (['Prepaid', 'COD', 'Partial COD'] as const).includes(sale.billingType)
+  ) {
+    payload.billingType = sale.billingType;
+  }
+  if (typeof sale.advancePaid === 'number' && Number.isFinite(sale.advancePaid)) {
+    payload.advancePaid = Math.max(0, Math.min(10000000, sale.advancePaid));
+  }
+  if (typeof sale.balanceDue === 'number' && Number.isFinite(sale.balanceDue)) {
+    payload.balanceDue = Math.max(0, Math.min(10000000, sale.balanceDue));
+  }
+  if (sale.courierName && sale.courierName.trim()) {
+    payload.courierName = clampStr(sale.courierName, 100);
+  }
+  if (sale.trackingNumber && sale.trackingNumber.trim()) {
+    payload.trackingNumber = clampStr(sale.trackingNumber, 80);
+  }
+  if (sale.transactionRef && sale.transactionRef.trim()) {
+    payload.transactionRef = clampStr(sale.transactionRef, 120);
+  }
+  if (sale.notes && sale.notes.trim()) {
+    payload.notes = clampStr(sale.notes, 500);
+  }
+  if (typeof sale.deductedStock === 'boolean') {
+    payload.deductedStock = sale.deductedStock;
+  }
+
+  if (mode === 'create') {
+    payload.createdAt = serverTimestamp();
+  } else if (existingCreatedAt) {
+    payload.createdAt = existingCreatedAt;
+  }
+
+  return payload;
+}
+
+export function sanitizeCustomerProfileForFirestore(
+  account: CustomerAccount,
+  mode: 'create' | 'update',
+  existingCreatedAt?: Timestamp
+): Record<string, unknown> {
+  const id = sanitizeDocId(account.id, 'cust');
+  const payload: Record<string, unknown> = {
+    id,
+    name: clampStr(account.name || 'Customer', 120, 'Customer'),
+    email: clampStr(account.email || '', 120).toLowerCase(),
+    phone: clampStr(account.phone || '', 30),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (account.address && account.address.trim()) {
+    payload.address = clampStr(account.address, 300);
+  }
+  if (account.city && account.city.trim()) {
+    payload.city = clampStr(account.city, 100);
+  }
+  if (account.state && account.state.trim()) {
+    payload.state = clampStr(account.state, 100);
+  }
+  if (account.pincode && account.pincode.trim()) {
+    payload.pincode = clampStr(account.pincode, 12);
+  }
+  if (account.bikeModel && account.bikeModel.trim()) {
+    payload.bikeModel = clampStr(account.bikeModel, 120);
+  }
+  if (account.notes && account.notes.trim()) {
+    payload.notes = clampStr(account.notes, 500);
+  }
+  if (typeof account.deleted === 'boolean') {
+    payload.deleted = account.deleted;
+  }
+
+  if (mode === 'create') {
+    payload.createdAt = serverTimestamp();
+  } else if (existingCreatedAt) {
+    payload.createdAt = existingCreatedAt;
+  }
+
+  return payload;
+}
+
+
 

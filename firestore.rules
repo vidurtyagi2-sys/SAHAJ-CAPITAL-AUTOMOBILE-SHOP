@@ -267,6 +267,76 @@ service cloud.firestore {
         && data.lastSeenAt is timestamp;
     }
 
+    function isValidWalkInSale(data) {
+      return data.keys().hasAll([
+          'id', 'date', 'customerName', 'phone', 'items',
+          'subtotal', 'discount', 'total', 'paymentMethod', 'paymentStatus',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'invoiceNumber', 'date', 'customerName', 'phone', 'email',
+          'address', 'city', 'state', 'pincode', 'customerGstin', 'bikeModel', 'items',
+          'subtotal', 'discount', 'shippingFee', 'gstMode', 'gstPercent', 'gstAmount', 'total',
+          'billingType', 'paymentMethod', 'paymentStatus', 'advancePaid', 'balanceDue',
+          'courierName', 'trackingNumber', 'transactionRef',
+          'notes', 'deductedStock', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64))
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 64
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.phone is string && data.phone.size() <= 30
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 100))
+        && (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 12))
+        && (!('customerGstin' in data) || (data.customerGstin is string && data.customerGstin.size() <= 32))
+        && (!('bikeModel' in data) || (data.bikeModel is string && data.bikeModel.size() <= 120))
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 10000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 10000000
+        && (!('shippingFee' in data) || (data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 100000))
+        && (!('gstMode' in data) || data.gstMode in ['none', 'inclusive', 'exclusive'])
+        && (!('gstPercent' in data) || (data.gstPercent is number && data.gstPercent >= 0 && data.gstPercent <= 50))
+        && (!('gstAmount' in data) || (data.gstAmount is number && data.gstAmount >= 0 && data.gstAmount <= 10000000))
+        && data.total is number && data.total >= 0 && data.total <= 10000000
+        && (!('billingType' in data) || data.billingType in ['Prepaid', 'COD', 'Partial COD'])
+        && data.paymentMethod in ['Cash', 'UPI', 'Card', 'NetBanking', 'COD', 'Udhaar / Credit']
+        && data.paymentStatus in ['Paid', 'Partial Paid', 'Pending']
+        && (!('advancePaid' in data) || (data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 10000000))
+        && (!('balanceDue' in data) || (data.balanceDue is number && data.balanceDue >= 0 && data.balanceDue <= 10000000))
+        && (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 100))
+        && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
+        && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('deductedStock' in data) || data.deductedStock is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerProfile(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'phone', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'phone', 'address', 'city', 'state', 'pincode',
+          'bikeModel', 'notes', 'deleted', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() <= 120
+        && data.phone is string && data.phone.size() <= 30
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 100))
+        && (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 12))
+        && (!('bikeModel' in data) || (data.bikeModel is string && data.bikeModel.size() <= 120))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('deleted' in data) || data.deleted is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection 1: /products/{productId} (Public Catalog, Admin-Only Writes)
     // =========================================================================
@@ -548,6 +618,82 @@ service cloud.firestore {
           || existing().lastSeenAt < request.time - duration.value(2, 'm')
           || existing().sessionId == sessionId
         );
+    }
+
+    // =========================================================================
+    // Collection 8: /walkInSales/{saleId} (Admin-Only Shop Counter Sales Ledger)
+    // =========================================================================
+    match /walkInSales/{saleId} {
+      allow get: if isVerifiedSignedIn()
+        && isValidId(saleId)
+        && isAdmin();
+
+      // Pillar 8: Zero get()/exists() in allow list
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(saleId)
+        && isValidWalkInSale(incoming())
+        && incoming().id == saleId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(saleId)
+        && isValidWalkInSale(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'invoiceNumber', 'date', 'customerName', 'phone', 'email',
+          'address', 'city', 'state', 'pincode', 'customerGstin', 'bikeModel', 'items',
+          'subtotal', 'discount', 'shippingFee', 'gstMode', 'gstPercent', 'gstAmount', 'total',
+          'billingType', 'paymentMethod', 'paymentStatus', 'advancePaid', 'balanceDue',
+          'courierName', 'trackingNumber', 'transactionRef',
+          'notes', 'deductedStock', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(saleId)
+        && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection 9: /customers/{customerId} (Admin-Only Customer Directory)
+    // =========================================================================
+    match /customers/{customerId} {
+      allow get: if isVerifiedSignedIn()
+        && isValidId(customerId)
+        && isAdmin();
+
+      // Pillar 8: Zero get()/exists() in allow list
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(customerId)
+        && isValidCustomerProfile(incoming())
+        && incoming().id == customerId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(customerId)
+        && isValidCustomerProfile(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'phone', 'address', 'city', 'state', 'pincode',
+          'bikeModel', 'notes', 'deleted', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(customerId)
+        && isAdmin();
     }
   }
 }

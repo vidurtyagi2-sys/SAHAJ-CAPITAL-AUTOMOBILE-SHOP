@@ -56,6 +56,8 @@ export interface CustomerAccount {
   state?: string;
   pincode?: string;
   bikeModel?: string;
+  notes?: string;
+  deleted?: boolean;
   createdAt: string;
 }
 
@@ -68,6 +70,7 @@ export interface OrderItem {
   id: string;
   name: string;
   partNumber: string;
+  hsnCode?: string;
   price: number;
   quantity: number;
   imageUrl: string;
@@ -110,6 +113,12 @@ export interface Order {
   gstBillingAddress?: string;
   pickupAddress?: string;
   rtoAddress?: string;
+  invoiceNumber?: string;
+  customerGstin?: string;
+  gstMode?: GstMode;
+  gstPercent?: number;
+  gstAmount?: number;
+  isWalkInBill?: boolean;
   notes?: string;
   statusHistory?: Array<{
     status: string;
@@ -181,4 +190,62 @@ export interface BlogPost {
   publishedDate: string;
   createdAt: string;
 }
+
+export type GstMode = 'none' | 'inclusive' | 'exclusive';
+
+export type WalkInBillingType = 'Prepaid' | 'COD' | 'Partial COD';
+
+export interface WalkInSaleItem {
+  id: string;
+  productId?: string;
+  name: string;
+  partNumber: string;
+  hsnCode?: string;
+  price: number;
+  quantity: number;
+}
+
+export type WalkInPaymentMethod =
+  | 'Cash'
+  | 'UPI'
+  | 'Card'
+  | 'NetBanking'
+  | 'COD'
+  | 'Udhaar / Credit';
+
+export interface WalkInSale {
+  id: string;
+  invoiceNumber?: string;
+  date: string;
+  customerName: string;
+  phone: string;
+  email?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  customerGstin?: string;
+  bikeModel?: string;
+  items: WalkInSaleItem[];
+  subtotal: number;
+  discount: number;
+  shippingFee?: number;
+  gstMode?: GstMode;
+  gstPercent?: number;
+  gstAmount?: number;
+  total: number;
+  billingType?: WalkInBillingType;
+  paymentMethod: WalkInPaymentMethod;
+  paymentStatus: 'Paid' | 'Partial Paid' | 'Pending';
+  advancePaid?: number;
+  balanceDue?: number;
+  courierName?: string;
+  trackingNumber?: string;
+  transactionRef?: string;
+  notes?: string;
+  deductedStock?: boolean;
+  createdAt: string;
+}
+
+
 
