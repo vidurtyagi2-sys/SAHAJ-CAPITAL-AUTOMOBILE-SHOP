@@ -295,25 +295,25 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto min-w-0">
+            <div className="relative w-full sm:w-56">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-slate-400" />
               <input
                 type="text"
                 value={dashboardSearch}
                 onChange={(e) => setDashboardSearch(e.target.value)}
                 placeholder="Search customer, order ID..."
-                className="bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-3 py-1 text-xs text-white focus:outline-none focus:border-amber-500 w-48"
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
               />
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-xs">
+            <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-xs overflow-x-auto max-w-full">
               {(['all', 'paid', 'pending', 'cod'] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setDashboardFilter(tab)}
-                  className={`px-2.5 py-1 rounded font-semibold capitalize text-[11px] transition-colors ${
+                  className={`px-2.5 py-1 rounded font-semibold capitalize text-[11px] whitespace-nowrap shrink-0 transition-colors ${
                     dashboardFilter === tab
                       ? 'bg-amber-500 text-black shadow-sm'
                       : 'text-slate-400 hover:text-white'

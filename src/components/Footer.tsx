@@ -291,11 +291,11 @@ export const Footer: React.FC<FooterProps> = ({
         </div>
 
         {/* Bottom Copyright */}
-        <div className="mt-8 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-slate-500">
-          <p>
+        <div className="mt-8 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-slate-500 text-center sm:text-left">
+          <p className="min-w-0">
             © 2019 - 2026 {BUSINESS_DETAILS.businessName} (GSTIN: {gstin}). All rights reserved. Ghaziabad, UP.
           </p>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-3 sm:gap-4 max-w-full">
             <button
               type="button"
               onClick={onOpenAdminLogin}
@@ -304,18 +304,18 @@ export const Footer: React.FC<FooterProps> = ({
               <Lock className="w-3 h-3 text-red-500" />
               <span>Store Owner Admin</span>
             </button>
-            <span>·</span>
+            <span className="hidden sm:inline">·</span>
             <button
               type="button"
               onClick={() => setShowQrModal(true)}
-              className="text-slate-400 hover:text-white transition-colors flex items-center gap-1.5 px-2.5 py-1 bg-slate-900 border border-slate-800 rounded-lg hover:border-slate-700"
+              className="text-slate-400 hover:text-white transition-colors flex items-center gap-1.5 px-2.5 py-1 bg-slate-900 border border-slate-800 rounded-lg hover:border-slate-700 max-w-full"
               title="Click to view & scan official Google Pay QR"
             >
-              <QrCode className="w-3.5 h-3.5 text-emerald-400" />
-              <span>
+              <QrCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="truncate">
                 UPI: <strong className="text-red-400 font-mono">{settings.upiId}</strong>
               </span>
-              <span className="text-[10px] text-emerald-400 font-bold ml-1">Scan QR</span>
+              <span className="text-[10px] text-emerald-400 font-bold ml-1 shrink-0">Scan QR</span>
             </button>
           </div>
         </div>

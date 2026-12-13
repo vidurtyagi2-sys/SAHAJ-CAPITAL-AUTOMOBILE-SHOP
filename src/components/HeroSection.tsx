@@ -146,9 +146,9 @@ export const HeroSection: React.FC = () => {
       <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 lg:pt-16 lg:pb-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           {/* Left Column: Headline and Trust */}
-          <div className="lg:col-span-7 space-y-6">
-            <div className="inline-flex items-center gap-2 text-xs font-bold tracking-wide text-red-700 bg-red-100/80 border border-red-300/80 px-3.5 py-1.5 rounded-full shadow-xs">
-              <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse" />
+          <div className="lg:col-span-7 space-y-6 min-w-0">
+            <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 max-w-full text-[11px] sm:text-xs font-bold tracking-wide text-red-700 bg-red-100/80 border border-red-300/80 px-3 py-1.5 rounded-xl shadow-xs">
+              <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse shrink-0" />
               <span>SAHAJ CAPITAL AUTOMOBILE</span>
               <span aria-hidden="true">·</span>
               <span>100% OEM GENUINE SPARES</span>
@@ -162,8 +162,8 @@ export const HeroSection: React.FC = () => {
             <div className="space-y-3 text-xs sm:text-[13.5px] text-slate-600 max-w-2xl leading-relaxed font-normal">
               <p>
                 India’s largest online store for bike spare parts and motorcycle accessories. Whether you ride a Honda scooter, a Royal Enfield thumper, a Bajaj commuter, a KTM supernaked, or an Ola electric scooter,{' '}
-                <strong className="text-slate-900 font-bold whitespace-nowrap">
-                  SAHAJ&nbsp;CAPITAL&nbsp;AUTOMOBILE
+                <strong className="text-slate-900 font-bold sm:whitespace-nowrap">
+                  SAHAJ CAPITAL AUTOMOBILE
                 </strong>{' '}
                 is your one-stop destination for genuine, original, and first-quality bike spare parts online — all at the best prices with fast delivery across India.
               </p>
@@ -213,8 +213,8 @@ export const HeroSection: React.FC = () => {
           </div>
 
           {/* Right Column: Bike Compatibility Finder Tool */}
-          <div id="bike-finder-section" className="lg:col-span-5">
-            <div className="bg-white border-2 border-red-100 rounded-3xl p-6 sm:p-7 shadow-xl shadow-red-950/5">
+          <div id="bike-finder-section" className="lg:col-span-5 min-w-0">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 lg:p-7 shadow-sm">
               <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -308,7 +308,7 @@ export const HeroSection: React.FC = () => {
           {FEATURE_CARDS.map(({ title, subtitle, Icon, badgeClass }) => (
             <div
               key={title}
-              className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs hover:shadow-md hover:border-red-200 transition-all"
+              className="flex items-center gap-3.5 p-3.5 rounded-xl bg-white border border-slate-200 shadow-sm hover:shadow-md hover:border-red-200 transition-all"
             >
               <div className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${badgeClass}`}>
                 <Icon className="w-6 h-6 stroke-[2.2]" aria-hidden="true" />

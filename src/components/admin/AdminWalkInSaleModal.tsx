@@ -22,7 +22,9 @@ import {
   CreditCard,
   Loader2,
   Minus,
+  CheckCircle2,
 } from 'lucide-react';
+import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 
 interface AdminWalkInSaleModalProps {
   editingSale: WalkInSale | null;
@@ -32,7 +34,7 @@ interface AdminWalkInSaleModalProps {
     editingSaleId: string | null,
     deductStock: boolean,
     printAfterSave: boolean
-  ) => void;
+  ) => WalkInSale | void;
   onClose: () => void;
 }
 
@@ -74,6 +76,8 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
   onClose,
 }) => {
   // Invoice & Customer Billing Address
+  const [activeSaleId, setActiveSaleId] = useState<string | null>(editingSale ? editingSale.id : null);
+  const saveFeedback = useSaveFeedback();
   const [invoiceNumber, setInvoiceNumber] = useState(editingSale?.invoiceNumber || '');
   const [saleDate, setSaleDate] = useState(toDatetimeLocalValue(editingSale?.date));
   const [customerName, setCustomerName] = useState(editingSale?.customerName || '');
@@ -373,10 +377,23 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
       trackingNumber: trackingNumber.trim() || undefined,
       transactionRef: transactionRef.trim() || undefined,
       notes: notes.trim() || undefined,
-      deductedStock: editingSale ? editingSale.deductedStock : deductStock,
+      deductedStock: activeSaleId ? (editingSale?.deductedStock ?? true) : deductStock,
     };
 
-    onSave(payload, editingSale ? editingSale.id : null, deductStock, printAfterSave);
+    if (printAfterSave) {
+      const saved = onSave(payload, activeSaleId, activeSaleId ? false : deductStock, true);
+      if (saved && saved.id && !activeSaleId) {
+        setActiveSaleId(saved.id);
+      }
+      return;
+    }
+
+    saveFeedback.runSave(() => {
+      const saved = onSave(payload, activeSaleId, activeSaleId ? false : deductStock, false);
+      if (saved && saved.id && !activeSaleId) {
+        setActiveSaleId(saved.id);
+      }
+    });
   };
 
   return (
@@ -1138,28 +1155,32 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {saveFeedback.isSaved && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 mr-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Saved!</span>
+              </span>
+            )}
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg"
+              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg cursor-pointer"
             >
-              Cancel
+              Close
             </button>
             <button
               type="button"
               onClick={() => submitForm(true)}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold rounded-lg inline-flex items-center gap-1.5 shadow-sm"
+              className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold rounded-lg inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>{editingSale ? 'Update & Print Invoice' : 'Save & Print Invoice'}</span>
+              <span>{activeSaleId ? 'Save & Print Invoice' : 'Save & Print Invoice'}</span>
             </button>
-            <button
-              type="button"
+            <AdminSaveButton
+              state={saveFeedback.state}
               onClick={() => submitForm(false)}
-              className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-xs font-extrabold rounded-lg shadow-sm"
-            >
-              {editingSale ? 'Save Changes' : 'Save Sale'}
-            </button>
+              label={activeSaleId ? 'Save Changes' : 'Save Sale'}
+            />
           </div>
         </div>
       </div>

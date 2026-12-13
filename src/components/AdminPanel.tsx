@@ -197,23 +197,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     setTimeout(() => setCopiedAwbOrderId(null), 2000);
   };
 
-  const handleSavePart = (payload: PartFormPayload, editingPartId: string | null) => {
-    if (editingPartId) updateProduct(editingPartId, payload);
-    else addProduct(payload);
-    setEditingPart(null);
-    setShowAddModal(false);
+  const handleSavePart = (
+    payload: PartFormPayload,
+    editingPartId: string | null
+  ): SparePart | void => {
+    let savedPart: SparePart | undefined;
+    if (editingPartId) {
+      updateProduct(editingPartId, payload);
+    } else {
+      savedPart = addProduct(payload);
+    }
     showToast(
-      `✓ पार्ट "${payload.name}" सफलतापूर्वक सेव हो गया!`,
-      'डेटा सुरक्षित सेव हो गया है। ज़रूरत होने पर आप ऊपर या नीचे से Excel Sheet डाउनलोड कर सकते हैं।',
+      `Saved successfully! पार्ट "${payload.name}" सेव हो गया`,
+      'डेटा सुरक्षित सेव हो गया है। आप बदलाव जारी रख सकते हैं या Close दबाएं।',
       payload.name
+    );
+    return savedPart;
+  };
+
+  const handleQuickSaveProduct = (
+    partId: string,
+    updates: Partial<SparePart>,
+    partName: string
+  ) => {
+    updateProduct(partId, updates);
+    showToast(
+      `Saved successfully! "${partName}" updated`,
+      `Price ₹${updates.price?.toLocaleString('en-IN') ?? '—'} · Stock ${updates.stock ?? '—'} units synced to Store & Firestore.`,
+      partName,
+      4000
+    );
+  };
+
+  const handleQuickSaveOrder = (
+    orderId: string,
+    updates: Pick<Order, 'orderStatus' | 'paymentStatus' | 'courierName' | 'trackingNumber'>
+  ) => {
+    editOrder(orderId, updates);
+    showToast(
+      `Saved successfully! Order ${orderId} updated`,
+      `Status: ${updates.orderStatus.toUpperCase()} · Payment: ${updates.paymentStatus}${
+        updates.trackingNumber ? ` · AWB: ${updates.trackingNumber}` : ''
+      }`,
+      undefined,
+      4500
     );
   };
 
   const handleSaveQuickPhotos = (partId: string, partName: string, cleanedImages: string[]) => {
     updateProduct(partId, { imageUrl: cleanedImages[0], images: cleanedImages });
-    setQuickPhotoPart(null);
     showToast(
-      `✓ "${partName}" की फोटो अपडेट हो गई और वेबसाइट पर दिख रही है!`,
+      `Saved successfully! "${partName}" photos updated`,
       `${cleanedImages.length} photo URL(s) saved & live on storefront.`,
       partName
     );
@@ -246,10 +280,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     : null;
 
   return (
-    <div className="min-h-screen bg-[#0b0d13] text-slate-100 flex flex-col">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#0b0d13] text-slate-100 flex flex-col">
       <AdminTopBar storeName={settings.storeName} onClose={onClose} />
 
-      <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-6">
         <AdminTabBar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -307,6 +341,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             }}
             onDeletePartRequest={setPartToDelete}
             onUpdateStock={updateStock}
+            onQuickSaveProduct={handleQuickSaveProduct}
           />
         )}
 
@@ -326,6 +361,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onOpenCodReport={() => setActiveTab('cod_report')}
             onUpdatePaymentStatus={updatePaymentStatus}
             onUpdateOrderStatus={updateOrderStatus}
+            onQuickSaveOrder={handleQuickSaveOrder}
             onOpenShippingPrompt={(orderId, existingTracking) =>
               setShippingPrompt({ orderId, initialTracking: existingTracking || '' })
             }
@@ -521,6 +557,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             testPincodeLoading={false}
             testPincodeResult={testPincodeResult}
             onTestDelhiveryPincode={handleTestDelhiveryPincode}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
           />
         )}
       </div>
@@ -552,9 +589,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           initialTrackingNumber={shippingPrompt.initialTracking}
           onConfirmManualDispatch={(orderId, courierPartner, trackingNumber) => {
             updateOrderStatus(orderId, 'shipped', courierPartner, trackingNumber);
-            setShippingPrompt(null);
             showToast(
-              `Dispatched: ${orderId}`,
+              `Saved successfully! Dispatched ${orderId}`,
               `Courier: ${courierPartner} · AWB: ${trackingNumber} — Live tracking is now visible to customer.`,
               undefined,
               5000
@@ -594,9 +630,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           order={editingOrder}
           onSave={(orderId, updates) => {
             editOrder(orderId, updates);
-            setEditingOrder(null);
             showToast(
-              `✓ आर्डर #${orderId} सफलतापूर्वक अपडेट हो गया!`,
+              `Saved successfully! आर्डर #${orderId} अपडेट हो गया`,
               'सभी बदलाव सुरक्षित सेव हो चुके हैं।'
             );
           }}

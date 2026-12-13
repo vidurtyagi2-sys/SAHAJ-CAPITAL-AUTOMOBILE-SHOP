@@ -12,6 +12,7 @@ import {
   Package,
   ExternalLink,
 } from 'lucide-react';
+import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 
 interface AdminDispatchModalProps {
   order: Order;
@@ -54,6 +55,7 @@ export const AdminDispatchModal: React.FC<AdminDispatchModalProps> = ({
   const [weightGrams, setWeightGrams] = useState<number>(Math.max(500, totalQty * 450));
   const [copiedFship, setCopiedFship] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const saveFeedback = useSaveFeedback();
 
   const isPartialCod =
     order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
@@ -141,7 +143,9 @@ export const AdminDispatchModal: React.FC<AdminDispatchModalProps> = ({
       return;
     }
     setValidationError(null);
-    onConfirmManualDispatch(order.id, cleanCourier, cleanAwb);
+    saveFeedback.runSave(() => {
+      onConfirmManualDispatch(order.id, cleanCourier, cleanAwb);
+    });
   };
 
   return (
@@ -359,21 +363,30 @@ export const AdminDispatchModal: React.FC<AdminDispatchModalProps> = ({
               </p>
             )}
 
-            <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 text-slate-400 hover:text-white font-semibold"
-              >
-                Close
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold rounded-xl flex items-center gap-1.5 shadow-md transition"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Mark Dispatched &amp; Save AWB</span>
-              </button>
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800">
+              <div className="text-[11px]">
+                {saveFeedback.isSaved && (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>AWB Saved &amp; Dispatched!</span>
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-semibold cursor-pointer"
+                >
+                  Close
+                </button>
+                <AdminSaveButton
+                  type="submit"
+                  state={saveFeedback.state}
+                  label="Save AWB & Mark Dispatched"
+                  className="px-4 py-2 rounded-xl"
+                />
+              </div>
             </div>
           </form>
         </div>

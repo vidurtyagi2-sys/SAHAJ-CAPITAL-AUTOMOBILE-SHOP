@@ -13,11 +13,12 @@ import {
   Pencil,
   Trash2,
   X,
-  Save,
   AlertTriangle,
   Loader2,
   StickyNote,
+  CheckCircle2,
 } from 'lucide-react';
+import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 
 export interface CustomerDirectoryRow {
   key: string;
@@ -211,6 +212,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
   const [deletingRow, setDeletingRow] = useState<CustomerDirectoryRow | null>(null);
   const [deleteWithOrders, setDeleteWithOrders] = useState(false);
+  const saveFeedback = useSaveFeedback();
 
   const customers = useMemo(
     () => buildActiveCustomerDirectory(customerAccounts, orders),
@@ -318,10 +320,55 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
       return;
     }
 
-    if (editingRow) {
-      onUpdateCustomer(
-        editingRow.accountId || null,
-        {
+    setFormError(null);
+
+    saveFeedback.runSave(() => {
+      if (editingRow) {
+        const updatedAcc = onUpdateCustomer(
+          editingRow.accountId || null,
+          {
+            name: cleanName,
+            phone: cleanPhone,
+            email: cleanEmail,
+            address: form.address.trim(),
+            pincode: form.pincode.replace(/\D/g, '').slice(0, 6),
+            city: form.city.trim(),
+            state: form.state.trim(),
+            bikeModel: form.bikeModel.trim(),
+            notes: form.notes.trim(),
+          },
+          {
+            syncOrders: form.syncOrders && editingRow.ordersCount > 0,
+            matchEmail: editingRow.email,
+            matchPhone: editingRow.phone,
+            orderIds: editingRow.orderIds,
+          }
+        );
+        setEditingRow((prev) =>
+          prev
+            ? {
+                ...prev,
+                accountId: updatedAcc.id,
+                name: cleanName,
+                phone: cleanPhone,
+                email: cleanEmail,
+                address: form.address.trim(),
+                pincode: form.pincode.replace(/\D/g, '').slice(0, 6),
+                city: form.city.trim(),
+                state: form.state.trim(),
+                bikeModel: form.bikeModel.trim(),
+                notes: form.notes.trim(),
+              }
+            : prev
+        );
+        onNotify?.(
+          `Saved successfully! Customer "${cleanName}" updated`,
+          form.syncOrders && editingRow.ordersCount > 0
+            ? `Directory & ${editingRow.ordersCount} linked order(s) updated & synced.`
+            : 'Customer details saved to directory & cloud.'
+        );
+      } else {
+        const created = onAddCustomer({
           name: cleanName,
           phone: cleanPhone,
           email: cleanEmail,
@@ -330,40 +377,30 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
           city: form.city.trim(),
           state: form.state.trim(),
           bikeModel: form.bikeModel.trim(),
-          notes: form.notes.trim(),
-        },
-        {
-          syncOrders: form.syncOrders && editingRow.ordersCount > 0,
-          matchEmail: editingRow.email,
-          matchPhone: editingRow.phone,
-          orderIds: editingRow.orderIds,
-        }
-      );
-      onNotify?.(
-        `✓ Customer "${cleanName}" updated!`,
-        form.syncOrders && editingRow.ordersCount > 0
-          ? `Directory & ${editingRow.ordersCount} linked order(s) updated & synced.`
-          : 'Customer details saved to directory & cloud.'
-      );
-    } else {
-      onAddCustomer({
-        name: cleanName,
-        phone: cleanPhone,
-        email: cleanEmail,
-        address: form.address.trim(),
-        pincode: form.pincode.replace(/\D/g, '').slice(0, 6),
-        city: form.city.trim(),
-        state: form.state.trim(),
-        bikeModel: form.bikeModel.trim(),
-        notes: form.notes.trim() || undefined,
-      });
-      onNotify?.(
-        `✓ Customer "${cleanName}" added!`,
-        'New customer saved to Customers Directory.'
-      );
-    }
-
-    closeFormModal();
+          notes: form.notes.trim() || undefined,
+        });
+        setEditingRow({
+          key: cleanEmail || cleanPhone || created.id,
+          accountId: created.id,
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          address: form.address.trim(),
+          city: form.city.trim(),
+          state: form.state.trim(),
+          pincode: form.pincode.replace(/\D/g, '').slice(0, 6),
+          bikeModel: form.bikeModel.trim(),
+          notes: form.notes.trim() || undefined,
+          ordersCount: 0,
+          orderIds: [],
+          totalSpent: 0,
+        });
+        onNotify?.(
+          `Saved successfully! Customer "${cleanName}" added`,
+          'New customer saved to Customers Directory.'
+        );
+      }
+    });
   };
 
   const openDeleteModal = (row: CustomerDirectoryRow) => {
@@ -737,21 +774,31 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                 </label>
               )}
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={closeFormModal}
-                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{editingRow ? 'Save Changes' : 'Add Customer'}</span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-800">
+                <div className="text-[11px]">
+                  {saveFeedback.isSaved ? (
+                    <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Saved successfully!</span>
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">Saves directly without closing.</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2.5 ml-auto">
+                  <button
+                    type="button"
+                    onClick={closeFormModal}
+                    className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <AdminSaveButton
+                    type="submit"
+                    state={saveFeedback.state}
+                    label={editingRow ? 'Save Changes' : 'Save Customer'}
+                  />
+                </div>
               </div>
             </form>
           </div>

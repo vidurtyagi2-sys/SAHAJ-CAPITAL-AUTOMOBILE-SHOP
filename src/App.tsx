@@ -82,7 +82,7 @@ function StorefrontApp() {
           />
         </>
       ) : (
-    <div className="min-h-screen bg-[#fafbfc] text-slate-900 flex flex-col font-sans">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#fafbfc] text-slate-900 flex flex-col font-sans">
       {/* Top Navbar (Clean top bar with 3-dot menu beside logo) */}
       <Navbar
         activePage={activePage}
@@ -249,13 +249,13 @@ function StorefrontApp() {
         onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
         aria-label="Scroll to top"
         title="Back to Top"
-        className="fixed bottom-6 left-6 z-30 w-12 h-12 rounded-full bg-black hover:bg-neutral-800 text-white border border-white/15 flex items-center justify-center shadow-xl shadow-black/30 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+        className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-30 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black hover:bg-neutral-800 text-white border border-white/15 flex items-center justify-center shadow-xl shadow-black/30 hover:scale-105 active:scale-95 transition-all cursor-pointer"
       >
         <ArrowUp className="w-5 h-5 stroke-[2.5]" />
       </button>
 
       {/* Floating Action Buttons: WhatsApp & Quick Cart */}
-      <div className="fixed bottom-6 right-6 z-30 flex flex-col items-end gap-3">
+      <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 flex flex-col items-end gap-2.5 sm:gap-3">
         {/* WhatsApp Fast Inquire */}
         <a
           href={`https://wa.me/${settings.whatsapp}?text=Namaste%20Sahaj%20Capital%20Automobile,%20mujhe%20bike%20spare%20parts%20chahiye`}

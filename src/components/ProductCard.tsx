@@ -43,7 +43,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
   return (
     <div
       onClick={() => onSelect(product)}
-      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-2xl overflow-hidden transition-all duration-300 flex flex-col h-full shadow-xs hover:shadow-xl hover:shadow-red-950/10"
+      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden transition-all duration-300 flex flex-col h-full shadow-sm hover:shadow-xl hover:shadow-red-950/10 min-w-0"
     >
       {/* Product Image Container */}
       <div className="relative aspect-[4/3] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center p-4">
@@ -109,7 +109,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
       </div>
 
       {/* Card Content Section */}
-      <div className="p-5 flex flex-col flex-1 justify-between gap-3">
+      <div className="p-4 sm:p-5 flex flex-col flex-1 justify-between gap-3 min-w-0">
         <div>
           {/* Metadata: Category & OEM Part Number */}
           <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1.5">

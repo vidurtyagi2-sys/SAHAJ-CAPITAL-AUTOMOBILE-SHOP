@@ -16,11 +16,13 @@ import {
   Phone,
   MessageCircle,
   Loader2,
+  CheckCircle2,
 } from 'lucide-react';
+import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 
 interface AdminTeamTabProps {
   teamMembers: TeamMember[];
-  onAddMember: (member: Omit<TeamMember, 'id' | 'createdAt' | 'order'>) => void;
+  onAddMember: (member: Omit<TeamMember, 'id' | 'createdAt' | 'order'>) => TeamMember;
   onUpdateMember: (id: string, updates: Partial<TeamMember>) => void;
   onDeleteMember: (id: string) => void;
   onReorderMember: (id: string, direction: 'up' | 'down') => void;
@@ -63,12 +65,14 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const saveFeedback = useSaveFeedback();
 
   const openAddForm = () => {
     setEditingId(null);
     setForm(EMPTY_FORM);
     setPhotoStatus(null);
     setPhotoError(null);
+    saveFeedback.reset();
     setShowForm(true);
   };
 
@@ -130,25 +134,24 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
       photoUrl: form.photoUrl.trim(),
     };
 
-    if (editingId) {
-      onUpdateMember(editingId, payload);
-      onNotify(
-        `Team member "${payload.name}" updated!`,
-        'Synced to Firestore & live on the Our Team storefront section.'
-      );
-    } else {
-      onAddMember(payload);
-      onNotify(
-        `Team member "${payload.name}" added!`,
-        'Synced to Firestore & visible immediately in Our Team.'
-      );
-    }
-
-    setShowForm(false);
-    setEditingId(null);
-    setForm(EMPTY_FORM);
-    setPhotoStatus(null);
     setPhotoError(null);
+
+    saveFeedback.runSave(() => {
+      if (editingId) {
+        onUpdateMember(editingId, payload);
+        onNotify(
+          `Saved successfully! Team member "${payload.name}" updated`,
+          'Synced to Firestore & live on the Our Team storefront section.'
+        );
+      } else {
+        const created = onAddMember(payload);
+        if (created?.id) setEditingId(created.id);
+        onNotify(
+          `Saved successfully! Team member "${payload.name}" added`,
+          'Synced to Firestore & visible immediately in Our Team.'
+        );
+      }
+    });
   };
 
   const previewInitials = (form.name || 'VT')
@@ -400,24 +403,35 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                 </p>
               )}
 
-              <div className="pt-2 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowForm(false);
-                    setEditingId(null);
-                  }}
-                  className="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold rounded-xl shadow-md flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>{editingId ? 'Save Team Changes' : 'Save Team Member'}</span>
-                </button>
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800">
+                <div className="text-[11px]">
+                  {saveFeedback.isSaved ? (
+                    <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Saved successfully!</span>
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">Saves directly to Firestore without closing.</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowForm(false);
+                      setEditingId(null);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <AdminSaveButton
+                    type="submit"
+                    state={saveFeedback.state}
+                    label={editingId ? 'Save Changes' : 'Save Team Member'}
+                    className="px-5 py-2.5 rounded-xl"
+                  />
+                </div>
               </div>
             </div>
           </div>

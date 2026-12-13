@@ -224,12 +224,12 @@ export const CourierPartnersMarquee: React.FC = () => {
       aria-label="Our Courier Partners"
       className="mt-4 bg-slate-900/50 border border-slate-800/80 rounded-xl px-4 py-3.5 select-none overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 mb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 mb-2.5">
         <h4 className="text-white font-bold uppercase tracking-wider text-[10.5px] flex items-center gap-1.5">
           <Truck className="w-3.5 h-3.5 text-red-500 shrink-0" />
           <span>Our Courier Partners</span>
         </h4>
-        <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">
+        <span className="text-[10px] text-slate-400 font-medium">
           Pan-India Verified Delivery Network
         </span>
       </div>

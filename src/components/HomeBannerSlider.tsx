@@ -91,9 +91,9 @@ export const HomeBannerSlider: React.FC = () => {
       aria-label="Featured Spare Parts Banners"
       className="bg-white border-b border-slate-200/80"
     >
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-5">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-5">
         <div
-          className="relative w-full aspect-video overflow-hidden rounded-2xl border border-slate-200 shadow-lg shadow-slate-900/10 bg-[#080b10] group cursor-pointer select-none"
+          className="relative w-full aspect-video overflow-hidden rounded-xl border border-slate-200 shadow-sm bg-[#080b10] group cursor-pointer select-none"
           onMouseEnter={() => setIsPaused(true)}
           onMouseLeave={() => setIsPaused(false)}
           onTouchStart={handleTouchStart}

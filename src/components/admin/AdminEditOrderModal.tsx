@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Order } from '../../types';
-import { Edit3, X, User, Truck, PackageCheck, Save } from 'lucide-react';
+import { Edit3, X, User, Truck, PackageCheck, CheckCircle2 } from 'lucide-react';
+import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 
 interface AdminEditOrderModalProps {
   order: Order;
@@ -29,25 +30,29 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
     courierName: order.courierName || 'Delhivery Surface',
   });
 
+  const saveFeedback = useSaveFeedback();
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(order.id, {
-      total: Number(orderForm.total),
-      paymentStatus: orderForm.paymentStatus,
-      paymentMethod: orderForm.paymentMethod,
-      orderStatus: orderForm.orderStatus,
-      trackingNumber: orderForm.trackingNumber.trim() || undefined,
-      courierName: orderForm.courierName.trim() || undefined,
-      customer: {
-        ...order.customer,
-        fullName: orderForm.fullName,
-        phone: orderForm.phone,
-        street: orderForm.street,
-        city: orderForm.city,
-        state: orderForm.state,
-        pincode: orderForm.pincode,
-        bikeModel: orderForm.bikeModel,
-      },
+    saveFeedback.runSave(() => {
+      onSave(order.id, {
+        total: Number(orderForm.total),
+        paymentStatus: orderForm.paymentStatus,
+        paymentMethod: orderForm.paymentMethod,
+        orderStatus: orderForm.orderStatus,
+        trackingNumber: orderForm.trackingNumber.trim().toUpperCase() || undefined,
+        courierName: orderForm.courierName.trim() || undefined,
+        customer: {
+          ...order.customer,
+          fullName: orderForm.fullName,
+          phone: orderForm.phone,
+          street: orderForm.street,
+          city: orderForm.city,
+          state: orderForm.state,
+          pincode: orderForm.pincode,
+          bikeModel: orderForm.bikeModel,
+        },
+      });
     });
   };
 
@@ -299,21 +304,32 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition-colors"
-            >
-              Cancel (रद्द करें)
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 bg-amber-500 hover:bg-amber-400 text-black font-extrabold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 transition-all hover:scale-[1.02]"
-            >
-              <Save className="w-4 h-4" />
-              <span>Save Order Changes (आर्डर अपडेट करें)</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-800">
+            <div className="text-[11px]">
+              {saveFeedback.isSaved ? (
+                <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Saved successfully!</span>
+                </span>
+              ) : (
+                <span className="text-slate-400">Saves directly to Firestore without closing.</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5 ml-auto">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+              <AdminSaveButton
+                type="submit"
+                state={saveFeedback.state}
+                label="Save Order Changes"
+                className="px-5 py-2 rounded-xl"
+              />
+            </div>
           </div>
         </form>
       </div>

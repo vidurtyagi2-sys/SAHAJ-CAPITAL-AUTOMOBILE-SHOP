@@ -154,17 +154,21 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
     editingSaleId: string | null,
     deductStock: boolean,
     printAfterSave: boolean
-  ) => {
+  ): WalkInSale => {
     let savedRecord: WalkInSale;
-    if (editingSaleId && editingSale) {
+    const existingRecord = editingSaleId
+      ? walkInSales.find((s) => s.id === editingSaleId) || editingSale
+      : null;
+
+    if (editingSaleId && existingRecord) {
       onUpdateSale(editingSaleId, payload);
       savedRecord = {
-        ...editingSale,
+        ...existingRecord,
         ...payload,
         id: editingSaleId,
       };
       onNotify(
-        `Walk-In Invoice Updated: ${payload.invoiceNumber || editingSaleId}`,
+        `Saved successfully! Walk-In Invoice ${payload.invoiceNumber || editingSaleId} updated`,
         `${payload.customerName} — ₹${payload.total.toLocaleString('en-IN')} (${
           payload.billingType || 'Prepaid'
         } · ${payload.gstMode === 'none' ? 'No GST' : `GST ${payload.gstPercent || 0}%`})`
@@ -172,19 +176,20 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
     } else {
       savedRecord = onAddSale(payload, deductStock);
       onNotify(
-        `Walk-In Invoice Saved: ${savedRecord.invoiceNumber || savedRecord.id}`,
+        `Saved successfully! Walk-In Invoice ${savedRecord.invoiceNumber || savedRecord.id}`,
         `${payload.customerName} — ₹${payload.total.toLocaleString('en-IN')}${
           deductStock ? ' · Stock updated' : ''
         }`
       );
     }
 
-    setModalOpen(false);
-    setEditingSale(null);
-
     if (printAfterSave) {
+      setModalOpen(false);
+      setEditingSale(null);
       onPrintInvoice(savedRecord);
     }
+
+    return savedRecord;
   };
 
   const handleDownloadWalkInSheet = () => {

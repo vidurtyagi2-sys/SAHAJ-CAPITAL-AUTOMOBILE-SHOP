@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { SparePart } from '../../types';
-import { Package, X, Save } from 'lucide-react';
+import { Package, X, CheckCircle2 } from 'lucide-react';
 import { PartPhotoUrlEditor } from '../PartPhotoUrlEditor';
 import { CompatibleBikesSelector } from './CompatibleBikesSelector';
 import { AdminInlineCategoryPicker } from './AdminInlineCategoryPicker';
+import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 import { getValidProductImages, normalizeImageUrl } from '../../utils/imageUrl';
 import { extractCompatibleBikesFromText } from '../../utils/bikeCompatibility';
 
@@ -37,7 +38,7 @@ interface AdminPartFormModalProps {
   addCategory: (name: string) => { success: boolean; message: string };
   editCategory: (oldName: string, newName: string) => { success: boolean; message: string };
   deleteCategory: (name: string) => { success: boolean; message: string };
-  onSave: (payload: PartFormPayload, editingPartId: string | null) => void;
+  onSave: (payload: PartFormPayload, editingPartId: string | null) => SparePart | void;
   onValidationError: (message: string, subText: string) => void;
   onClose: () => void;
 }
@@ -111,6 +112,8 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
   onClose,
 }) => {
   const [newPart, setNewPart] = useState<PartFormPayload>(() => buildInitialFormState(editingPart));
+  const [activePartId, setActivePartId] = useState<string | null>(editingPart ? editingPart.id : null);
+  const saveFeedback = useSaveFeedback();
 
   const handleImagesChange = (nextImages: string[]) => {
     const firstValid = nextImages.map((u) => normalizeImageUrl(u)).find(Boolean) || '';
@@ -143,12 +146,17 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
       images: cleanedImages,
     };
 
-    onSave(payload, editingPart ? editingPart.id : null);
+    saveFeedback.runSave(() => {
+      const saved = onSave(payload, activePartId);
+      if (saved && saved.id && !activePartId) {
+        setActivePartId(saved.id);
+      }
+    });
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="relative w-full max-w-3xl bg-[#141822] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden my-6">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+      <div className="relative w-full max-w-3xl bg-[#141822] border border-slate-700 rounded-2xl shadow-2xl overflow-hidden my-4 sm:my-6">
         <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Package className="w-5 h-5 text-amber-500" />
@@ -223,7 +231,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-slate-300 font-semibold mb-1">Selling Price (₹) *</label>
               <input
@@ -279,7 +287,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-slate-300 font-semibold mb-1">Warranty Period</label>
               <input
@@ -312,25 +320,34 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-800 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-slate-400 hover:text-white"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-6 py-2.5 bg-red-600 hover:bg-red-700 text-white font-extrabold rounded-xl shadow-md shadow-red-600/20 flex items-center justify-center gap-1.5 transition-all hover:scale-[1.02] active:scale-95"
-            >
-              <Save className="w-4 h-4" />
-              <span>
-                {editingPart
-                  ? 'Update Spare Part (पार्ट अपडेट करें)'
-                  : 'Save & Publish (पार्ट सेव करें)'}
-              </span>
-            </button>
+          <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-[11px]">
+              {saveFeedback.isSaved ? (
+                <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Saved successfully! You can keep editing or click Close.</span>
+                </span>
+              ) : (
+                <span className="text-slate-400">
+                  Changes sync directly to Store &amp; Firestore without closing this form.
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5 ml-auto">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-xl text-xs transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+              <AdminSaveButton
+                type="submit"
+                state={saveFeedback.state}
+                label={activePartId ? 'Save Changes (पार्ट सेव करें)' : 'Save & Publish (पार्ट सेव करें)'}
+                className="px-5 py-2.5 rounded-xl"
+              />
+            </div>
           </div>
         </form>
       </div>

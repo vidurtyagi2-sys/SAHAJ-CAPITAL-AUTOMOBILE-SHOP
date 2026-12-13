@@ -43,19 +43,19 @@ export const AdminTopBar: React.FC<{ storeName: string; onClose: () => void }> =
   storeName,
   onClose,
 }) => (
-  <div className="bg-[#141822] border-b border-slate-800 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
-    <div className="flex items-center gap-3.5 min-w-0">
-      <div className="bg-white rounded-xl px-2.5 py-1 shadow-sm border border-slate-200/80 shrink-0 flex items-center justify-center">
+  <div className="bg-[#141822] border-b border-slate-800 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3">
+    <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+      <div className="bg-white rounded-xl px-2 py-1 shadow-sm border border-slate-200/80 shrink-0 flex items-center justify-center">
         <BrandLogo size="sm" />
       </div>
       <div className="min-w-0">
-        <h1 className="text-sm sm:text-base font-extrabold text-white flex flex-wrap items-center gap-2">
+        <h1 className="text-xs sm:text-base font-extrabold text-white flex flex-wrap items-center gap-1.5 sm:gap-2">
           <span className="truncate">{storeName} Admin</span>
-          <span className="text-[10px] bg-amber-500/20 text-amber-300 font-mono px-2 py-0.5 rounded shrink-0">
+          <span className="text-[9.5px] sm:text-[10px] bg-amber-500/20 text-amber-300 font-mono px-1.5 sm:px-2 py-0.5 rounded shrink-0">
             OWNER MODE
           </span>
         </h1>
-        <p className="text-xs text-slate-400 truncate">
+        <p className="text-[11px] sm:text-xs text-slate-400 truncate">
           Inventory, Website Orders, Walk-In Shop Sales, Team &amp; Blog Management
         </p>
       </div>
@@ -64,9 +64,10 @@ export const AdminTopBar: React.FC<{ storeName: string; onClose: () => void }> =
     <button
       type="button"
       onClick={onClose}
-      className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white rounded-lg border border-slate-700 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      className="px-2.5 sm:px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white rounded-lg border border-slate-700 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
     >
-      <span>Exit to Customer Storefront</span>
+      <span className="hidden sm:inline">Exit to Customer Storefront</span>
+      <span className="sm:hidden">Exit</span>
       <X className="w-4 h-4" />
     </button>
   </div>
@@ -92,7 +93,7 @@ export const AdminTabBar: React.FC<Omit<AdminHeaderNavProps, 'storeName' | 'onCl
     }`;
 
   return (
-    <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+    <div className="w-full max-w-full flex items-center gap-2 overflow-x-auto sm:flex-wrap border-b border-slate-800 pb-3">
       <button type="button" onClick={() => onSelectTab('dashboard')} className={tabClass('dashboard')}>
         <LayoutDashboard className="w-4 h-4" />
         <span>Total Sales Dashboard</span>

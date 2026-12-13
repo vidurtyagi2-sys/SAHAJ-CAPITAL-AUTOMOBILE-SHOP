@@ -407,7 +407,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
       </div>
 
       {/* Interactive Category Segmented Bar */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200 scrollbar-none">
+      <div className="w-full max-w-full flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200 scrollbar-none">
         {['All', ...categories].map((category) => (
           <button
             key={category}
@@ -473,7 +473,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
           ))}
         </div>
       ) : (
-        <div className="py-16 text-center bg-white rounded-3xl border border-slate-200 p-8 shadow-sm">
+        <div className="py-16 text-center bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-sm">
           <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-3" />
           <h3 className="text-base font-bold text-slate-900 mb-1">No Spare Parts Found</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto mb-4">

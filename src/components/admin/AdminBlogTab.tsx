@@ -12,11 +12,13 @@ import {
   Check,
   Loader2,
   Calendar,
+  CheckCircle2,
 } from 'lucide-react';
+import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 
 interface AdminBlogTabProps {
   blogs: BlogPost[];
-  onAddBlog: (post: Omit<BlogPost, 'id' | 'createdAt' | 'slug'> & { slug?: string }) => void;
+  onAddBlog: (post: Omit<BlogPost, 'id' | 'createdAt' | 'slug'> & { slug?: string }) => BlogPost;
   onUpdateBlog: (id: string, updates: Partial<BlogPost>) => void;
   onDeleteBlog: (id: string) => void;
   onNotify: (message: string, subText?: string) => void;
@@ -61,12 +63,14 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const saveFeedback = useSaveFeedback();
 
   const openAddForm = () => {
     setEditingId(null);
     setForm(makeEmptyBlogForm());
     setCoverStatus(null);
     setFormError(null);
+    saveFeedback.reset();
     setShowForm(true);
   };
 
@@ -130,19 +134,24 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
       coverImageUrl: form.coverImageUrl.trim(),
     };
 
-    if (editingId) {
-      onUpdateBlog(editingId, payload);
-      onNotify(`Article "${payload.title}" updated!`, 'Synced to Firestore & live on the Blog section.');
-    } else {
-      onAddBlog(payload);
-      onNotify(`Article "${payload.title}" published!`, 'Synced to Firestore & live on your storefront.');
-    }
-
-    setShowForm(false);
-    setEditingId(null);
-    setForm(makeEmptyBlogForm());
-    setCoverStatus(null);
     setFormError(null);
+
+    saveFeedback.runSave(() => {
+      if (editingId) {
+        onUpdateBlog(editingId, payload);
+        onNotify(
+          `Saved successfully! Article "${payload.title}" updated`,
+          'Synced to Firestore & live on the Blog section.'
+        );
+      } else {
+        const created = onAddBlog(payload);
+        if (created?.id) setEditingId(created.id);
+        onNotify(
+          `Saved successfully! Article "${payload.title}" published`,
+          'Synced to Firestore & live on your storefront.'
+        );
+      }
+    });
   };
 
   return (
@@ -376,24 +385,35 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
             </p>
           )}
 
-          <div className="pt-2 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setShowForm(false);
-                setEditingId(null);
-              }}
-              className="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold rounded-xl shadow-md flex items-center gap-1.5 cursor-pointer"
-            >
-              <Check className="w-4 h-4" />
-              <span>{editingId ? 'Save Article Changes' : 'Publish Article'}</span>
-            </button>
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800">
+            <div className="text-[11px]">
+              {saveFeedback.isSaved ? (
+                <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Saved successfully!</span>
+                </span>
+              ) : (
+                <span className="text-slate-400">Saves directly to Firestore without closing the editor.</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowForm(false);
+                  setEditingId(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+              <AdminSaveButton
+                type="submit"
+                state={saveFeedback.state}
+                label={editingId ? 'Save Changes' : 'Save & Publish Article'}
+                className="px-5 py-2.5 rounded-xl"
+              />
+            </div>
           </div>
         </form>
       )}

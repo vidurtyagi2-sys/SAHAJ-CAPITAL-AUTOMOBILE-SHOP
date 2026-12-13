@@ -129,9 +129,9 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       {/* Top Bar: 3-dot Menu + Brand Wordmark | Quick Search | Account & Cart */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 lg:gap-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-6">
         {/* Zone 1: 3-Dot Navigation Menu beside Brand Logo */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 flex-1 md:flex-initial min-w-0">
           <div ref={navMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -140,7 +140,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               aria-expanded={navMenuOpen}
               aria-haspopup="menu"
               title="Menu (Home, All Parts, Bike Fitment, Track Order, Contact)"
-              className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 cursor-pointer ${
+              className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 cursor-pointer ${
                 navMenuOpen
                   ? 'bg-red-600 text-white border-red-600 shadow-sm'
                   : 'bg-slate-50 hover:bg-red-50 text-slate-800 hover:text-red-600 border-slate-200 hover:border-red-300'
@@ -157,7 +157,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <nav
                 role="menu"
                 aria-label="Store Navigation"
-                className="absolute left-0 mt-2 w-60 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-50"
+                className="absolute left-0 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-50"
               >
                 <button
                   type="button"
@@ -293,14 +293,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={() => handleOpenPage('home')}
-            className="flex items-center gap-2 text-left shrink-0 group focus:outline-none cursor-pointer"
+            className="flex items-center gap-1.5 sm:gap-2 text-left min-w-0 flex-1 md:flex-initial group focus:outline-none cursor-pointer"
           >
-            <BrandLogo size="md" />
-            <div className="flex flex-col">
-              <span className="text-sm sm:text-base lg:text-lg font-black tracking-tight text-black whitespace-nowrap leading-tight">
+            <BrandLogo size="md" className="shrink-0" />
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs sm:text-base lg:text-lg font-black tracking-tight text-black truncate sm:whitespace-nowrap leading-tight">
                 SAHAJ CAPITAL AUTOMOBILE
               </span>
-              <span className="text-[10px] text-slate-500 font-semibold tracking-wide">
+              <span className="text-[9.5px] sm:text-[10px] text-slate-500 font-semibold tracking-wide truncate">
                 Bike Spare Parts &amp; Accessories
               </span>
             </div>
@@ -333,7 +333,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Zone 3: Quick Search (Mobile), Customer Account & Cart */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setMobileSearchOpen((v) => !v)}
@@ -347,7 +347,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {currentUser ? (
             <button
               onClick={onOpenCustomerPortal}
-              className="px-3 py-1.5 bg-red-50 hover:bg-red-100/80 text-red-700 border border-red-200 text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors shadow-xs"
+              className="px-2 sm:px-3 py-1.5 bg-red-50 hover:bg-red-100/80 text-red-700 border border-red-200 text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors shadow-xs"
               title="Customer Dashboard & Orders Tracking"
             >
               <img
@@ -355,12 +355,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                 alt="Customer Account"
                 className="w-4 h-4 object-contain shrink-0"
               />
-              <span className="max-w-[90px] sm:max-w-[100px] truncate">{currentUser.name}</span>
+              <span className="max-w-[68px] sm:max-w-[100px] truncate">{currentUser.name}</span>
             </button>
           ) : (
             <button
               onClick={onOpenCustomerAuth}
-              className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 hover:text-red-600 border border-slate-300 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors shadow-xs"
+              className="px-2 sm:px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 hover:text-red-600 border border-slate-300 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors shadow-xs"
             >
               <img
                 src={resolvePublicAssetUrl('assets/aistudio/person_9a5c444e.png')}
@@ -376,7 +376,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={onOpenCart}
             aria-label="View Shopping Cart"
-            className="relative px-3.5 sm:px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition-all flex items-center gap-2 whitespace-nowrap shadow-md shadow-red-600/25 active:scale-95"
+            className="relative px-2.5 sm:px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shadow-md shadow-red-600/25 active:scale-95"
           >
             <ShoppingBag className="w-4 h-4 text-white" />
             <span className="hidden sm:inline">Cart</span>
