@@ -1,10 +1,28 @@
-import React, { useState } from 'react';
-import { ShoppingBag, Phone, PackageCheck, Home, Search, X } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  ShoppingBag,
+  Phone,
+  PackageCheck,
+  Home,
+  Search,
+  X,
+  MoreVertical,
+  Grid2x2,
+  Wrench,
+  Mail,
+  Info,
+  ShieldCheck,
+  Users,
+  BookOpen,
+} from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './BrandLogo';
 import { resolvePublicAssetUrl } from '../utils/imageUrl';
+import type { StorePageView } from '../App';
 
 interface NavbarProps {
+  activePage: StorePageView;
+  onNavigatePage: (page: StorePageView, sectionId?: string) => void;
   onOpenCart: () => void;
   onOpenTrackOrder: () => void;
   onOpenCustomerPortal: () => void;
@@ -12,6 +30,8 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
+  activePage,
+  onNavigatePage,
   onOpenCart,
   onOpenTrackOrder,
   onOpenCustomerPortal,
@@ -28,16 +48,51 @@ export const Navbar: React.FC<NavbarProps> = ({
     setSearchQuery,
   } = useStore();
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const navMenuRef = useRef<HTMLDivElement>(null);
   const totalCartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
+
+  useEffect(() => {
+    if (!navMenuOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (navMenuRef.current && !navMenuRef.current.contains(event.target as Node)) {
+        setNavMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNavMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [navMenuOpen]);
 
   const handleNavSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (adminMode) setAdminMode(false);
     setMobileSearchOpen(false);
+    onNavigatePage('home', 'catalog-section');
+  };
+
+  const handleOpenPage = (page: StorePageView, sectionId?: string) => {
+    setNavMenuOpen(false);
+    onNavigatePage(page, sectionId);
+  };
+
+  const handleScrollToFooter = () => {
+    setNavMenuOpen(false);
+    if (adminMode) setAdminMode(false);
     setTimeout(() => {
-      const el = document.getElementById('catalog-section');
-      el?.scrollIntoView({ behavior: 'smooth' });
-    }, 50);
+      document.getElementById('footer-section')?.scrollIntoView({ behavior: 'smooth' });
+    }, 30);
   };
 
   return (
@@ -73,105 +128,203 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Top Bar Contract: 3 clean zones with integrated Quick Search */}
+      {/* Top Bar: 3-dot Menu + Brand Wordmark | Quick Search | Account & Cart */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 lg:gap-6">
-        {/* Zone 1: Brand Wordmark */}
-        <button
-          onClick={() => {
-            if (adminMode) setAdminMode(false);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className="flex items-center gap-2 text-left shrink-0 group focus:outline-none"
-        >
-          <BrandLogo size="md" />
-          <div className="flex flex-col">
-            <span className="text-sm sm:text-base lg:text-lg font-black tracking-tight text-black whitespace-nowrap leading-tight">
-              SAHAJ CAPITAL AUTOMOBILE
-            </span>
-            <span className="text-[10px] text-slate-500 font-semibold tracking-wide">
-              Bike Spare Parts &amp; Accessories
-            </span>
-          </div>
-        </button>
-
-        {/* Zone 2: Clean single-line nav links + Quick Search */}
-        <div className="hidden md:flex items-center gap-4 lg:gap-5 flex-1 justify-center min-w-0">
-          <nav className="flex items-center gap-3.5 lg:gap-5 text-sm font-semibold text-slate-700">
+        {/* Zone 1: 3-Dot Navigation Menu beside Brand Logo */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0">
+          <div ref={navMenuRef} className="relative shrink-0">
             <button
-              onClick={() => {
-                if (adminMode) setAdminMode(false);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="hover:text-red-600 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1"
+              type="button"
+              onClick={() => setNavMenuOpen((prev) => !prev)}
+              aria-label="Open navigation menu"
+              aria-expanded={navMenuOpen}
+              aria-haspopup="menu"
+              title="Menu (Home, All Parts, Bike Fitment, Track Order, Contact)"
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 cursor-pointer ${
+                navMenuOpen
+                  ? 'bg-red-600 text-white border-red-600 shadow-sm'
+                  : 'bg-slate-50 hover:bg-red-50 text-slate-800 hover:text-red-600 border-slate-200 hover:border-red-300'
+              }`}
             >
-              <Home className="w-3.5 h-3.5 text-red-600" />
-              <span>Home</span>
-            </button>
-
-            <button
-              onClick={() => {
-                if (adminMode) setAdminMode(false);
-                const el = document.getElementById('catalog-section');
-                el?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="hover:text-red-600 transition-colors whitespace-nowrap shrink-0"
-            >
-              All Parts
-            </button>
-
-            <button
-              onClick={() => {
-                if (adminMode) setAdminMode(false);
-                const el = document.getElementById('catalog-section');
-                el?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="hover:text-red-600 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1"
-            >
-              Bike Fitment
-              {selectedBike && (
-                <span className="text-[11px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold max-w-[110px] truncate">
-                  {selectedBike.model}
-                </span>
+              {navMenuOpen ? (
+                <X className="w-5 h-5" />
+              ) : (
+                <MoreVertical className="w-5 h-5" />
               )}
             </button>
 
-            <button
-              onClick={currentUser ? onOpenCustomerPortal : onOpenTrackOrder}
-              className="hover:text-red-600 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1"
-            >
-              <PackageCheck className="w-3.5 h-3.5 text-red-600" />
-              <span>Track Order</span>
-            </button>
+            {navMenuOpen && (
+              <nav
+                role="menu"
+                aria-label="Store Navigation"
+                className="absolute left-0 mt-2 w-60 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-50"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('home')}
+                  className={`w-full px-4 py-2.5 text-left text-sm font-semibold transition-colors flex items-center gap-3 cursor-pointer ${
+                    activePage === 'home'
+                      ? 'bg-red-50 text-red-600'
+                      : 'text-slate-800 hover:bg-red-50 hover:text-red-600'
+                  }`}
+                >
+                  <Home className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Home</span>
+                </button>
 
-            <button
-              onClick={() => {
-                if (adminMode) setAdminMode(false);
-                const el = document.getElementById('footer-section');
-                el?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="hidden xl:inline-block hover:text-red-600 transition-colors whitespace-nowrap shrink-0"
-            >
-              Contact
-            </button>
-          </nav>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('home', 'catalog-section')}
+                  className="w-full px-4 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-red-50 hover:text-red-600 transition-colors flex items-center gap-3 cursor-pointer"
+                >
+                  <Grid2x2 className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>All Parts</span>
+                </button>
 
-          {/* Desktop Quick Search Bar */}
-          <form onSubmit={handleNavSearchSubmit} className="hidden lg:block relative w-56 xl:w-64 shrink-0">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('home', 'catalog-section')}
+                  className="w-full px-4 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-red-50 hover:text-red-600 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Wrench className="w-4 h-4 text-red-600 shrink-0" />
+                    <span className="whitespace-nowrap">Bike Fitment</span>
+                  </span>
+                  {selectedBike && (
+                    <span className="text-[11px] font-bold text-emerald-700 truncate max-w-[92px]">
+                      {selectedBike.model}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setNavMenuOpen(false);
+                    if (currentUser) {
+                      onOpenCustomerPortal();
+                    } else {
+                      onOpenTrackOrder();
+                    }
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-red-50 hover:text-red-600 transition-colors flex items-center gap-3 cursor-pointer"
+                >
+                  <PackageCheck className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Track Order</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-100" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('about')}
+                  className={`w-full px-4 py-2.5 text-left text-sm font-semibold transition-colors flex items-center gap-3 cursor-pointer ${
+                    activePage === 'about'
+                      ? 'bg-red-50 text-red-600'
+                      : 'text-slate-800 hover:bg-red-50 hover:text-red-600'
+                  }`}
+                >
+                  <Info className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>About Us</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('why-us')}
+                  className={`w-full px-4 py-2.5 text-left text-sm font-semibold transition-colors flex items-center gap-3 cursor-pointer ${
+                    activePage === 'why-us'
+                      ? 'bg-red-50 text-red-600'
+                      : 'text-slate-800 hover:bg-red-50 hover:text-red-600'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Why Choose Us</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('team')}
+                  className={`w-full px-4 py-2.5 text-left text-sm font-semibold transition-colors flex items-center gap-3 cursor-pointer ${
+                    activePage === 'team'
+                      ? 'bg-red-50 text-red-600'
+                      : 'text-slate-800 hover:bg-red-50 hover:text-red-600'
+                  }`}
+                >
+                  <Users className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Our Team</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('blog')}
+                  className={`w-full px-4 py-2.5 text-left text-sm font-semibold transition-colors flex items-center gap-3 cursor-pointer ${
+                    activePage === 'blog'
+                      ? 'bg-red-50 text-red-600'
+                      : 'text-slate-800 hover:bg-red-50 hover:text-red-600'
+                  }`}
+                >
+                  <BookOpen className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Blog</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-100" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleScrollToFooter}
+                  className="w-full px-4 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-red-50 hover:text-red-600 transition-colors flex items-center gap-3 cursor-pointer"
+                >
+                  <Mail className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Contact</span>
+                </button>
+              </nav>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleOpenPage('home')}
+            className="flex items-center gap-2 text-left shrink-0 group focus:outline-none cursor-pointer"
+          >
+            <BrandLogo size="md" />
+            <div className="flex flex-col">
+              <span className="text-sm sm:text-base lg:text-lg font-black tracking-tight text-black whitespace-nowrap leading-tight">
+                SAHAJ CAPITAL AUTOMOBILE
+              </span>
+              <span className="text-[10px] text-slate-500 font-semibold tracking-wide">
+                Bike Spare Parts &amp; Accessories
+              </span>
+            </div>
+          </button>
+        </div>
+
+        {/* Zone 2: Clean Desktop Quick Search Bar */}
+        <div className="hidden md:flex items-center flex-1 justify-center min-w-0 max-w-md mx-auto">
+          <form onSubmit={handleNavSearchSubmit} className="relative w-full">
+            <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder='Search "chain set", SKU, bike...'
+              placeholder='Search "chain set", brake shoe, SKU, or bike...'
               aria-label="Search spare parts"
-              className="w-full bg-slate-100 hover:bg-slate-50 focus:bg-white border border-slate-200 focus:border-red-500 rounded-xl pl-8 pr-7 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-100 transition-all"
+              className="w-full bg-slate-100 hover:bg-slate-50 focus:bg-white border border-slate-200 focus:border-red-500 rounded-xl pl-10 pr-8 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-100 transition-all"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="absolute right-2 top-2 text-slate-400 hover:text-red-600"
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-red-600"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -179,13 +332,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           </form>
         </div>
 
-        {/* Zone 3: Quick Search (Mobile/Tablet), Customer Account & Cart */}
+        {/* Zone 3: Quick Search (Mobile), Customer Account & Cart */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setMobileSearchOpen((v) => !v)}
             aria-label="Search spare parts"
-            className="lg:hidden p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-red-50 text-slate-700 hover:text-red-600 transition-colors"
+            className="md:hidden p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-red-50 text-slate-700 hover:text-red-600 transition-colors"
           >
             {mobileSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
           </button>
@@ -236,9 +389,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Expandable Mobile/Tablet Search Bar */}
+      {/* Expandable Mobile Search Bar */}
       {mobileSearchOpen && (
-        <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-2.5">
+        <div className="md:hidden border-t border-slate-200 bg-white px-4 py-2.5">
           <form onSubmit={handleNavSearchSubmit} className="max-w-7xl mx-auto flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />

@@ -91,5 +91,25 @@
   animation-play-state: paused;
 }
 
+.animate-courier-partners-marquee {
+  display: flex;
+  width: max-content;
+  animation: bikeBrandMarquee 38s linear infinite;
+  will-change: transform;
+}
+
+.animate-courier-partners-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bike-brand-marquee,
+  .animate-oem-brand-marquee,
+  .animate-announcement-marquee,
+  .animate-courier-partners-marquee {
+    animation: none;
+  }
+}
+
 
 

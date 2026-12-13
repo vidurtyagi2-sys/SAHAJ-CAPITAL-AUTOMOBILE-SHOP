@@ -327,25 +327,62 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Order Total & WhatsApp updates link */}
-                  <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div>
-                      <span className="text-slate-500 font-medium">Total Paid Amount:</span>
-                      <span className="ml-2 font-black text-sm text-red-600 tabular-nums">₹{order.total.toLocaleString('en-IN')}</span>
-                    </div>
+                  {/* Order Total, Partial COD Breakdown & WhatsApp updates link */}
+                  {(() => {
+                    const isPartialCod =
+                      order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
+                    const advancePaid = isPartialCod ? order.advancePaid ?? 150 : 0;
+                    const codBalanceDue = isPartialCod
+                      ? order.codBalanceDue ?? Math.max(0, order.total - 150)
+                      : 0;
+                    const refundDue = isPartialCod
+                      ? order.refundDueIfAny ?? Math.max(0, 150 - order.total)
+                      : 0;
 
-                    <a
-                      href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
-                        `Namaste Sahaj Capital Automobile, I want live tracking update for my Order ${order.id}.`
-                      )}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-800 font-bold"
-                    >
-                      <span>WhatsApp Order Support</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
+                    return (
+                      <div className="pt-2 border-t border-slate-200 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-0.5">
+                            <div>
+                              <span className="text-slate-500 font-medium">Order Total:</span>
+                              <span className="ml-2 font-black text-sm text-slate-900 tabular-nums">
+                                ₹{order.total.toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                            {isPartialCod && (
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+                                <span className="font-bold text-emerald-700">
+                                  Token Advance Paid: ₹{advancePaid.toLocaleString('en-IN')}
+                                </span>
+                                {refundDue > 0 ? (
+                                  <span className="font-bold text-emerald-800">
+                                    Balance Payable on Delivery: ₹0 | Excess Refundable After Delivery: ₹
+                                    {refundDue.toLocaleString('en-IN')}
+                                  </span>
+                                ) : (
+                                  <span className="font-black text-red-600">
+                                    Balance Due on Delivery: ₹{codBalanceDue.toLocaleString('en-IN')}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          <a
+                            href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
+                              `Namaste Sahaj Capital Automobile, I want live tracking update for my Order ${order.id}.`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-800 font-bold"
+                          >
+                            <span>WhatsApp Order Support</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })

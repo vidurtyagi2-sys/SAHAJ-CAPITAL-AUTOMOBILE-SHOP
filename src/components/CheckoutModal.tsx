@@ -2,20 +2,21 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { ShippingAddress, Order } from '../types';
 import { BrandLogo } from './BrandLogo';
-import { checkDelhiveryServiceability, DelhiveryServiceabilityResult } from '../utils/delhiveryApi';
 import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
+import { lookupIndianPincode } from '../utils/pincodeLookup';
 import {
   normalizePhoneToE164,
   formatPhoneForCheckoutInput,
 } from '../utils/orderWebhook';
 import { X } from 'lucide-react';
 import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
-import { CheckoutAddressStep } from './checkout/CheckoutAddressStep';
+import { CheckoutAddressStep, LocalPincodeCheckResult } from './checkout/CheckoutAddressStep';
 import { CheckoutPaymentStep } from './checkout/CheckoutPaymentStep';
 import { CheckoutSuccessView } from './checkout/CheckoutSuccessView';
 
 const DEFAULT_RAZORPAY_KEY_ID = 'rzp_test_UB62kZEaySbopx';
 const RAZORPAY_CHECKOUT_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
+export const PARTIAL_COD_ADVANCE_AMOUNT = 150;
 
 interface RazorpayPaymentSuccessResponse {
   razorpay_payment_id?: string;
@@ -92,19 +93,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [pincodeCheckLoading, setPincodeCheckLoading] = useState(false);
-  const [pincodeResult, setPincodeResult] = useState<DelhiveryServiceabilityResult | null>(null);
+  const [pincodeResult, setPincodeResult] = useState<LocalPincodeCheckResult | null>(null);
+  const pincodeAbortRef = useRef<AbortController | null>(null);
+  const lastFetchedPinRef = useRef<string>('');
 
-  // Dynamic Payment Settings from StoreSettings (Razorpay Standard Checkout, UPI QR & COD)
-  const enableUpiQr = settings.enableUpiQr !== false;
+  // Production Launch Payment Modes: Full Prepaid Online (Razorpay) + Partial COD (₹150 Token Advance via Razorpay)
+  // 100% Free/Zero-Advance COD is strictly disabled.
   const enableRazorpay = settings.enableRazorpay !== false;
-  const enableCod = settings.enableCod !== false || (!enableUpiQr && !enableRazorpay);
+  const enablePartialCod = settings.enableCod !== false;
   const razorpayKeyId = (settings.razorpayKeyId || '').trim() || DEFAULT_RAZORPAY_KEY_ID;
 
   const resolveEnabledMethod = (pref: 'prepaid' | 'cod'): Order['paymentMethod'] => {
-    if (pref === 'cod' && enableCod) return 'cod';
-    if (enableRazorpay) return 'razorpay';
-    if (enableUpiQr) return 'upi';
-    return 'cod';
+    if (pref === 'cod' && enablePartialCod) return 'Partial COD';
+    return 'razorpay';
   };
 
   // Payment coordination state
@@ -112,16 +113,89 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     resolveEnabledMethod(preferredPaymentType)
   );
   const [isProcessing, setIsProcessing] = useState(false);
-  const [utrNumber, setUtrNumber] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const paymentHandledRef = useRef(false);
 
+  const performPincodeLookup = async (pinToCheck: string, forceOverwriteCity = true) => {
+    const pin = pinToCheck.replace(/\D/g, '').slice(0, 6);
+    if (!/^[1-8]\d{5}$/.test(pin)) {
+      setPincodeResult({
+        serviceable: false,
+        pincode: pin,
+        error: 'Enter a valid 6-digit Indian pincode.',
+      });
+      return;
+    }
+
+    pincodeAbortRef.current?.abort();
+    const controller = new AbortController();
+    pincodeAbortRef.current = controller;
+    lastFetchedPinRef.current = pin;
+    setPincodeCheckLoading(true);
+
+    const est = estimateDeliveryByPincode(pin, cart);
+    const location = await lookupIndianPincode(pin, controller.signal);
+    if (controller.signal.aborted) return;
+
+    if (location.valid && est.valid) {
+      const resolvedState = location.state || est.state;
+      const resolvedCity = location.city;
+
+      setPincodeResult({
+        serviceable: true,
+        pincode: pin,
+        city: resolvedCity || undefined,
+        state: resolvedState,
+        areaName: location.areaName,
+        zoneLabel: est.zoneLabel,
+        estimatedDays: est.estimatedDays,
+        prepaid: true,
+        partialCod: enablePartialCod,
+      });
+
+      setCustomer((prev) => {
+        if (prev.pincode.replace(/\D/g, '') !== pin) return prev;
+        return {
+          ...prev,
+          city: resolvedCity
+            ? forceOverwriteCity || !prev.city.trim()
+              ? resolvedCity
+              : prev.city
+            : prev.city,
+          state: resolvedState || prev.state,
+        };
+      });
+
+      setFormErrors((prev) => {
+        const next = { ...prev };
+        if (resolvedCity) delete next.city;
+        delete next.pincode;
+        return next;
+      });
+    } else {
+      setPincodeResult({
+        serviceable: false,
+        pincode: pin,
+        error: location.error || est.error || 'Enter a valid 6-digit Indian pincode.',
+      });
+    }
+
+    setPincodeCheckLoading(false);
+  };
+
   useEffect(() => {
-    if (!isOpen) return;
-    setUtrNumber('');
+    if (!isOpen) {
+      pincodeAbortRef.current?.abort();
+      lastFetchedPinRef.current = '';
+      return;
+    }
     setPaymentError(null);
     setPaymentMethod(resolveEnabledMethod(preferredPaymentType));
     if (currentUser) {
+      const initialPin = (deliveryPincode || currentUser.pincode || customer.pincode || '')
+        .replace(/\D/g, '')
+        .slice(0, 6);
+      const initialCity = currentUser.city || customer.city || '';
       setCustomer((prev) => ({
         ...prev,
         fullName: currentUser.name || prev.fullName,
@@ -130,10 +204,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         street: currentUser.address || prev.street,
         city: currentUser.city || prev.city,
         state: currentUser.state || prev.state,
-        pincode: deliveryPincode || currentUser.pincode || prev.pincode,
+        pincode: initialPin || prev.pincode,
         bikeModel: currentUser.bikeModel || prev.bikeModel,
       }));
       setStep('details');
+      if (/^[1-8]\d{5}$/.test(initialPin) && !initialCity.trim()) {
+        void performPincodeLookup(initialPin, true);
+      }
     } else {
       if (deliveryPincode) {
         setCustomer((prev) => ({ ...prev, pincode: deliveryPincode }));
@@ -144,26 +221,39 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, isOpen]);
 
-  // Keep paymentMethod valid if Admin toggles payment methods while modal is open
+  // Automatically fetch City & State whenever a valid 6-digit PIN code is entered in Shipping & Delivery Details
+  useEffect(() => {
+    if (!isOpen || step !== 'details') return;
+    const cleanPin = customer.pincode.replace(/\D/g, '');
+    if (cleanPin.length !== 6) {
+      if (lastFetchedPinRef.current && cleanPin.length < 6) {
+        lastFetchedPinRef.current = '';
+      }
+      return;
+    }
+    if (!/^[1-8]\d{5}$/.test(cleanPin)) return;
+    if (lastFetchedPinRef.current === cleanPin) return;
+
+    void performPincodeLookup(cleanPin, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customer.pincode, isOpen, step]);
+
+  // Keep paymentMethod valid if Admin toggles Partial COD while modal is open
   useEffect(() => {
     const isCurrentAllowed =
-      (paymentMethod === 'cod' && enableCod) ||
-      (paymentMethod === 'upi' && enableUpiQr) ||
-      (paymentMethod === 'razorpay' && enableRazorpay);
+      paymentMethod === 'razorpay' ||
+      paymentMethod === 'Online (Razorpay)' ||
+      (paymentMethod === 'Partial COD' && enablePartialCod);
     if (!isCurrentAllowed) {
       setPaymentMethod(resolveEnabledMethod(preferredPaymentType));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enableCod, enableUpiQr, enableRazorpay]);
+  }, [enablePartialCod, enableRazorpay]);
 
   if (!isOpen) return null;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
-  const pincodeEstimate = estimateDeliveryByPincode(
-    customer.pincode,
-    cart,
-    pincodeResult?.serviceable ? pincodeResult.isOda : undefined
-  );
+  const pincodeEstimate = estimateDeliveryByPincode(customer.pincode, cart);
   const shippingFee =
     subtotal === 0
       ? 0
@@ -171,7 +261,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         ? pincodeEstimate.maxDeliveryCharge
         : settings.standardShippingFee;
 
-  // Instant Prepaid Discount (Admin-configurable, default 10% OFF; strictly ₹0 for COD)
+  // Instant Prepaid Discount (Admin-configurable, default 10% OFF; strictly ₹0 for Partial COD)
   const prepaidDiscountActive = settings.prepaidDiscountEnabled !== false;
   const prepaidPercent = Math.max(
     0,
@@ -179,7 +269,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   );
   const potentialPrepaidSavings =
     prepaidDiscountActive && prepaidPercent > 0 ? Math.round((subtotal * prepaidPercent) / 100) : 0;
-  const isPrepaidSelected = paymentMethod !== 'cod';
+  const isPrepaidSelected = paymentMethod !== 'cod' && paymentMethod !== 'Partial COD';
   const activePrepaidDiscount = isPrepaidSelected ? potentialPrepaidSavings : 0;
   const prepaidTotalPreview = Math.max(0, subtotal - potentialPrepaidSavings + shippingFee);
   const codTotalPreview = Math.max(0, subtotal + shippingFee);
@@ -234,30 +324,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return Object.keys(errors).length === 0;
   };
 
-  const handleCheckPincode = async (pinToCheck?: string) => {
+  const handleCheckPincode = (pinToCheck?: string) => {
     const pin = (pinToCheck ?? customer.pincode).trim();
-    if (!/^\d{6}$/.test(pin)) {
-      setPincodeResult({
-        serviceable: false,
-        pincode: pin,
-        error: 'Enter a valid 6-digit Indian pincode.',
-      });
-      return;
-    }
-    setPincodeCheckLoading(true);
-    setPincodeResult(null);
-    try {
-      const res = await checkDelhiveryServiceability(pin);
-      setPincodeResult(res);
-      if (res.serviceable && res.city) {
-        setCustomer((prev) => ({
-          ...prev,
-          city: prev.city.trim() ? prev.city : res.city || prev.city,
-        }));
-      }
-    } finally {
-      setPincodeCheckLoading(false);
-    }
+    void performPincodeLookup(pin, true);
   };
 
   const handleDetailsSubmit = (e: React.FormEvent) => {
@@ -277,17 +346,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       ...customer,
       phone: normalizedPhone,
     };
+    const appliedDiscount = method === 'Partial COD' || method === 'cod' ? 0 : activePrepaidDiscount;
     const newOrder = placeOrder(
       normalizedCustomer,
       method,
       transactionRef,
       shippingFee,
-      activePrepaidDiscount,
+      appliedDiscount,
       razorpayPaymentId
     );
 
     setIsProcessing(false);
-    setUtrNumber('');
     setPaymentError(null);
     setCreatedOrder(newOrder);
     setStep('success');
@@ -336,128 +405,124 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (isProcessing) return;
     setPaymentError(null);
 
-    if (paymentMethod === 'upi') {
-      const cleanUtr = utrNumber.replace(/\D/g, '').trim();
-      if (!/^\d{12}$/.test(cleanUtr)) {
-        return;
-      }
-      setIsProcessing(true);
-      setTimeout(() => finalizePlacedOrder('upi', `UTR: ${cleanUtr}`), 800);
+    const isPartialCod = paymentMethod === 'Partial COD';
+    if (!razorpayKeyId) {
+      setPaymentError('Razorpay payment gateway is currently unavailable. Please contact support at 95489 84717.');
       return;
     }
 
-    if (paymentMethod === 'razorpay' || paymentMethod === 'Online (Razorpay)') {
-      if (!enableRazorpay || !razorpayKeyId) {
-        setPaymentError('Online payment is currently unavailable. Please choose Cash on Delivery.');
-        return;
-      }
-      const amountInPaise = Math.round(grandTotal * 100);
-      if (!Number.isFinite(amountInPaise) || amountInPaise <= 0) {
-        setPaymentError('Order total must be greater than ₹0 to pay online.');
-        return;
-      }
-
-      paymentHandledRef.current = false;
-      setIsProcessing(true);
-
-      const loaded = await loadRazorpayCheckoutScript();
-      const RazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
-      if (!loaded || !RazorpayCtor) {
-        setIsProcessing(false);
-        setPaymentError(
-          'Could not load Razorpay Checkout. Please check your internet connection and try again, or use Cash on Delivery.'
-        );
-        return;
-      }
-
-      const contactNumber =
-        normalizePhoneToE164(customer.phone) || customer.phone.replace(/\D/g, '').slice(-10);
-
-      try {
-        const rzp = new RazorpayCtor({
-          key: razorpayKeyId,
-          amount: amountInPaise,
-          currency: 'INR',
-          name: 'SAHAJ CAPITAL AUTOMOBILE',
-          description: 'Two-Wheeler Genuine Spare Parts Order',
-          prefill: {
-            name: customer.fullName.trim(),
-            email: customer.email.trim(),
-            contact: contactNumber,
-          },
-          config: {
-            display: {
-              blocks: {
-                allowed_methods: {
-                  name: 'Pay Online (UPI, Cards, Netbanking & Wallets)',
-                  instruments: [
-                    { method: 'upi' },
-                    { method: 'card' },
-                    { method: 'netbanking' },
-                    { method: 'wallet' },
-                  ],
-                },
-              },
-              hide: [
-                { method: 'emi' },
-                { method: 'paylater' },
-              ],
-              sequence: ['block.allowed_methods'],
-              preferences: {
-                show_default_blocks: false,
-              },
-            },
-          },
-          theme: { color: '#dc2626' },
-          handler: (response: RazorpayPaymentSuccessResponse) => {
-            if (paymentHandledRef.current) return;
-            const paymentId = (response?.razorpay_payment_id || '').trim();
-            if (!paymentId) {
-              setIsProcessing(false);
-              setPaymentError(
-                'Payment verification failed because no Razorpay payment ID was returned. Please try again.'
-              );
-              return;
-            }
-            paymentHandledRef.current = true;
-            finalizePlacedOrder('Online (Razorpay)', `RZP: ${paymentId}`, paymentId);
-          },
-          modal: {
-            ondismiss: () => {
-              if (paymentHandledRef.current) return;
-              setIsProcessing(false);
-              setPaymentError(
-                'Payment was cancelled before completion. No order was placed — you can retry or select Cash on Delivery.'
-              );
-            },
-          },
-        });
-
-        rzp.on('payment.failed', (failureResponse: RazorpayPaymentFailedResponse) => {
-          if (paymentHandledRef.current) return;
-          paymentHandledRef.current = true;
-          setIsProcessing(false);
-          const reason = failureResponse?.error?.description?.trim();
-          setPaymentError(
-            reason
-              ? `Payment failed: ${reason}. No order was placed — please try again or choose Cash on Delivery.`
-              : 'Online payment failed or was declined. No order was placed — please try again or choose Cash on Delivery.'
-          );
-        });
-
-        rzp.open();
-      } catch {
-        setIsProcessing(false);
-        setPaymentError(
-          'Unable to open Razorpay Checkout. Please retry or select another payment method.'
-        );
-      }
+    const payableNowInRupees = isPartialCod ? PARTIAL_COD_ADVANCE_AMOUNT : grandTotal;
+    const amountInPaise = Math.round(payableNowInRupees * 100);
+    if (!Number.isFinite(amountInPaise) || amountInPaise <= 0) {
+      setPaymentError('Payable amount must be greater than ₹0 to proceed.');
       return;
     }
 
-    // COD flow
+    paymentHandledRef.current = false;
     setIsProcessing(true);
-    setTimeout(() => finalizePlacedOrder('cod', undefined), 700);
+
+    const loaded = await loadRazorpayCheckoutScript();
+    const RazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
+    if (!loaded || !RazorpayCtor) {
+      setIsProcessing(false);
+      setPaymentError(
+        'Could not load Razorpay Checkout. Please check your internet connection and try again.'
+      );
+      return;
+    }
+
+    const contactNumber =
+      normalizePhoneToE164(customer.phone) || customer.phone.replace(/\D/g, '').slice(-10);
+
+    try {
+      const rzp = new RazorpayCtor({
+        key: razorpayKeyId,
+        amount: amountInPaise,
+        currency: 'INR',
+        name: 'SAHAJ CAPITAL AUTOMOBILE',
+        description: isPartialCod
+          ? 'Partial COD ₹150 Token Advance - Two-Wheeler Genuine Spare Parts'
+          : 'Two-Wheeler Genuine Spare Parts Order',
+        prefill: {
+          name: customer.fullName.trim(),
+          email: customer.email.trim(),
+          contact: contactNumber,
+        },
+        config: {
+          display: {
+            blocks: {
+              allowed_methods: {
+                name: isPartialCod
+                  ? 'Pay ₹150 Token Advance (UPI, Cards, Netbanking & Wallets)'
+                  : 'Pay Online (UPI, Cards, Netbanking & Wallets)',
+                instruments: [
+                  { method: 'upi' },
+                  { method: 'card' },
+                  { method: 'netbanking' },
+                  { method: 'wallet' },
+                ],
+              },
+            },
+            hide: [
+              { method: 'emi' },
+              { method: 'paylater' },
+            ],
+            sequence: ['block.allowed_methods'],
+            preferences: {
+              show_default_blocks: false,
+            },
+          },
+        },
+        theme: { color: '#dc2626' },
+        handler: (response: RazorpayPaymentSuccessResponse) => {
+          if (paymentHandledRef.current) return;
+          const paymentId = (response?.razorpay_payment_id || '').trim();
+          if (!paymentId) {
+            setIsProcessing(false);
+            setPaymentError(
+              'Payment verification failed because no Razorpay payment ID was returned. Please try again.'
+            );
+            return;
+          }
+          paymentHandledRef.current = true;
+          if (isPartialCod) {
+            finalizePlacedOrder('Partial COD', `RZP-ADV: ${paymentId}`, paymentId);
+          } else {
+            finalizePlacedOrder('Online (Razorpay)', `RZP: ${paymentId}`, paymentId);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            if (paymentHandledRef.current) return;
+            setIsProcessing(false);
+            setPaymentError(
+              isPartialCod
+                ? '₹150 token advance payment was cancelled. No COD order was placed — please complete the ₹150 token payment or choose Full Prepaid Online.'
+                : 'Payment was cancelled before completion. No order was placed — you can retry or select Partial COD (₹150 advance).'
+            );
+          },
+        },
+      });
+
+      rzp.on('payment.failed', (failureResponse: RazorpayPaymentFailedResponse) => {
+        if (paymentHandledRef.current) return;
+        paymentHandledRef.current = true;
+        setIsProcessing(false);
+        const reason = failureResponse?.error?.description?.trim();
+        setPaymentError(
+          reason
+            ? `Payment failed: ${reason}. No order was placed — please try again.`
+            : 'Payment failed or was declined. No order was placed — please try again.'
+        );
+      });
+
+      rzp.open();
+    } catch {
+      setIsProcessing(false);
+      setPaymentError(
+        'Unable to open Razorpay Checkout. Please retry or contact us on WhatsApp at 95489 84717.'
+      );
+    }
   };
 
   return (
@@ -477,7 +542,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                 {step === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}
                 {step === 'details' && 'Confirm your shipping address in Ghaziabad or across India'}
-                {step === 'payment' && 'Razorpay Online Payment, Google Pay UPI QR or Cash on Delivery'}
+                {step === 'payment' && 'Full Prepaid Online (Recommended) or Partial COD (₹150 Token Advance)'}
                 {step === 'success' && `Order ID: ${createdOrder?.id} · Track anytime in your account`}
               </p>
             </div>
@@ -523,9 +588,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               paymentMethod={paymentMethod}
               setPaymentMethod={setPaymentMethod}
               setPreferredPaymentType={setPreferredPaymentType}
-              enableCod={enableCod}
-              enableUpiQr={enableUpiQr}
-              enableRazorpay={enableRazorpay}
+              enablePartialCod={enablePartialCod}
               isPrepaidSelected={isPrepaidSelected}
               prepaidDiscountActive={prepaidDiscountActive}
               prepaidPercent={prepaidPercent}
@@ -548,12 +611,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               paymentMethod={paymentMethod}
               setPaymentMethod={setPaymentMethod}
               setPreferredPaymentType={setPreferredPaymentType}
-              enableCod={enableCod}
-              enableUpiQr={enableUpiQr}
-              enableRazorpay={enableRazorpay}
+              enablePartialCod={enablePartialCod}
               razorpayKeyId={razorpayKeyId}
-              utrNumber={utrNumber}
-              setUtrNumber={setUtrNumber}
               paymentError={paymentError}
               isPrepaidSelected={isPrepaidSelected}
               prepaidDiscountActive={prepaidDiscountActive}

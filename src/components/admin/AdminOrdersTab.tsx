@@ -78,7 +78,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             <span>Orders &amp; FShip / Delhivery Dispatch Console ({orders.length})</span>
           </h3>
           <p className="text-xs text-slate-400">
-            New Orders → Confirm Order → Create Shipment (FShip/Delhivery) → AWB Number → Generate Label → Track Order
+            New Orders → Confirm Order → Copy for Fship Portal → Enter AWB &amp; Mark Dispatched → Print Label
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -322,8 +322,8 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                     <Truck className="w-3.5 h-3.5" />
                     <span>
                       {order.trackingNumber
-                        ? 'Update Shipment / AWB'
-                        : 'Create Shipment (FShip / Delhivery)'}
+                        ? 'Update AWB / Copy for Fship'
+                        : 'Dispatch / Copy for Fship'}
                     </span>
                   </button>
                 )}
@@ -346,7 +346,19 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                   <span>Track Order (लाइव ट्रैक)</span>
                 </button>
 
-                {order.paymentMethod === 'cod' ? (
+                {order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD' ? (
+                  <button
+                    type="button"
+                    onClick={onOpenCodReport}
+                    className="ml-auto px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-300 font-bold text-[11px] rounded-lg border border-amber-500/40 flex items-center gap-1 transition"
+                  >
+                    <Banknote className="w-3.5 h-3.5" />
+                    <span>
+                      PARTIAL COD · Adv ₹{order.advancePaid ?? 150} · Bal ₹
+                      {(order.codBalanceDue ?? Math.max(0, order.total - 150)).toLocaleString('en-IN')}
+                    </span>
+                  </button>
+                ) : order.paymentMethod === 'cod' ? (
                   <button
                     type="button"
                     onClick={onOpenCodReport}
@@ -395,11 +407,35 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                       </div>
                     ))}
                   </div>
-                  <div className="pt-2 mt-2 border-t border-slate-800 flex justify-between font-bold text-sm text-white">
-                    <span>Grand Total:</span>
-                    <span className="text-amber-400 tabular-nums">
-                      ₹{order.total.toLocaleString('en-IN')}
-                    </span>
+                  <div className="pt-2 mt-2 border-t border-slate-800 space-y-1">
+                    <div className="flex justify-between font-bold text-sm text-white">
+                      <span>Order Total:</span>
+                      <span className="text-amber-400 tabular-nums">
+                        ₹{order.total.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    {(order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD') && (() => {
+                      const adv = order.advancePaid ?? 150;
+                      const bal = order.codBalanceDue ?? Math.max(0, order.total - 150);
+                      const refDue = order.refundDueIfAny ?? Math.max(0, 150 - order.total);
+                      return (
+                        <div className="text-[11px] flex flex-wrap justify-between gap-2 pt-1 border-t border-slate-800/80">
+                          <span className="text-emerald-400 font-bold">
+                            Token Advance Paid: ₹{adv.toLocaleString('en-IN')}
+                          </span>
+                          {refDue > 0 ? (
+                            <span className="text-emerald-300 font-bold">
+                              Balance Payable on Delivery: ₹0 | Excess Refundable After Delivery: ₹
+                              {refDue.toLocaleString('en-IN')}
+                            </span>
+                          ) : (
+                            <span className="text-amber-300 font-black">
+                              Balance Due on Delivery: ₹{bal.toLocaleString('en-IN')}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

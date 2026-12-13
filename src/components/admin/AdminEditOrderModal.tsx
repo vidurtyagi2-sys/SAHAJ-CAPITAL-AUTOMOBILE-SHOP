@@ -205,6 +205,7 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500"
                 >
                   <option value="Paid">Paid (भुगतान प्राप्त)</option>
+                  <option value="Partial Paid">Partial Paid (₹150 Token Paid)</option>
                   <option value="paid">paid (Legacy)</option>
                   <option value="pending">Pending (लंबित)</option>
                 </select>
@@ -222,9 +223,10 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500"
                 >
                   <option value="Online (Razorpay)">Online (Razorpay)</option>
+                  <option value="Partial COD">Partial COD (₹150 Advance)</option>
                   <option value="razorpay">Razorpay</option>
                   <option value="upi">UPI (GPay / PhonePe / Paytm)</option>
-                  <option value="cod">Cash on Delivery (COD)</option>
+                  <option value="cod">Cash on Delivery (Legacy COD)</option>
                   <option value="card">Debit / Credit Card</option>
                   <option value="netbanking">Net Banking</option>
                 </select>

@@ -145,11 +145,24 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["upi", "card", "netbanking", "razorpay", "Online (Razorpay)", "cod"]
+          "enum": ["upi", "card", "netbanking", "razorpay", "Online (Razorpay)", "Partial COD", "cod"]
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["Full Prepaid", "Partial COD", "COD"]
         },
         "paymentStatus": {
           "type": "string",
-          "enum": ["paid", "Paid", "pending", "failed"]
+          "enum": ["paid", "Paid", "Partial Paid", "pending", "failed"]
+        },
+        "advancePaid": {
+          "type": "number"
+        },
+        "codBalanceDue": {
+          "type": "number"
+        },
+        "refundDueIfAny": {
+          "type": "number"
         },
         "orderStatus": {
           "type": "string",
@@ -403,6 +416,186 @@
         }
       },
       "required": ["email", "role", "createdAt", "updatedAt"]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Store team member profile displayed in the public Our Team section and managed in Admin Panel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "experience": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 180000,
+          "description": "Image URL or browser-compressed WebP/JPEG data URL."
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role",
+        "experience",
+        "specialty",
+        "photoUrl",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BlogPost": {
+      "title": "BlogPost",
+      "description": "Auto care and spare parts maintenance article displayed in the public Blog section and managed in Admin Panel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "readTime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "excerpt": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 240000,
+          "description": "Optional cover image URL or compressed WebP/JPEG data URL."
+        },
+        "relatedSearchTerm": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "publishedDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "slug",
+        "category",
+        "readTime",
+        "author",
+        "excerpt",
+        "content",
+        "coverImageUrl",
+        "publishedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveVisitor": {
+      "title": "LiveVisitor",
+      "description": "Anonymous real-time storefront visitor heartbeat document containing zero PII for live All-India active viewer counts.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "page": {
+          "type": "string",
+          "enum": ["home", "about", "why-us", "team", "blog", "admin"]
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "page",
+        "region",
+        "createdAt",
+        "lastSeenAt"
+      ]
     }
   },
   "firestore": {
@@ -435,6 +628,24 @@
         "$ref": "#/entities/AdminUser"
       },
       "description": "Store admin role registry managed exclusively by the bootstrapped store owner."
+    },
+    "/teamMembers/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/TeamMember"
+      },
+      "description": "Publicly readable team member cards writable exclusively by verified store admins."
+    },
+    "/blogs/{blogId}": {
+      "schema": {
+        "$ref": "#/entities/BlogPost"
+      },
+      "description": "Publicly readable auto care and spare parts blog articles writable exclusively by verified store admins."
+    },
+    "/liveVisitors/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/LiveVisitor"
+      },
+      "description": "Anonymous, zero-PII storefront presence heartbeats for real-time All-India active viewer tracking."
     }
   }
 }

@@ -67,6 +67,21 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     order.rtoAddress ||
     `${BUSINESS_DETAILS.rtoAddress} (Pincode: ${BUSINESS_DETAILS.pickupPincode})`;
 
+  const isPartialCod = order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
+  const advancePaid = isPartialCod
+    ? order.advancePaid ?? 150
+    : order.paymentMethod === 'cod'
+      ? 0
+      : order.total;
+  const codBalanceDue = isPartialCod
+    ? order.codBalanceDue ?? Math.max(0, order.total - 150)
+    : order.paymentMethod === 'cod'
+      ? order.total
+      : 0;
+  const refundDueIfAny = isPartialCod
+    ? order.refundDueIfAny ?? Math.max(0, 150 - order.total)
+    : 0;
+
   const templateParams = {
     to_email: toEmail,
     email: toEmail,
@@ -87,6 +102,10 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     total_amount: formattedTotal,
     total: formattedTotal,
     payment_method: order.paymentMethod.toUpperCase(),
+    payment_mode: order.paymentMode || (isPartialCod ? 'Partial COD' : order.paymentMethod === 'cod' ? 'COD' : 'Full Prepaid'),
+    advance_paid: `Rs.${advancePaid.toLocaleString('en-IN')}`,
+    cod_balance_due: `Rs.${codBalanceDue.toLocaleString('en-IN')}`,
+    refund_due_if_any: `Rs.${refundDueIfAny.toLocaleString('en-IN')}`,
     delivery_address: deliveryAddress,
     address: deliveryAddress,
     store_name: 'Sahaj Capital Automobile',

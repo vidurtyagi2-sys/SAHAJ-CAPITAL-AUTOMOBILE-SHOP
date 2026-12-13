@@ -9,6 +9,7 @@
    - On `update`, `id`, `customerUid`, and `createdAt` are immutable; `updatedAt == request.time`. Non-admin customers may only cancel (`orderStatus == 'cancelled'`) a non-terminal (`pending` or `confirmed`) order and may only modify `['orderStatus', 'updatedAt']`. Terminal states (`delivered`, `cancelled`) are locked except for `isAdmin()`.
 5. **Store Settings Protection**: `/settings/{settingId}` is publicly readable via single-doc `get` (only `settingId == 'store'`), `list` is denied, and writes require `isAdmin()` with strict key allowlists and bounded `categories` array (`<= 50`).
 6. **Privilege Escalation Prevention**: `/admins/{adminId}` can only be created, updated, or deleted by the bootstrapped verified owner (`vidurtyagi2@gmail.com` with `email_verified == true`). Self-assignment of admin privileges is blocked.
+7. **Live Visitor Presence Safety (Zero-PII)**: `/liveVisitors/{sessionId}` stores only non-PII presence metadata (`sessionId`, `page`, `region`, `createdAt`, `lastSeenAt`). `sessionId` must be 12–64 chars matching `^[a-zA-Z0-9_\-]+$`, `page` must be in the strict allowlist, `region` must be `<= 60` chars, `createdAt` and `lastSeenAt` must equal `request.time` on create (`createdAt` immutable on update), and shadow/PII fields are strictly rejected.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
 1. **Unauthenticated Product Creation**: Anonymous client tries to create `/products/part-hack`.
@@ -23,3 +24,4 @@
 10. **Order Client Timestamp Forgery**: Customer submits a backdated `createdAt` instead of `request.time`.
 11. **Admin Email Spoofing (Unverified Email)**: Caller has token email `vidurtyagi2@gmail.com` but `email_verified: false` and attempts to write `/settings/store`.
 12. **Self-Assigned Admin Escalation**: Regular verified user tries to create `/admins/{theirUid}` with `{ role: "admin" }`.
+13. **LiveVisitor PII/Shadow Injection**: Client tries to write extra fields (`ip`, `phone`, `email`) or an oversized `region` (> 60 chars) or spoofed `lastSeenAt` to `/liveVisitors/{sessionId}`.

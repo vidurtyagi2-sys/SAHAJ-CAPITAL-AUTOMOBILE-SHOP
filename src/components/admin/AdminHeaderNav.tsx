@@ -8,6 +8,8 @@ import {
   X,
   Banknote,
   Users,
+  UserCheck,
+  BookOpen,
 } from 'lucide-react';
 
 export type AdminTabKey =
@@ -16,6 +18,8 @@ export type AdminTabKey =
   | 'orders'
   | 'cod_report'
   | 'customers'
+  | 'team'
+  | 'blog'
   | 'settings';
 
 interface AdminHeaderNavProps {
@@ -27,6 +31,8 @@ interface AdminHeaderNavProps {
   pendingOrdersCount: number;
   codOrdersCount: number;
   customersCount: number;
+  teamCount: number;
+  blogsCount: number;
   onClose: () => void;
 }
 
@@ -45,7 +51,7 @@ export const AdminTopBar: React.FC<{ storeName: string; onClose: () => void }> =
           </span>
         </h1>
         <p className="text-xs text-slate-400">
-          Inventory, 4-photo multi-angle upload, pricing and customer order management
+          Inventory, 4-photo multi-angle upload, team &amp; blog management, pricing and customer orders
         </p>
       </div>
     </div>
@@ -68,9 +74,11 @@ export const AdminTabBar: React.FC<Omit<AdminHeaderNavProps, 'storeName' | 'onCl
   pendingOrdersCount,
   codOrdersCount,
   customersCount,
+  teamCount,
+  blogsCount,
 }) => {
   const tabClass = (key: AdminTabKey) =>
-    `px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${
+    `px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
       activeTab === key
         ? 'bg-red-600 text-white shadow-md'
         : 'bg-slate-900 text-slate-300 hover:text-white border border-slate-800'
@@ -85,7 +93,7 @@ export const AdminTabBar: React.FC<Omit<AdminHeaderNavProps, 'storeName' | 'onCl
 
       <button onClick={() => onSelectTab('orders')} className={`${tabClass('orders')} relative`}>
         <ShoppingCart className="w-4 h-4" />
-        <span>Orders & Shipping ({ordersCount})</span>
+        <span>Orders &amp; Shipping ({ordersCount})</span>
         {pendingOrdersCount > 0 && (
           <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-1.5 py-0.2 rounded-full">
             {pendingOrdersCount} new
@@ -103,14 +111,24 @@ export const AdminTabBar: React.FC<Omit<AdminHeaderNavProps, 'storeName' | 'onCl
         <span>Customers ({customersCount})</span>
       </button>
 
+      <button onClick={() => onSelectTab('team')} className={tabClass('team')}>
+        <UserCheck className="w-4 h-4" />
+        <span>Our Team ({teamCount})</span>
+      </button>
+
+      <button onClick={() => onSelectTab('blog')} className={tabClass('blog')}>
+        <BookOpen className="w-4 h-4" />
+        <span>Auto Care Blog ({blogsCount})</span>
+      </button>
+
       <button onClick={() => onSelectTab('dashboard')} className={tabClass('dashboard')}>
         <LayoutDashboard className="w-4 h-4" />
-        <span>Sales Dashboard & Analytics</span>
+        <span>Sales Dashboard &amp; Analytics</span>
       </button>
 
       <button onClick={() => onSelectTab('settings')} className={tabClass('settings')}>
         <Settings className="w-4 h-4" />
-        <span>Store & UPI Settings</span>
+        <span>Store &amp; UPI Settings</span>
       </button>
     </div>
   );

@@ -94,8 +94,12 @@ export interface Order {
   discount: number;
   shippingFee: number;
   total: number;
-  paymentMethod: 'upi' | 'card' | 'netbanking' | 'razorpay' | 'Online (Razorpay)' | 'cod';
-  paymentStatus: 'paid' | 'Paid' | 'pending' | 'failed';
+  paymentMethod: 'upi' | 'card' | 'netbanking' | 'razorpay' | 'Online (Razorpay)' | 'Partial COD' | 'cod';
+  paymentMode?: 'Full Prepaid' | 'Partial COD' | 'COD';
+  paymentStatus: 'paid' | 'Paid' | 'Partial Paid' | 'pending' | 'failed';
+  advancePaid?: number;
+  codBalanceDue?: number;
+  refundDueIfAny?: number;
   orderStatus: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled';
   trackingNumber?: string;
   courierName?: string;
@@ -149,3 +153,32 @@ export interface StoreSettings {
   fshipSourcePincode?: string;
   fshipPaymentModeAllowance?: FshipPaymentModeAllowance;
 }
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  role: string;
+  experience: string;
+  specialty: string;
+  phone?: string;
+  whatsapp?: string;
+  photoUrl: string;
+  order: number;
+  createdAt: string;
+}
+
+export interface BlogPost {
+  id: string;
+  title: string;
+  slug: string;
+  category: string;
+  readTime: string;
+  author: string;
+  excerpt: string;
+  content: string;
+  coverImageUrl: string;
+  relatedSearchTerm?: string;
+  publishedDate: string;
+  createdAt: string;
+}
+

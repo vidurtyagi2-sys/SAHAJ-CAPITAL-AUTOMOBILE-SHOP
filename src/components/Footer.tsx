@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
+import { useLiveVisitors } from '../context/LiveVisitorsContext';
 import { BrandLogo } from './BrandLogo';
 import { Phone, Mail, MapPin, ShieldCheck, Lock, QrCode, X } from 'lucide-react';
 import { GooglePayQrCard } from './GooglePayQrCard';
 import { resolvePublicAssetUrl } from '../utils/imageUrl';
 import { BUSINESS_DETAILS, PolicyTab } from '../data/policiesData';
+import { CourierPartnersMarquee } from './CourierPartnersMarquee';
+import type { StorePageView } from '../App';
 
 interface FooterProps {
   onOpenAdminLogin: () => void;
   onOpenPolicies?: (tab: PolicyTab) => void;
+  onNavigatePage?: (page: StorePageView, sectionId?: string) => void;
 }
 
 const POPULAR_BIKE_GROUPS: Array<{ brand: string; summary: string }> = [
@@ -25,8 +29,13 @@ const POPULAR_BIKE_GROUPS: Array<{ brand: string; summary: string }> = [
   { brand: 'Yezdi', summary: 'Roadster/Adventure' },
 ];
 
-export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies }) => {
+export const Footer: React.FC<FooterProps> = ({
+  onOpenAdminLogin,
+  onOpenPolicies,
+  onNavigatePage,
+}) => {
   const { settings } = useStore();
+  const { liveCount, activeRegions } = useLiveVisitors();
   const [showQrModal, setShowQrModal] = useState(false);
 
   const supportPhone = settings.phone?.trim() || BUSINESS_DETAILS.supportPhone;
@@ -70,6 +79,26 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
             <div className="flex items-center gap-2 text-red-400 font-semibold pt-1 text-[11px]">
               <ShieldCheck className="w-4 h-4 text-red-500" />
               <span>100% Genuine OEM · GST Verified</span>
+            </div>
+
+            {/* Real-Time All-India Live Website Viewers */}
+            <div className="pt-2">
+              <div className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 text-[11px]">
+                <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                </span>
+                <div className="leading-snug">
+                  <span className="font-extrabold text-white tabular-nums">
+                    {liveCount.toLocaleString('en-IN')}{' '}
+                    {liveCount === 1 ? 'person' : 'people'} viewing now
+                  </span>
+                  <span className="text-slate-400 block text-[10px]">
+                    All India Live Traffic
+                    {activeRegions.length > 0 ? ` · ${activeRegions.slice(0, 3).join(', ')}` : ''}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -191,10 +220,47 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
                   <span>Contact Us &amp; Grievance Desk</span>
                 </button>
               </li>
-              <li className="pt-1">
-                <a href="#catalog-section" className="text-slate-400 hover:text-white transition-colors block">
-                  All Spare Parts Catalog →
-                </a>
+              <li className="pt-2 border-t border-slate-800/80">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                  Explore SAHAJ CAPITAL
+                </span>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage?.('home', 'catalog-section')}
+                    className="text-left text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    All Spare Parts →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage?.('about')}
+                    className="text-left text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    About Us →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage?.('why-us')}
+                    className="text-left text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    Why Choose Us →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage?.('team')}
+                    className="text-left text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    Our Team →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigatePage?.('blog')}
+                    className="text-left text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    Auto Care Blog →
+                  </button>
+                </div>
               </li>
             </ul>
           </div>
@@ -219,6 +285,9 @@ export const Footer: React.FC<FooterProps> = ({ onOpenAdminLogin, onOpenPolicies
               ))}
             </p>
           </div>
+
+          {/* Our Courier Partners — Running Ultra-Lightweight Vector Logos */}
+          <CourierPartnersMarquee />
         </div>
 
         {/* Bottom Copyright */}

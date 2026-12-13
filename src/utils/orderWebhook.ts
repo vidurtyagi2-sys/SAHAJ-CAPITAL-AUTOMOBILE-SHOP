@@ -20,6 +20,10 @@ export interface OrderWebhookPayload {
   rtoAddress: string;
   pickupPincode: string;
   storePhone: string;
+  paymentMode: string;
+  advancePaid: string;
+  codBalanceDue: string;
+  refundDueIfAny: string;
 }
 
 const dispatchedOrderNumbers = new Set<string>();
@@ -118,6 +122,21 @@ export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | nu
       `${BUSINESS_DETAILS.rtoAddress}, Pincode: ${BUSINESS_DETAILS.pickupPincode}`
   );
 
+  const isPartialCod = order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
+  const paymentMode =
+    order.paymentMode || (isPartialCod ? 'Partial COD' : order.paymentMethod === 'cod' ? 'COD' : 'Full Prepaid');
+  const advancePaidVal = isPartialCod
+    ? order.advancePaid ?? 150
+    : order.paymentMethod === 'cod'
+      ? 0
+      : finalAmountNum;
+  const codBalanceVal = isPartialCod
+    ? order.codBalanceDue ?? Math.max(0, finalAmountNum - 150)
+    : order.paymentMethod === 'cod'
+      ? finalAmountNum
+      : 0;
+  const refundDueVal = isPartialCod ? order.refundDueIfAny ?? Math.max(0, 150 - finalAmountNum) : 0;
+
   return {
     customerName,
     customerPhone,
@@ -130,6 +149,10 @@ export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | nu
     rtoAddress,
     pickupPincode: BUSINESS_DETAILS.pickupPincode,
     storePhone: BUSINESS_DETAILS.supportPhone,
+    paymentMode,
+    advancePaid: String(Math.round(advancePaidVal)),
+    codBalanceDue: String(Math.round(codBalanceVal)),
+    refundDueIfAny: String(Math.round(refundDueVal)),
   };
 }
 

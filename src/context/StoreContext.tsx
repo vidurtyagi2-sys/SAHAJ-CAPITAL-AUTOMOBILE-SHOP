@@ -29,6 +29,8 @@ import {
   ShippingAddress,
   CustomerUser,
   CustomerAccount,
+  TeamMember,
+  BlogPost,
 } from '../types';
 import {
   INITIAL_PRODUCTS,
@@ -84,6 +86,20 @@ import {
 } from '../utils/storeHelpers';
 import { triggerOrderSmsWebhook } from '../utils/orderWebhook';
 import { sendOrderConfirmationEmail } from '../utils/orderEmail';
+import {
+  loadInitialTeamMembers,
+  saveLocalTeamMembers,
+  loadInitialBlogPosts,
+  saveLocalBlogPosts,
+  sortTeamMembers,
+  sortBlogPosts,
+  mapFirestoreTeamDoc,
+  mapFirestoreBlogDoc,
+  persistTeamMemberDoc,
+  deleteTeamMemberDoc,
+  persistBlogPostDoc,
+  deleteBlogPostDoc,
+} from '../utils/contentFirestore';
 
 export interface FirebaseCloudState {
   projectId: string;
@@ -201,6 +217,15 @@ interface StoreContextType {
   updateSettings: (newSettings: Partial<StoreSettings>) => void;
   fshipApiSignature: string;
   updateFshipApiSignature: (signature: string) => void;
+  teamMembers: TeamMember[];
+  addTeamMember: (member: Omit<TeamMember, 'id' | 'createdAt' | 'order'>) => TeamMember;
+  updateTeamMember: (id: string, updates: Partial<TeamMember>) => void;
+  deleteTeamMember: (id: string) => void;
+  reorderTeamMember: (id: string, direction: 'up' | 'down') => void;
+  blogs: BlogPost[];
+  addBlogPost: (post: Omit<BlogPost, 'id' | 'createdAt' | 'slug'> & { slug?: string }) => BlogPost;
+  updateBlogPost: (id: string, updates: Partial<BlogPost>) => void;
+  deleteBlogPost: (id: string) => void;
   resetToDefaults: () => void;
 }
 
@@ -219,6 +244,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
   const [cart, setCart] = useState<CartItem[]>(() => safeReadLocalJson('sahaj_moto_cart', []));
   const [wishlist, setWishlist] = useState<string[]>(() => safeReadLocalJson('sahaj_moto_wishlist', []));
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(loadInitialTeamMembers);
+  const [blogs, setBlogs] = useState<BlogPost[]>(loadInitialBlogPosts);
+  const teamCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
+  const blogCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
 
   const [adminMode, setAdminMode] = useState<boolean>(false);
   const [selectedBike, setSelectedBike] = useState<SelectedBike | null>(loadInitialSelectedBike);
@@ -507,6 +536,66 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     return () => unsub();
   }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+
+  // 4b. Public Real-Time Listener: Team Members (/teamMembers)
+  useEffect(() => {
+    const path = 'teamMembers';
+    const teamQuery = query(collection(db, path), limit(100));
+    const unsub = onSnapshot(
+      teamQuery,
+      (snapshot) => {
+        if (snapshot.size > 0) {
+          const nextMap = new Map<string, Timestamp>();
+          const list: TeamMember[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            if (d.createdAt && typeof d.createdAt.toDate === 'function') {
+              nextMap.set(docSnap.id, d.createdAt as Timestamp);
+            }
+            list.push(mapFirestoreTeamDoc(docSnap.id, d));
+          });
+          teamCreatedAtRef.current = nextMap;
+          const sorted = sortTeamMembers(list);
+          setTeamMembers(sorted);
+          saveLocalTeamMembers(sorted);
+        }
+      },
+      () => {
+        // Fallback smoothly to cached/starter team cards if offline
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // 4c. Public Real-Time Listener: Auto Care Blog Posts (/blogs)
+  useEffect(() => {
+    const path = 'blogs';
+    const blogsQuery = query(collection(db, path), limit(100));
+    const unsub = onSnapshot(
+      blogsQuery,
+      (snapshot) => {
+        if (snapshot.size > 0) {
+          const nextMap = new Map<string, Timestamp>();
+          const list: BlogPost[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            if (d.createdAt && typeof d.createdAt.toDate === 'function') {
+              nextMap.set(docSnap.id, d.createdAt as Timestamp);
+            }
+            list.push(mapFirestoreBlogDoc(docSnap.id, d));
+          });
+          blogCreatedAtRef.current = nextMap;
+          const sorted = sortBlogPosts(list);
+          setBlogs(sorted);
+          saveLocalBlogPosts(sorted);
+        }
+      },
+      () => {
+        // Fallback smoothly to cached/starter blog posts if offline
+      }
+    );
+    return () => unsub();
+  }, []);
 
   // Firestore Write Wrappers (delegated to storeHelpers)
   const persistProductToFirestore = async (part: SparePart) => {
@@ -1255,6 +1344,119 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const addTeamMember = (memberInput: Omit<TeamMember, 'id' | 'createdAt' | 'order'>): TeamMember => {
+    const maxOrder = teamMembers.reduce((max, m) => Math.max(max, m.order ?? 0), -1);
+    const newMember: TeamMember = {
+      ...memberInput,
+      id: `team-${Date.now()}`,
+      order: maxOrder + 1,
+      createdAt: new Date().toISOString(),
+    };
+    const next = sortTeamMembers([...teamMembers, newMember]);
+    setTeamMembers(next);
+    saveLocalTeamMembers(next);
+    if (isFirebaseAdmin) {
+      // Ensure starter items are also persisted when admin starts customizing team
+      next.forEach((m) => {
+        if (m.id === newMember.id || !teamCreatedAtRef.current.has(m.id)) {
+          void persistTeamMemberDoc(m, isFirebaseAdmin, teamCreatedAtRef.current);
+        }
+      });
+    }
+    return newMember;
+  };
+
+  const updateTeamMember = (id: string, updates: Partial<TeamMember>) => {
+    const existing = teamMembers.find((m) => m.id === id);
+    if (!existing) return;
+    const updated: TeamMember = { ...existing, ...updates, id };
+    const next = sortTeamMembers(teamMembers.map((m) => (m.id === id ? updated : m)));
+    setTeamMembers(next);
+    saveLocalTeamMembers(next);
+    if (isFirebaseAdmin) {
+      void persistTeamMemberDoc(updated, isFirebaseAdmin, teamCreatedAtRef.current);
+    }
+  };
+
+  const deleteTeamMember = (id: string) => {
+    const next = teamMembers.filter((m) => m.id !== id);
+    setTeamMembers(next);
+    saveLocalTeamMembers(next);
+    if (isFirebaseAdmin) {
+      void deleteTeamMemberDoc(id, isFirebaseAdmin, teamCreatedAtRef.current);
+    }
+  };
+
+  const reorderTeamMember = (id: string, direction: 'up' | 'down') => {
+    const ordered = sortTeamMembers(teamMembers);
+    const idx = ordered.findIndex((m) => m.id === id);
+    if (idx === -1) return;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= ordered.length) return;
+    const copy = [...ordered];
+    const tmp = copy[idx];
+    copy[idx] = copy[swapIdx];
+    copy[swapIdx] = tmp;
+    const normalized = copy.map((m, i) => ({ ...m, order: i }));
+    setTeamMembers(normalized);
+    saveLocalTeamMembers(normalized);
+    if (isFirebaseAdmin) {
+      normalized.forEach((m) => {
+        void persistTeamMemberDoc(m, isFirebaseAdmin, teamCreatedAtRef.current);
+      });
+    }
+  };
+
+  const addBlogPost = (
+    postInput: Omit<BlogPost, 'id' | 'createdAt' | 'slug'> & { slug?: string }
+  ): BlogPost => {
+    const slug =
+      (postInput.slug || postInput.title || 'auto-care-guide')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 140) || `blog-${Date.now()}`;
+    const newPost: BlogPost = {
+      ...postInput,
+      id: `blog-${Date.now()}`,
+      slug,
+      publishedDate: postInput.publishedDate || new Date().toISOString().slice(0, 10),
+      createdAt: new Date().toISOString(),
+    };
+    const next = sortBlogPosts([newPost, ...blogs]);
+    setBlogs(next);
+    saveLocalBlogPosts(next);
+    if (isFirebaseAdmin) {
+      next.forEach((p) => {
+        if (p.id === newPost.id || !blogCreatedAtRef.current.has(p.id)) {
+          void persistBlogPostDoc(p, isFirebaseAdmin, blogCreatedAtRef.current);
+        }
+      });
+    }
+    return newPost;
+  };
+
+  const updateBlogPost = (id: string, updates: Partial<BlogPost>) => {
+    const existing = blogs.find((p) => p.id === id);
+    if (!existing) return;
+    const updated: BlogPost = { ...existing, ...updates, id };
+    const next = sortBlogPosts(blogs.map((p) => (p.id === id ? updated : p)));
+    setBlogs(next);
+    saveLocalBlogPosts(next);
+    if (isFirebaseAdmin) {
+      void persistBlogPostDoc(updated, isFirebaseAdmin, blogCreatedAtRef.current);
+    }
+  };
+
+  const deleteBlogPost = (id: string) => {
+    const next = blogs.filter((p) => p.id !== id);
+    setBlogs(next);
+    saveLocalBlogPosts(next);
+    if (isFirebaseAdmin) {
+      void deleteBlogPostDoc(id, isFirebaseAdmin, blogCreatedAtRef.current);
+    }
+  };
+
   const resetToDefaults = () => {
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
@@ -1342,6 +1544,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateSettings,
         fshipApiSignature,
         updateFshipApiSignature,
+        teamMembers,
+        addTeamMember,
+        updateTeamMember,
+        deleteTeamMember,
+        reorderTeamMember,
+        blogs,
+        addBlogPost,
+        updateBlogPost,
+        deleteBlogPost,
         resetToDefaults,
       }}
     >

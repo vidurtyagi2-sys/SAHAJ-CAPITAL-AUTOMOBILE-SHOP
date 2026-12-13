@@ -26,6 +26,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
     order.pickupAddress || settings.warehouseAddress?.trim() || BUSINESS_DETAILS.warehouseAddress;
   const pickupPincode = settings.fshipSourcePincode?.trim() || BUSINESS_DETAILS.pickupPincode;
 
+  const isPartialCod = order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
+  const advancePaid = isPartialCod ? order.advancePaid ?? 150 : order.paymentMethod === 'cod' ? 0 : order.total;
+  const codBalanceDue = isPartialCod
+    ? order.codBalanceDue ?? Math.max(0, order.total - 150)
+    : order.paymentMethod === 'cod'
+      ? order.total
+      : 0;
+  const refundDueIfAny = isPartialCod ? order.refundDueIfAny ?? Math.max(0, 150 - order.total) : 0;
+
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:static print:bg-white print:p-0 print:block">
       <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col print:max-h-none print:max-w-none print:rounded-none print:shadow-none">
@@ -167,7 +176,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
 
             {/* Calculations Summary */}
             <div className="flex justify-end pt-2">
-              <div className="w-64 space-y-1.5 text-right">
+              <div className="w-72 space-y-1.5 text-right">
                 <div className="flex justify-between text-slate-600">
                   <span>Subtotal:</span>
                   <span className="tabular-nums">₹{order.subtotal.toLocaleString('en-IN')}</span>
@@ -191,11 +200,37 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                   </span>
                 </div>
                 <div className="flex justify-between text-base font-bold text-slate-900 pt-2 border-t border-slate-300">
-                  <span>Grand Total:</span>
+                  <span>Order Total:</span>
                   <span className="tabular-nums text-blue-700">₹{order.total.toLocaleString('en-IN')}</span>
                 </div>
+
+                {isPartialCod && (
+                  <div className="pt-1.5 space-y-1 border-t border-dashed border-slate-300">
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>Token Advance Paid:</span>
+                      <span className="tabular-nums">₹{advancePaid.toLocaleString('en-IN')}</span>
+                    </div>
+                    {refundDueIfAny > 0 ? (
+                      <div className="text-left p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold text-[11px]">
+                        Balance Payable on Delivery: ₹0 | Excess Refundable After Delivery: ₹
+                        {refundDueIfAny.toLocaleString('en-IN')}
+                      </div>
+                    ) : (
+                      <div className="flex justify-between text-red-700 font-black text-sm">
+                        <span>Balance Due on Delivery:</span>
+                        <span className="tabular-nums">₹{codBalanceDue.toLocaleString('en-IN')}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
+
+            {isPartialCod && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-950 font-medium leading-relaxed">
+                Note: ₹150 token advance is required to confirm your COD order. Any remaining/excess amount after order delivery &amp; shipping adjustment will be refunded directly to your UPI ID or Bank Account.
+              </div>
+            )}
 
             {/* Footer Notes */}
             <div className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 text-[11px] text-slate-500">

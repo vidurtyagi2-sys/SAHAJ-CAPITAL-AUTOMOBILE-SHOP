@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { BIKE_BRANDS } from '../data/initialProducts';
 import { useStore } from '../context/StoreContext';
+import { useLiveVisitors } from '../context/LiveVisitorsContext';
 import { resolvePublicAssetUrl } from '../utils/imageUrl';
 import {
   Search,
@@ -41,6 +42,7 @@ const FEATURE_CARDS = [
 
 export const HeroSection: React.FC = () => {
   const { selectedBike, setSelectedBike } = useStore();
+  const { liveCount, activeRegions } = useLiveVisitors();
   const defaultBrand = BIKE_BRANDS[0]?.brand || 'Hero';
   const defaultModel = BIKE_BRANDS[0]?.models[1] || BIKE_BRANDS[0]?.models[0] || 'Splendor Plus BS6';
   const [chosenBrand, setChosenBrand] = useState<string>(selectedBike?.brand || defaultBrand);
@@ -170,8 +172,8 @@ export const HeroSection: React.FC = () => {
               </p>
             </div>
 
-            {/* Quick Proof metrics strip (Animates counting up when scrolled into view) */}
-            <div ref={metricsRef} className="grid grid-cols-3 gap-4 pt-4 border-t border-slate-200 max-w-lg">
+            {/* Quick Proof metrics strip + Real-time All India Live Viewers */}
+            <div ref={metricsRef} className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-slate-200 max-w-2xl">
               <div>
                 <p className="text-2xl sm:text-3xl font-black text-slate-900 tabular-nums">
                   {partsCount.toLocaleString('en-US')}+
@@ -189,6 +191,23 @@ export const HeroSection: React.FC = () => {
                   {fitmentPercent}%
                 </p>
                 <p className="text-xs font-semibold text-red-600 uppercase tracking-wider mt-0.5">Fitment Guarantee</p>
+              </div>
+              <div>
+                <p className="text-2xl sm:text-3xl font-black text-slate-900 tabular-nums flex items-center gap-2">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{liveCount.toLocaleString('en-IN')}</span>
+                </p>
+                <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wider mt-0.5">
+                  Live Now · All India
+                </p>
+                {activeRegions.length > 0 && (
+                  <p className="text-[10px] text-slate-500 mt-0.5 truncate" title={activeRegions.join(', ')}>
+                    Active: {activeRegions.slice(0, 2).join(', ')}
+                  </p>
+                )}
               </div>
             </div>
           </div>

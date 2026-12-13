@@ -1,6 +1,7 @@
 import React from 'react';
 import { Order } from '../../types';
 import { exportOrdersToExcel } from '../../utils/excelExport';
+import { useLiveVisitors } from '../../context/LiveVisitorsContext';
 import {
   FileSpreadsheet,
   LayoutDashboard,
@@ -45,9 +46,28 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
   onDeleteOrderRequest,
   onViewInvoice,
 }) => {
+  const { liveCount, activeRegions, isLiveConnected } = useLiveVisitors();
+
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="p-5 bg-[#141822] border border-emerald-500/30 rounded-xl">
+          <span className="text-xs text-emerald-400 font-semibold flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" aria-hidden="true" />
+            <span>Live Viewers (All India)</span>
+          </span>
+          <p className="text-2xl font-extrabold text-white mt-1 tabular-nums">
+            {liveCount.toLocaleString('en-IN')}
+          </p>
+          <span className="text-[11px] text-slate-400 font-medium mt-2 block truncate" title={activeRegions.join(', ')}>
+            {activeRegions.length > 0
+              ? `Active: ${activeRegions.slice(0, 2).join(', ')}`
+              : isLiveConnected
+                ? 'Real-time Pan-India sync'
+                : 'Connecting live sync...'}
+          </span>
+        </div>
+
         <div className="p-5 bg-[#141822] border border-slate-800 rounded-xl">
           <span className="text-xs text-slate-400 font-medium">Total Paid Revenue</span>
           <p className="text-2xl font-extrabold text-white mt-1 tabular-nums">
@@ -173,8 +193,17 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
               {orders
                 .filter((o) => {
                   if (dashboardFilter === 'paid') return o.paymentStatus?.toLowerCase() === 'paid';
-                  if (dashboardFilter === 'pending') return o.paymentStatus?.toLowerCase() === 'pending';
-                  if (dashboardFilter === 'cod') return o.paymentMethod === 'cod';
+                  if (dashboardFilter === 'pending')
+                    return (
+                      o.paymentStatus?.toLowerCase() === 'pending' ||
+                      o.paymentStatus === 'Partial Paid'
+                    );
+                  if (dashboardFilter === 'cod')
+                    return (
+                      o.paymentMethod === 'Partial COD' ||
+                      o.paymentMode === 'Partial COD' ||
+                      o.paymentMethod === 'cod'
+                    );
                   return true;
                 })
                 .filter((o) => {
@@ -186,7 +215,18 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
                     o.customer.phone.includes(q)
                   );
                 })
-                .map((order) => (
+                .map((order) => {
+                  const isPartialCod =
+                    order.paymentMethod === 'Partial COD' || order.paymentMode === 'Partial COD';
+                  const advancePaid = isPartialCod ? order.advancePaid ?? 150 : 0;
+                  const codBalanceDue = isPartialCod
+                    ? order.codBalanceDue ?? Math.max(0, order.total - advancePaid)
+                    : 0;
+                  const refundDue = isPartialCod
+                    ? order.refundDueIfAny ?? Math.max(0, advancePaid - order.total)
+                    : 0;
+
+                  return (
                   <tr key={order.id} className="hover:bg-slate-900/40 transition-colors">
                     <td className="py-3 px-3 whitespace-nowrap">
                       <span className="font-mono font-bold text-amber-400 block">{order.id}</span>
@@ -219,9 +259,17 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
                     </td>
 
                     <td className="py-3 px-3 whitespace-nowrap tabular-nums">
-                      <span className="font-bold text-white text-sm">
+                      <span className="font-bold text-white text-sm block">
                         ₹{order.total.toLocaleString('en-IN')}
                       </span>
+                      {isPartialCod && (
+                        <span className="text-[10px] text-amber-300 block">
+                          Adv ₹{advancePaid} •{' '}
+                          {refundDue > 0
+                            ? `Due ₹0 | Refund ₹${refundDue}`
+                            : `COD Due ₹${codBalanceDue.toLocaleString('en-IN')}`}
+                        </span>
+                      )}
                     </td>
 
                     <td className="py-3 px-3 whitespace-nowrap">
@@ -275,7 +323,8 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
             </tbody>
           </table>
         </div>

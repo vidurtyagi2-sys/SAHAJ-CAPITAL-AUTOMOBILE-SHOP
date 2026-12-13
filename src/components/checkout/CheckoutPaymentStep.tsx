@@ -1,15 +1,14 @@
-import React, { useState, useRef } from 'react';
+import React from 'react';
 import { Order, ShippingAddress } from '../../types';
-import { GooglePayQrCard } from '../GooglePayQrCard';
 import {
-  QrCode,
   CreditCard,
-  Truck,
+  Banknote,
   ShieldCheck,
   AlertCircle,
-  CheckCircle2,
-  PhoneCall,
   Lock,
+  MessageCircle,
+  Sparkles,
+  Info,
 } from 'lucide-react';
 
 interface CheckoutPaymentStepProps {
@@ -17,12 +16,8 @@ interface CheckoutPaymentStepProps {
   paymentMethod: Order['paymentMethod'];
   setPaymentMethod: (method: Order['paymentMethod']) => void;
   setPreferredPaymentType: (type: 'prepaid' | 'cod') => void;
-  enableCod: boolean;
-  enableUpiQr: boolean;
-  enableRazorpay: boolean;
+  enablePartialCod: boolean;
   razorpayKeyId: string;
-  utrNumber: string;
-  setUtrNumber: (val: string) => void;
   paymentError?: string | null;
   isPrepaidSelected: boolean;
   prepaidDiscountActive: boolean;
@@ -37,17 +32,15 @@ interface CheckoutPaymentStepProps {
   onExecutePayment: () => void;
 }
 
+const PARTIAL_COD_ADVANCE = 150;
+
 export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
   customer,
   paymentMethod,
   setPaymentMethod,
   setPreferredPaymentType,
-  enableCod,
-  enableUpiQr,
-  enableRazorpay,
+  enablePartialCod,
   razorpayKeyId,
-  utrNumber,
-  setUtrNumber,
   paymentError,
   isPrepaidSelected,
   prepaidDiscountActive,
@@ -61,85 +54,20 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
   onBack,
   onExecutePayment,
 }) => {
-  const [utrError, setUtrError] = useState('');
-  const utrInputRef = useRef<HTMLInputElement | null>(null);
-
-  const effectiveCod = enableCod || (!enableUpiQr && !enableRazorpay);
-  const firstPrepaidMethod: Order['paymentMethod'] | null = enableRazorpay
-    ? 'razorpay'
-    : enableUpiQr
-      ? 'upi'
-      : null;
-
-  const enabledTabs: Array<{
-    id: Order['paymentMethod'];
-    label: string;
-    sublabel: string;
-    isPrepaid: boolean;
-  }> = [];
-
-  if (enableRazorpay) {
-    enabledTabs.push({
-      id: 'razorpay',
-      label: 'Online Payment',
-      sublabel:
-        prepaidDiscountActive && prepaidPercent > 0
-          ? `UPI, Cards & More · ${prepaidPercent}% OFF`
-          : 'UPI, Cards, Netbanking & Wallets',
-      isPrepaid: true,
-    });
-  }
-  if (enableUpiQr) {
-    enabledTabs.push({
-      id: 'upi',
-      label: 'Google Pay / UPI QR',
-      sublabel: prepaidDiscountActive && prepaidPercent > 0 ? `${prepaidPercent}% OFF` : 'Instant UPI',
-      isPrepaid: true,
-    });
-  }
-  if (effectiveCod) {
-    enabledTabs.push({
-      id: 'cod',
-      label: 'Cash on Delivery',
-      sublabel: 'No Off',
-      isPrepaid: false,
-    });
-  }
-
-  const cleanUtr = utrNumber.replace(/\D/g, '').slice(0, 12);
-  const isUtrValid = /^\d{12}$/.test(cleanUtr);
-  const isCodUnder300 = paymentMethod === 'cod' && subtotal < 300;
+  const isPartialCod = paymentMethod === 'Partial COD';
   const hasRazorpayKey = razorpayKeyId.trim().length > 0;
-
-  const gridColsClass =
-    enabledTabs.length === 1
-      ? 'grid-cols-1'
-      : enabledTabs.length === 2
-        ? 'grid-cols-2'
-        : 'grid-cols-3';
-
-  const handleConfirmClick = () => {
-    if (paymentMethod === 'upi' && !isUtrValid) {
-      setUtrError(
-        'Please enter the 12-digit UPI UTR / Reference Number from your payment receipt (Google Pay / PhonePe / Paytm) before confirming.'
-      );
-      utrInputRef.current?.focus();
-      utrInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-    setUtrError('');
-    onExecutePayment();
-  };
+  const codBalanceDue = Math.max(0, grandTotal - PARTIAL_COD_ADVANCE);
+  const refundDueIfAny = Math.max(0, PARTIAL_COD_ADVANCE - grandTotal);
 
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-5 sm:p-6 space-y-5">
       {/* Amount Banner */}
       <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-3">
         <div>
           <span className="text-xs text-slate-500 font-medium">
-            {isPrepaidSelected ? 'Prepaid Payable Amount' : 'COD Payable Amount'}
+            {isPrepaidSelected ? 'Full Prepaid Payable Amount' : 'Order Total (Partial COD)'}
           </span>
-          <div className="flex items-baseline gap-2">
+          <div className="flex items-baseline gap-2 flex-wrap">
             <p className="text-2xl font-black text-red-600 tabular-nums">
               ₹{grandTotal.toLocaleString('en-IN')}
             </p>
@@ -165,161 +93,85 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
         </div>
       </div>
 
-      {/* Dynamic Enabled Payment Method Selector Tabs */}
-      <div className={`grid ${gridColsClass} gap-2 p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs`}>
-        {enabledTabs.map((tab) => {
-          const isActive = paymentMethod === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setPaymentMethod(tab.id);
-                setPreferredPaymentType(tab.isPrepaid ? 'prepaid' : 'cod');
-                setUtrError('');
-              }}
-              className={`py-2.5 px-2 rounded-lg font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
-                isActive
-                  ? tab.id === 'cod'
-                    ? 'bg-red-600 text-white shadow-xs'
-                    : tab.id === 'razorpay'
-                      ? 'bg-sky-600 text-white shadow-xs'
-                      : 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <div className="flex items-center gap-1.5">
-                {tab.id === 'upi' && <QrCode className="w-3.5 h-3.5" />}
-                {tab.id === 'razorpay' && <CreditCard className="w-3.5 h-3.5" />}
-                {tab.id === 'cod' && <Truck className="w-3.5 h-3.5" />}
-                <span>{tab.label}</span>
-              </div>
-              <span
-                className={`text-[9px] font-black ${
-                  isActive
-                    ? tab.id === 'cod'
-                      ? 'text-red-100'
-                      : tab.id === 'razorpay'
-                        ? 'text-sky-100'
-                        : 'text-emerald-100'
-                    : tab.isPrepaid
-                      ? 'text-emerald-600'
-                      : 'text-slate-400'
-                }`}
-              >
-                {tab.sublabel}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* GOOGLE PAY / UPI QR PANEL */}
-      {paymentMethod === 'upi' && enableUpiQr && (
-        <div className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-              <div>
-                <h4 className="font-extrabold text-slate-900 text-xs sm:text-sm">
-                  Official Google Pay &amp; UPI QR Code
-                </h4>
-                <p className="text-[11px] text-slate-500">
-                  Scan with Google Pay, PhonePe, Paytm, BHIM or any UPI app
-                </p>
-              </div>
-            </div>
-            <div className="text-right shrink-0">
-              <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">
-                Payable Amount
-              </span>
-              <span className="text-sm font-black text-red-600 font-mono">
-                ₹{grandTotal.toLocaleString('en-IN')}
-              </span>
-            </div>
+      {/* 2 Production Payment Mode Cards: Option A (Full Prepaid Online) & Option B (Partial COD ₹150 Advance) */}
+      <div className={`grid grid-cols-1 ${enablePartialCod ? 'sm:grid-cols-2' : ''} gap-3`}>
+        {/* Option A — Full Prepaid Online (Recommended) */}
+        <button
+          type="button"
+          onClick={() => {
+            setPaymentMethod('razorpay');
+            setPreferredPaymentType('prepaid');
+          }}
+          className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+            isPrepaidSelected
+              ? 'bg-emerald-50/90 border-emerald-600 shadow-xs'
+              : 'bg-white border-slate-200 hover:border-emerald-300'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+              <CreditCard className="w-4 h-4 text-emerald-600 shrink-0" />
+              Option A: Full Prepaid Online
+            </span>
+            <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black">
+              Recommended
+            </span>
           </div>
+          <p className="text-[11px] text-slate-600 leading-snug">
+            Pay full amount via Razorpay (UPI, Debit/Credit Cards, Netbanking &amp; Wallets).
+          </p>
+          {prepaidDiscountActive && prepaidPercent > 0 && (
+            <p className="text-[11px] font-extrabold text-emerald-700 mt-1.5 flex items-center gap-1">
+              <Sparkles className="w-3.5 h-3.5" />
+              Instant {prepaidPercent}% Prepaid Discount Applied
+            </p>
+          )}
+        </button>
 
-          <div className="flex justify-center py-1">
-            <GooglePayQrCard amount={grandTotal} />
-          </div>
-
-          <div
-            className={`bg-white p-3.5 rounded-xl border space-y-2.5 transition-colors ${
-              utrError
-                ? 'border-rose-400 ring-2 ring-rose-100'
-                : isUtrValid
-                  ? 'border-emerald-300'
-                  : 'border-slate-200'
+        {/* Option B — Partial COD (₹150 Token Advance Required) */}
+        {enablePartialCod && (
+          <button
+            type="button"
+            onClick={() => {
+              setPaymentMethod('Partial COD');
+              setPreferredPaymentType('cod');
+            }}
+            className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+              isPartialCod
+                ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                : 'bg-white border-slate-200 hover:border-slate-400 text-slate-900'
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="checkout-upi-utr" className="block text-xs text-slate-800 font-bold">
-                12-Digit UPI UTR / Reference No. (पेमेंट के बाद अनिवार्य) <span className="text-red-600">*</span>
-              </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-xs font-black flex items-center gap-1.5">
+                <Banknote className={`w-4 h-4 shrink-0 ${isPartialCod ? 'text-amber-400' : 'text-red-600'}`} />
+                Option B: Partial COD
+              </span>
               <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 shrink-0 ${
-                  isUtrValid
-                    ? 'text-emerald-700 bg-emerald-50 border border-emerald-200'
-                    : 'text-amber-800 bg-amber-50 border border-amber-200'
+                className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                  isPartialCod ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-900'
                 }`}
               >
-                {isUtrValid ? (
-                  <>
-                    <CheckCircle2 className="w-3 h-3" /> 12/12 Verified
-                  </>
-                ) : (
-                  <span>{cleanUtr.length}/12 digits · Required</span>
-                )}
+                ₹150 Token Advance
               </span>
             </div>
-            <input
-              ref={utrInputRef}
-              id="checkout-upi-utr"
-              type="text"
-              inputMode="numeric"
-              pattern="\d{12}"
-              maxLength={12}
-              required
-              value={cleanUtr}
-              onChange={(e) => {
-                const digits = e.target.value.replace(/\D/g, '').slice(0, 12);
-                setUtrNumber(digits);
-                if (digits.length === 12) setUtrError('');
-              }}
-              placeholder="Enter 12-digit UTR / UPI Reference Number"
-              className={`w-full bg-slate-50 border rounded-lg px-3 py-2.5 text-sm text-slate-900 focus:outline-none font-mono tracking-wider ${
-                utrError
-                  ? 'border-rose-500 focus:border-rose-600'
-                  : isUtrValid
-                    ? 'border-emerald-500 focus:border-emerald-600 bg-emerald-50/30'
-                    : 'border-slate-300 focus:border-red-600'
-              }`}
-            />
-            {utrError ? (
-              <p className="text-[11px] text-rose-600 font-semibold flex items-start gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>{utrError}</span>
-              </p>
-            ) : (
-              <p className="text-[11px] text-slate-500">
-                Find the 12-digit UTR / UPI Transaction ID in Google Pay, PhonePe, or Paytm payment details after paying ₹{grandTotal.toLocaleString('en-IN')}.
-              </p>
-            )}
-            <div className="flex items-center gap-2 text-[11px] text-emerald-700 font-medium pt-0.5">
-              <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600" />
-              <span>100% सुरक्षित भुगतान · 0% अतिरिक्त शुल्क · UTR वेरिफाई होते ही तुरंत डिस्पैच</span>
-            </div>
-          </div>
-        </div>
-      )}
+            <p className={`text-[11px] leading-snug ${isPartialCod ? 'text-slate-300' : 'text-slate-600'}`}>
+              Partial COD (Pay ₹150 Token Advance Now, Balance on Delivery)
+            </p>
+            <p className={`text-[10px] font-bold mt-1.5 ${isPartialCod ? 'text-amber-300' : 'text-slate-500'}`}>
+              Pay ₹150 online now · Remaining cash/UPI on delivery
+            </p>
+          </button>
+        )}
+      </div>
 
-      {/* RAZORPAY ONLINE PAYMENT PANEL (rendered only when enabled in Admin Settings) */}
-      {paymentMethod === 'razorpay' && enableRazorpay && (
-        <div className="bg-sky-50/70 p-5 rounded-2xl border border-sky-200 space-y-3.5">
+      {/* OPTION A DETAILS PANEL: FULL PREPAID ONLINE */}
+      {isPrepaidSelected && (
+        <div className="bg-sky-50/70 p-4 sm:p-5 rounded-2xl border border-sky-200 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sky-900 font-extrabold text-sm">
               <CreditCard className="w-5 h-5 text-sky-600" />
-              <span>Razorpay Secure Online Payment</span>
+              <span>Full Prepaid Online — Razorpay Checkout</span>
             </div>
             <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-bold flex items-center gap-1">
               <Lock className="w-3 h-3" />
@@ -327,82 +179,106 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-700 leading-relaxed">
-            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> securely via UPI (Google Pay, PhonePe, Paytm, BHIM), Debit/Credit Cards, Netbanking, or Wallets using Razorpay Checkout.
+            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> securely via UPI (Google Pay, PhonePe, Paytm, BHIM), Debit/Credit Cards, Netbanking, or Wallets. Zero cash handling required at delivery.
           </p>
           {!hasRazorpayKey && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>
-                Razorpay Live Key ID is not configured yet in Admin Settings. Please add your Razorpay Key ID or choose another payment method.
+                Razorpay Key ID is not configured yet in Admin Settings. Please configure it before taking live payments.
               </span>
             </div>
           )}
           <div className="flex items-center gap-2 text-[11px] text-emerald-700 font-semibold">
             <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600" />
-            <span>Instant Order Confirmation · Automatic Payment Receipt</span>
+            <span>Instant Order Confirmation · Priority Same-Day Dispatch · Automatic GST Receipt</span>
           </div>
         </div>
       )}
 
-      {/* CASH ON DELIVERY PANEL */}
-      {paymentMethod === 'cod' && effectiveCod && (
-        <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-red-600 font-extrabold text-sm">
-              <Truck className="w-5 h-5" />
-              <span>Cash on Delivery (COD) Selected</span>
+      {/* OPTION B DETAILS PANEL: PARTIAL COD (₹150 TOKEN ADVANCE) */}
+      {isPartialCod && enablePartialCod && (
+        <div className="bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-300 space-y-3.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-slate-900 font-extrabold text-sm">
+              <Banknote className="w-5 h-5 text-red-600" />
+              <span>Partial COD (Pay ₹150 Token Advance Now, Balance on Delivery)</span>
             </div>
-            <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold uppercase">
-              0% Discount
+            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold uppercase">
+              ₹150 Token Required
             </span>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed font-medium">
-            Pay <strong className="text-slate-900">₹{grandTotal.toLocaleString('en-IN')}</strong> with cash
-            or UPI QR directly to the courier executive upon arrival. We will confirm on{' '}
-            <strong className="text-slate-900">{customer.phone}</strong> before shipping.
-          </p>
 
-          {isCodUnder300 && (
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
-              <PhoneCall className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-extrabold text-amber-950">
-                  COD Order Confirmation Required (Orders Below ₹300)
-                </p>
-                <p className="text-[11px] text-amber-900 leading-relaxed">
-                  ₹300 से कम के COD ऑर्डर को डिस्पैच करने से पहले हमारी टीम आपके नंबर{' '}
-                  <strong>{customer.phone}</strong> पर Call या WhatsApp से कन्फर्म करेगी।
-                  {firstPrepaidMethod
-                    ? ` बिना इंतज़ार तुरंत डिस्पैच${prepaidDiscountActive && prepaidPercent > 0 ? ` और ${prepaidPercent}% छूट` : ''} के लिए Prepaid चुनें।`
-                    : ''}
-                </p>
-              </div>
+          {/* Clear Partial COD Payment Breakdown */}
+          <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between text-slate-700">
+              <span>Order Total</span>
+              <span className="font-bold text-slate-900 tabular-nums">
+                ₹{grandTotal.toLocaleString('en-IN')}
+              </span>
             </div>
-          )}
+            <div className="flex items-center justify-between text-emerald-700 font-bold">
+              <span>Token Advance Paid Now (via Razorpay)</span>
+              <span className="tabular-nums">₹{PARTIAL_COD_ADVANCE}</span>
+            </div>
+            <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+              {refundDueIfAny > 0 ? (
+                <div className="w-full p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-extrabold text-xs text-center">
+                  Balance Payable on Delivery: ₹0 | Excess Refundable After Delivery: ₹
+                  {refundDueIfAny.toLocaleString('en-IN')}
+                </div>
+              ) : (
+                <>
+                  <span className="font-extrabold text-slate-900">Balance Due on Delivery</span>
+                  <span className="text-base font-black text-red-600 tabular-nums">
+                    ₹{codBalanceDue.toLocaleString('en-IN')}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
 
-          {firstPrepaidMethod && prepaidDiscountActive && potentialPrepaidSavings > 0 && (
+          {/* Exact Customer Assurance Note */}
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2.5 text-xs text-amber-950">
+            <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <p className="leading-relaxed font-medium">
+              Note: ₹150 token advance is required to confirm your COD order. Any remaining/excess amount after order delivery &amp; shipping adjustment will be refunded directly to your UPI ID or Bank Account.
+            </p>
+          </div>
+
+          {prepaidDiscountActive && potentialPrepaidSavings > 0 && (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <p className="text-[11px] font-bold text-emerald-900">
-                COD par {prepaidPercent}% prepaid discount nahi milta. Prepaid chunein aur turant{' '}
-                <span className="text-emerald-700 underline">
-                  ₹{potentialPrepaidSavings.toLocaleString('en-IN')} bachayein
-                </span>
-                !
+                Save <span className="text-emerald-700 underline">₹{potentialPrepaidSavings.toLocaleString('en-IN')}</span> instantly ({prepaidPercent}% OFF) by switching to Full Prepaid Online!
               </p>
               <button
                 type="button"
                 onClick={() => {
-                  setPaymentMethod(firstPrepaidMethod);
+                  setPaymentMethod('razorpay');
                   setPreferredPaymentType('prepaid');
                 }}
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black whitespace-nowrap transition-colors shrink-0"
               >
-                Switch to Prepaid ({prepaidPercent}% OFF)
+                Switch to Full Prepaid ({prepaidPercent}% OFF)
               </button>
             </div>
           )}
         </div>
       )}
+
+      {/* WhatsApp COD Support Note */}
+      <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between gap-2 text-xs">
+        <a
+          href="https://wa.me/919548984717?text=Hi%20Sahaj%20Capital%20Automobile%2C%20I%20need%20help%20with%20COD%20order."
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 font-bold text-emerald-800 hover:text-emerald-950 hover:underline"
+        >
+          <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>Need help with COD? WhatsApp us at 95489 84717</span>
+        </a>
+        <span className="text-[10px] text-emerald-700 font-semibold hidden sm:inline">Instant Support</span>
+      </div>
 
       {paymentError && (
         <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs font-semibold text-rose-700 flex items-start gap-2">
@@ -412,7 +288,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
       )}
 
       {/* Navigation and Confirmation Actions */}
-      <div className="pt-2 flex items-center justify-between">
+      <div className="pt-2 flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
@@ -423,21 +299,19 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
 
         <button
           type="button"
-          disabled={isProcessing || (paymentMethod === 'razorpay' && !hasRazorpayKey)}
-          onClick={handleConfirmClick}
+          disabled={isProcessing || !hasRazorpayKey}
+          onClick={onExecutePayment}
           className="px-6 py-3 bg-red-600 hover:bg-red-700 shadow-red-600/20 text-white font-black text-sm rounded-xl transition-all flex items-center gap-2 shadow-lg active:scale-[0.99] disabled:opacity-50"
         >
           {isProcessing ? (
-            <span>Processing Secure Payment...</span>
+            <span>Opening Razorpay Checkout...</span>
           ) : (
             <>
               <ShieldCheck className="w-4 h-4" />
               <span>
-                {paymentMethod === 'cod'
-                  ? `Confirm COD Order ₹${grandTotal.toLocaleString('en-IN')}`
-                  : paymentMethod === 'razorpay'
-                    ? `Pay Online ₹${grandTotal.toLocaleString('en-IN')}`
-                    : `Confirm & Pay ₹${grandTotal.toLocaleString('en-IN')}`}
+                {isPartialCod
+                  ? 'Pay ₹150 Advance & Confirm Partial COD'
+                  : `Pay Online ₹${grandTotal.toLocaleString('en-IN')}`}
               </span>
             </>
           )}

@@ -383,6 +383,13 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
     total: Number(d.total) || 0,
     paymentMethod: d.paymentMethod as Order['paymentMethod'],
     paymentStatus: d.paymentStatus as Order['paymentStatus'],
+    paymentMode:
+      d.paymentMode === 'Full Prepaid' || d.paymentMode === 'Partial COD' || d.paymentMode === 'COD'
+        ? d.paymentMode
+        : undefined,
+    advancePaid: typeof d.advancePaid === 'number' ? d.advancePaid : undefined,
+    codBalanceDue: typeof d.codBalanceDue === 'number' ? d.codBalanceDue : undefined,
+    refundDueIfAny: typeof d.refundDueIfAny === 'number' ? d.refundDueIfAny : undefined,
     orderStatus: d.orderStatus as Order['orderStatus'],
     trackingNumber: d.trackingNumber ? String(d.trackingNumber) : undefined,
     courierName: d.courierName ? String(d.courierName) : undefined,
@@ -498,7 +505,8 @@ export function buildNewOrderRecord(params: {
         ? pinEstimate.maxDeliveryCharge
         : settings.standardShippingFee;
 
-  const isPrepaid = paymentMethod !== 'cod';
+  const isPartialCod = paymentMethod === 'Partial COD';
+  const isPrepaid = paymentMethod !== 'cod' && !isPartialCod;
   const prepaidDiscountActive = settings.prepaidDiscountEnabled !== false;
   const prepaidPercent = Math.max(
     0,
@@ -509,7 +517,7 @@ export function buildNewOrderRecord(params: {
       ? Math.round((subtotal * prepaidPercent) / 100)
       : 0;
 
-  // Prepaid orders receive instant prepaid discount; COD orders strictly receive ₹0 prepaid discount
+  // Full Prepaid orders receive instant prepaid discount; Partial COD & COD receive ₹0 prepaid discount
   const discount =
     typeof discountOverride === 'number' && discountOverride >= 0
       ? isPrepaid
@@ -518,6 +526,29 @@ export function buildNewOrderRecord(params: {
       : autoPrepaidDiscount;
 
   const total = Math.max(0, subtotal - discount + shippingFee);
+
+  const PARTIAL_COD_TOKEN_ADVANCE = 150;
+  const paymentMode: Order['paymentMode'] = isPartialCod
+    ? 'Partial COD'
+    : isPrepaid
+      ? 'Full Prepaid'
+      : 'COD';
+  const advancePaid = isPartialCod ? PARTIAL_COD_TOKEN_ADVANCE : isPrepaid ? total : 0;
+  const codBalanceDue = isPartialCod
+    ? Math.max(0, total - PARTIAL_COD_TOKEN_ADVANCE)
+    : isPrepaid
+      ? 0
+      : total;
+  const refundDueIfAny = isPartialCod ? Math.max(0, PARTIAL_COD_TOKEN_ADVANCE - total) : 0;
+  const resolvedPaymentStatus: Order['paymentStatus'] = isPartialCod
+    ? codBalanceDue === 0
+      ? 'Paid'
+      : 'Partial Paid'
+    : paymentMethod === 'cod'
+      ? 'pending'
+      : paymentMethod === 'Online (Razorpay)'
+        ? 'Paid'
+        : 'paid';
 
   const formattedDate = new Date().toLocaleString('en-IN', {
     day: '2-digit',
@@ -565,17 +596,16 @@ export function buildNewOrderRecord(params: {
     shippingFee,
     total,
     paymentMethod,
-    paymentStatus:
-      paymentMethod === 'cod'
-        ? 'pending'
-        : paymentMethod === 'Online (Razorpay)'
-          ? 'Paid'
-          : 'paid',
+    paymentStatus: resolvedPaymentStatus,
+    paymentMode,
+    advancePaid,
+    codBalanceDue,
+    refundDueIfAny,
     orderStatus: 'pending',
     transactionRef:
       transactionRef ||
       (razorpayPaymentId
-        ? `RZP: ${razorpayPaymentId}`
+        ? `${isPartialCod ? 'RZP-ADV' : 'RZP'}: ${razorpayPaymentId}`
         : paymentMethod === 'upi'
           ? `UPI/${Date.now().toString().slice(-8)}`
           : undefined),

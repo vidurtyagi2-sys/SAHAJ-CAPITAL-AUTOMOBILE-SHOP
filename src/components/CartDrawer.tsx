@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
 import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../utils/imageUrl';
-import { checkDelhiveryServiceability, DelhiveryServiceabilityResult } from '../utils/delhiveryApi';
 import {
   X,
   Trash2,
@@ -14,12 +13,11 @@ import {
   MapPin,
   Clock,
   Package,
-  Loader2,
   CheckCircle2,
   AlertCircle,
   Sparkles,
   Banknote,
-  QrCode,
+  CreditCard,
 } from 'lucide-react';
 
 interface CartDrawerProps {
@@ -47,8 +45,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [couponCode, setCouponCode] = useState('');
   const [couponDiscount, setCouponDiscount] = useState(0);
   const [couponMsg, setCouponMsg] = useState<{ text: string; isError: boolean } | null>(null);
-  const [checkingCourier, setCheckingCourier] = useState(false);
-  const [courierInfo, setCourierInfo] = useState<DelhiveryServiceabilityResult | null>(null);
   const didAutoPrefillPinRef = useRef(false);
 
   // Pre-fill from logged-in customer profile at most once on first open (never fight backspacing or Clear)
@@ -58,45 +54,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       didAutoPrefillPinRef.current = true;
       setDeliveryPincode(currentUser.pincode);
     }
-  }, [isOpen, currentUser?.pincode]);
-
-  // Auto-check live courier serviceability whenever a valid 6-digit pincode is entered
-  useEffect(() => {
-    let active = true;
-    const clean = deliveryPincode.replace(/\D/g, '');
-    if (!/^[1-8]\d{5}$/.test(clean)) {
-      setCourierInfo(null);
-      setCheckingCourier(false);
-      return;
-    }
-
-    setCheckingCourier(true);
-    checkDelhiveryServiceability(clean)
-      .then((res) => {
-        if (!active) return;
-        setCourierInfo(res);
-      })
-      .catch(() => {
-        if (!active) return;
-        setCourierInfo(null);
-      })
-      .finally(() => {
-        if (active) setCheckingCourier(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [deliveryPincode]);
+  }, [isOpen, currentUser?.pincode, deliveryPincode, setDeliveryPincode]);
 
   if (!isOpen) return null;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
-  const deliveryEstimate = estimateDeliveryByPincode(
-    deliveryPincode,
-    cart,
-    courierInfo?.serviceable ? courierInfo.isOda : undefined
-  );
+  const deliveryEstimate = estimateDeliveryByPincode(deliveryPincode, cart);
 
   // Use pincode-calculated maximum delivery charge as soon as valid 6-digit PIN is entered
   const shippingFee =
@@ -215,16 +178,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <div className="p-2.5 rounded-xl bg-white border border-emerald-200 shadow-2xs space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 truncate">
-                        {checkingCourier ? (
-                          <Loader2 className="w-3.5 h-3.5 text-emerald-600 animate-spin shrink-0" />
-                        ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        )}
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         <span className="truncate">
-                          {courierInfo?.serviceable && courierInfo.city
-                            ? `${courierInfo.city}, ${deliveryEstimate.state}`
-                            : deliveryEstimate.state}{' '}
-                          ({deliveryEstimate.pincode})
+                          {deliveryEstimate.state} ({deliveryEstimate.pincode})
                         </span>
                       </div>
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md shrink-0">
@@ -265,7 +221,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     </p>
 
                     <div className="grid grid-cols-2 gap-2">
-                      {/* Option 1: Prepaid Order */}
+                      {/* Option 1: Full Prepaid Order */}
                       <button
                         type="button"
                         onClick={() => setPreferredPaymentType('prepaid')}
@@ -277,8 +233,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       >
                         <div className="flex items-center justify-between gap-1 mb-1">
                           <span className="inline-flex items-center gap-1 text-xs font-black text-slate-900">
-                            <QrCode className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            Prepaid
+                            <CreditCard className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            Full Prepaid
                           </span>
                           {prepaidDiscountActive && prepaidPercent > 0 && (
                             <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black tracking-wide uppercase">
@@ -301,7 +257,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </div>
                       </button>
 
-                      {/* Option 2: Cash on Delivery (COD) */}
+                      {/* Option 2: Partial COD (₹150 Token Advance) */}
                       <button
                         type="button"
                         onClick={() => setPreferredPaymentType('cod')}
@@ -318,16 +274,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 preferredPaymentType === 'cod' ? 'text-amber-400' : 'text-slate-600'
                               }`}
                             />
-                            COD
+                            Partial COD
                           </span>
                           <span
                             className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
                               preferredPaymentType === 'cod'
-                                ? 'bg-white/15 text-slate-200'
-                                : 'bg-slate-100 text-slate-500'
+                                ? 'bg-amber-400/20 text-amber-300'
+                                : 'bg-amber-50 text-amber-800'
                             }`}
                           >
-                            No Off
+                            ₹150 Adv
                           </span>
                         </div>
                         <p
@@ -335,7 +291,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             preferredPaymentType === 'cod' ? 'text-slate-300' : 'text-slate-500'
                           }`}
                         >
-                          Cash on Delivery
+                          ₹150 Now · Balance COD
                         </p>
                         <div
                           className={`mt-1.5 pt-1.5 border-t flex items-baseline justify-between ${
@@ -536,10 +492,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               <div className="flex justify-between text-base font-extrabold text-slate-900 pt-2 border-t border-slate-200">
                 <span>
-                  {preferredPaymentType === 'prepaid' ? 'Prepaid Total' : 'COD Total'}
+                  {preferredPaymentType === 'prepaid' ? 'Prepaid Total' : 'Partial COD Total'}
                 </span>
                 <span className="text-red-600 tabular-nums text-lg">₹{finalTotal.toLocaleString('en-IN')}</span>
               </div>
+              {preferredPaymentType === 'cod' && (
+                <p className="text-[11px] font-bold text-amber-800 text-right">
+                  Token Advance: ₹150 Now ·{' '}
+                  {finalTotal < 150
+                    ? `₹0 on Delivery (₹${150 - finalTotal} Refundable)`
+                    : `₹${(finalTotal - 150).toLocaleString('en-IN')} on Delivery`}
+                </p>
+              )}
             </div>
 
             {/* Checkout Action */}
@@ -559,7 +523,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   ? activePrepaidDiscount > 0
                     ? `Book Prepaid Order (Save ₹${activePrepaidDiscount})`
                     : 'Book Prepaid Order'
-                  : 'Book COD Order (Cash on Delivery)'}
+                  : 'Book Partial COD (₹150 Advance)'}
               </span>
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -568,8 +532,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
               <span>
                 {prepaidDiscountActive && prepaidPercent > 0
-                  ? `Prepaid par Instant ${prepaidPercent}% OFF · COD Available`
-                  : 'Safe & Encrypted Checkout · Instant UPI & COD'}
+                  ? `Prepaid par Instant ${prepaidPercent}% OFF · Partial COD (₹150 Adv)`
+                  : 'Safe Razorpay Checkout · Full Prepaid & Partial COD'}
               </span>
             </div>
           </div>

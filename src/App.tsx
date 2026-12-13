@@ -5,6 +5,10 @@ import { HomeBannerSlider } from './components/HomeBannerSlider';
 import { BikeBrandMarquee } from './components/BikeBrandMarquee';
 import { HeroSection } from './components/HeroSection';
 import { CatalogSection } from './components/CatalogSection';
+import { AboutUsSection } from './components/AboutUsSection';
+import { WhyChooseUsSection } from './components/WhyChooseUsSection';
+import { OurTeamSection } from './components/OurTeamSection';
+import { BlogSection } from './components/BlogSection';
 import { OemBrandsMarquee } from './components/OemBrandsMarquee';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
@@ -18,14 +22,25 @@ import { CustomerPortalModal } from './components/CustomerPortalModal';
 import { Footer } from './components/Footer';
 import { PoliciesModal } from './components/PoliciesModal';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
+import { LiveVisitorsProvider } from './context/LiveVisitorsContext';
 import { SparePart, Order } from './types';
 import { PolicyTab } from './data/policiesData';
-import { ShoppingBag, ArrowUp } from 'lucide-react';
+import { ShoppingBag, ArrowUp, ArrowLeft } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
+
+export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'blog';
+
+const DEDICATED_PAGE_TABS: Array<{ id: Exclude<StorePageView, 'home'>; label: string }> = [
+  { id: 'about', label: 'About Us' },
+  { id: 'why-us', label: 'Why Choose Us' },
+  { id: 'team', label: 'Our Team' },
+  { id: 'blog', label: 'Blog' },
+];
 
 function StorefrontApp() {
   const { adminMode, setAdminMode, cart, settings, currentUser, firebaseState } = useStore();
 
+  const [activePage, setActivePage] = useState<StorePageView>('home');
   const [selectedProduct, setSelectedProduct] = useState<SparePart | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -38,25 +53,40 @@ function StorefrontApp() {
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  if (adminMode && firebaseState.isAdmin) {
-    return (
-      <>
-        <AdminPanel
-          onClose={() => setAdminMode(false)}
-          onViewInvoice={(order) => setInvoiceOrder(order)}
-        />
-        <InvoiceModal
-          order={invoiceOrder}
-          settings={settings}
-          onClose={() => setInvoiceOrder(null)}
-        />
-      </>
-    );
-  }
+  const handleNavigatePage = (page: StorePageView, sectionId?: string) => {
+    if (adminMode) setAdminMode(false);
+    setActivePage(page);
+    if (sectionId) {
+      setTimeout(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const visitorPage = adminMode && firebaseState.isAdmin ? 'admin' : activePage;
+
   return (
+    <LiveVisitorsProvider activePage={visitorPage}>
+      {adminMode && firebaseState.isAdmin ? (
+        <>
+          <AdminPanel
+            onClose={() => setAdminMode(false)}
+            onViewInvoice={(order) => setInvoiceOrder(order)}
+          />
+          <InvoiceModal
+            order={invoiceOrder}
+            settings={settings}
+            onClose={() => setInvoiceOrder(null)}
+          />
+        </>
+      ) : (
     <div className="min-h-screen bg-[#fafbfc] text-slate-900 flex flex-col font-sans">
-      {/* Top Navbar (Clean top bar without Admin button) */}
+      {/* Top Navbar (Clean top bar with 3-dot menu beside logo) */}
       <Navbar
+        activePage={activePage}
+        onNavigatePage={handleNavigatePage}
         onOpenCart={() => setIsCartOpen(true)}
         onOpenTrackOrder={() => {
           if (currentUser) {
@@ -69,19 +99,70 @@ function StorefrontApp() {
         onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
       />
 
-      {/* Main Content */}
+      {/* Main Content: Clean Storefront Home OR Dedicated Page View */}
       <main className="flex-1">
-        <HomeBannerSlider />
-        <BikeBrandMarquee />
-        <HeroSection />
-        <CatalogSection onSelectProduct={(p) => setSelectedProduct(p)} />
-        <OemBrandsMarquee />
+        {activePage === 'home' ? (
+          <>
+            <HomeBannerSlider />
+            <BikeBrandMarquee />
+            <HeroSection />
+            <CatalogSection onSelectProduct={(p) => setSelectedProduct(p)} />
+            <OemBrandsMarquee />
+          </>
+        ) : (
+          <div className="min-h-[70vh] flex flex-col">
+            {/* Dedicated Page Top Bar: Back to Shop + Quick Switcher */}
+            <div className="bg-white border-b border-slate-200">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleNavigatePage('home')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-red-600 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back to Shop</span>
+                </button>
+
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto max-w-full">
+                  {DEDICATED_PAGE_TABS.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleNavigatePage(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        activePage === tab.id
+                          ? 'bg-white text-red-600 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {activePage === 'about' && (
+              <AboutUsSection
+                onBrowseParts={() => handleNavigatePage('home', 'catalog-section')}
+              />
+            )}
+            {activePage === 'why-us' && <WhyChooseUsSection />}
+            {activePage === 'team' && <OurTeamSection />}
+            {activePage === 'blog' && (
+              <BlogSection
+                onShopRelatedParts={() => handleNavigatePage('home', 'catalog-section')}
+              />
+            )}
+          </div>
+        )}
       </main>
 
       {/* Footer (Admin Panel placed at the very bottom & direct policies) */}
       <Footer
         onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
         onOpenPolicies={(tab) => setPoliciesModalTab(tab)}
+        onNavigatePage={handleNavigatePage}
       />
 
       {/* Official Shipping & Return/Refund Policies Modal */}
@@ -206,6 +287,8 @@ function StorefrontApp() {
         )}
       </div>
     </div>
+      )}
+    </LiveVisitorsProvider>
   );
 }
 

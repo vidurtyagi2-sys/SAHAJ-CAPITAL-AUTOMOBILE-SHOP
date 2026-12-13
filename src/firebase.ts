@@ -2,7 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer, serverTimestamp, Timestamp } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { SparePart, Order, StoreSettings } from './types';
+import { SparePart, Order, StoreSettings, TeamMember, BlogPost } from './types';
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
@@ -191,12 +191,14 @@ export function sanitizeOrderForFirestore(
     }));
 
   const paymentMethod = (
-    ['upi', 'card', 'netbanking', 'razorpay', 'Online (Razorpay)', 'cod'] as const
+    ['upi', 'card', 'netbanking', 'razorpay', 'Online (Razorpay)', 'Partial COD', 'cod'] as const
   ).includes(order.paymentMethod)
     ? order.paymentMethod
-    : 'cod';
-  const paymentStatus = (['paid', 'Paid', 'pending', 'failed'] as const).includes(order.paymentStatus)
+    : 'Online (Razorpay)';
+  const paymentStatus = (['paid', 'Paid', 'Partial Paid', 'pending', 'failed'] as const).includes(order.paymentStatus)
     ? order.paymentStatus
+    : paymentMethod === 'Partial COD'
+    ? 'Partial Paid'
     : paymentMethod === 'cod'
     ? 'pending'
     : paymentMethod === 'Online (Razorpay)'
@@ -208,6 +210,14 @@ export function sanitizeOrderForFirestore(
     ? order.orderStatus
     : 'pending';
 
+  const safeTotal = Math.max(0, Math.min(10000000, Number(order.total) || 0));
+  const resolvedPaymentMode: 'Full Prepaid' | 'Partial COD' | 'COD' =
+    order.paymentMode === 'Partial COD' || paymentMethod === 'Partial COD'
+      ? 'Partial COD'
+      : order.paymentMode === 'COD' || paymentMethod === 'cod'
+        ? 'COD'
+        : 'Full Prepaid';
+
   const payload: Record<string, unknown> = {
     id,
     customerUid: safeUid,
@@ -217,12 +227,23 @@ export function sanitizeOrderForFirestore(
     subtotal: Math.max(0, Math.min(10000000, Number(order.subtotal) || 0)),
     discount: Math.max(0, Math.min(10000000, Number(order.discount) || 0)),
     shippingFee: Math.max(0, Math.min(100000, Number(order.shippingFee) || 0)),
-    total: Math.max(0, Math.min(10000000, Number(order.total) || 0)),
+    total: safeTotal,
     paymentMethod,
+    paymentMode: resolvedPaymentMode,
     paymentStatus,
     orderStatus,
     updatedAt: serverTimestamp(),
   };
+
+  if (typeof order.advancePaid === 'number' && Number.isFinite(order.advancePaid)) {
+    payload.advancePaid = Math.max(0, Math.min(10000000, order.advancePaid));
+  }
+  if (typeof order.codBalanceDue === 'number' && Number.isFinite(order.codBalanceDue)) {
+    payload.codBalanceDue = Math.max(0, Math.min(10000000, order.codBalanceDue));
+  }
+  if (typeof order.refundDueIfAny === 'number' && Number.isFinite(order.refundDueIfAny)) {
+    payload.refundDueIfAny = Math.max(0, Math.min(10000000, order.refundDueIfAny));
+  }
 
   if (order.customerId) payload.customerId = clampStr(order.customerId, 128);
   if (order.trackingNumber) payload.trackingNumber = clampStr(order.trackingNumber, 80);
@@ -319,3 +340,76 @@ export function sanitizeFshipSecretsForFirestore(fshipApiSignature: string): Rec
     updatedAt: serverTimestamp(),
   };
 }
+
+export function sanitizeTeamMemberForFirestore(
+  member: TeamMember,
+  mode: 'create' | 'update',
+  existingCreatedAt?: Timestamp
+): Record<string, unknown> {
+  const id = sanitizeDocId(member.id, 'team');
+  const payload: Record<string, unknown> = {
+    id,
+    name: clampStr(member.name, 120, 'Team Member'),
+    role: clampStr(member.role, 120, 'Automotive Specialist'),
+    experience: clampStr(member.experience, 160),
+    specialty: clampStr(member.specialty, 500),
+    photoUrl: clampStr(member.photoUrl, 180000),
+    order: Math.max(0, Math.min(1000, Math.floor(Number(member.order) || 0))),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (member.phone && member.phone.trim()) {
+    payload.phone = clampStr(member.phone, 40);
+  }
+  if (member.whatsapp && member.whatsapp.trim()) {
+    payload.whatsapp = clampStr(member.whatsapp, 40);
+  }
+
+  if (mode === 'create') {
+    payload.createdAt = serverTimestamp();
+  } else if (existingCreatedAt) {
+    payload.createdAt = existingCreatedAt;
+  }
+
+  return payload;
+}
+
+export function sanitizeBlogPostForFirestore(
+  post: BlogPost,
+  mode: 'create' | 'update',
+  existingCreatedAt?: Timestamp
+): Record<string, unknown> {
+  const id = sanitizeDocId(post.id, 'blog');
+  const slugFallback = (post.title || 'auto-care-guide')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 140) || id;
+
+  const payload: Record<string, unknown> = {
+    id,
+    title: clampStr(post.title, 200, 'Auto Care Guide'),
+    slug: clampStr(post.slug || slugFallback, 160, slugFallback),
+    category: clampStr(post.category, 80, 'Maintenance'),
+    readTime: clampStr(post.readTime, 40, '4 min read'),
+    author: clampStr(post.author, 100, 'Vidur Tyagi'),
+    excerpt: clampStr(post.excerpt, 600),
+    content: clampStr(post.content, 15000),
+    coverImageUrl: clampStr(post.coverImageUrl, 240000),
+    publishedDate: clampStr(post.publishedDate || new Date().toISOString().slice(0, 10), 40),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (post.relatedSearchTerm && post.relatedSearchTerm.trim()) {
+    payload.relatedSearchTerm = clampStr(post.relatedSearchTerm, 100);
+  }
+
+  if (mode === 'create') {
+    payload.createdAt = serverTimestamp();
+  } else if (existingCreatedAt) {
+    payload.createdAt = existingCreatedAt;
+  }
+
+  return payload;
+}
+

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { SparePart, Order } from '../types';
 import { ShippingLabelModal } from './ShippingLabelModal';
@@ -10,6 +10,8 @@ import { AdminOrdersTab } from './admin/AdminOrdersTab';
 import { AdminCustomersTab } from './admin/AdminCustomersTab';
 import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import { AdminSettingsTab } from './admin/AdminSettingsTab';
+import { AdminTeamTab } from './admin/AdminTeamTab';
+import { AdminBlogTab } from './admin/AdminBlogTab';
 import { AdminPartFormModal, PartFormPayload } from './admin/AdminPartFormModal';
 import { AdminDispatchModal } from './admin/AdminDispatchModal';
 import { AdminCategoryManagerModal } from './admin/AdminCategoryManagerModal';
@@ -19,14 +21,8 @@ import { AdminConfirmDeleteModals } from './admin/AdminConfirmDeleteModals';
 import { AdminQuickPhotoModal } from './admin/AdminQuickPhotoModal';
 import { AdminTopBar, AdminTabBar, AdminTabKey } from './admin/AdminHeaderNav';
 import { AdminToast, AdminToastData } from './admin/AdminToast';
-import {
-  getDelhiveryStatus,
-  checkDelhiveryServiceability,
-  getServerAdminAuthStatus,
-  DelhiveryStatus,
-  DelhiveryServiceabilityResult,
-} from '../utils/delhiveryApi';
-import { checkFshipPincodeServiceability } from '../utils/fshipApi';
+import type { DelhiveryStatus, DelhiveryServiceabilityResult } from '../utils/delhiveryApi';
+import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
 import { matchesProductSearch } from '../utils/bikeCompatibility';
 
 interface AdminPanelProps {
@@ -60,6 +56,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     updateSettings,
     fshipApiSignature,
     updateFshipApiSignature,
+    teamMembers,
+    addTeamMember,
+    updateTeamMember,
+    deleteTeamMember,
+    reorderTeamMember,
+    blogs,
+    addBlogPost,
+    updateBlogPost,
+    deleteBlogPost,
     resetToDefaults,
   } = useStore();
 
@@ -91,49 +96,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   } | null>(null);
   const [excelToast, setExcelToast] = useState<AdminToastData | null>(null);
 
-  // Delhivery & server admin session state
-  const [delhiveryStatus, setDelhiveryStatus] = useState<DelhiveryStatus>({
+  // Static-host safe local estimator status (no direct browser Fship/Delhivery API calls)
+  const delhiveryStatus: DelhiveryStatus = {
     configured: false,
     env: 'production',
-    pickupLocation: 'Sahaj Capital Automobile',
-  });
-  const [delhiveryStatusLoading, setDelhiveryStatusLoading] = useState(true);
+    pickupLocation: 'Sahaj Capital Automobile (Crossings Republik, 201016)',
+  };
   const [testPincode, setTestPincode] = useState('201016');
-  const [testPincodeLoading, setTestPincodeLoading] = useState(false);
   const [testPincodeResult, setTestPincodeResult] = useState<DelhiveryServiceabilityResult | null>(null);
-  const [serverAdminToken, setServerAdminToken] = useState<string | null>(null);
-  const [serverAuthMode, setServerAuthMode] = useState<'env' | 'claimed' | 'needs_setup'>('needs_setup');
 
   const showToast = (message: string, subText?: string, partName?: string, durationMs = 6000) => {
     setExcelToast({ message, subText, partName });
     setTimeout(() => setExcelToast(null), durationMs);
   };
 
-  const refreshDelhiveryConnection = async () => {
-    setDelhiveryStatusLoading(true);
-    try {
-      const [statusRes, authRes] = await Promise.all([
-        getDelhiveryStatus(),
-        getServerAdminAuthStatus(),
-      ]);
-      setDelhiveryStatus(statusRes);
-      setServerAuthMode(authRes.mode);
-    } catch {
-      // Keep safe defaults
-    } finally {
-      setDelhiveryStatusLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    refreshDelhiveryConnection();
-  }, []);
-
   // Derived metrics & filtered views
-  const totalRevenue = orders.reduce(
-    (sum, o) => (o.paymentStatus?.toLowerCase() === 'paid' ? sum + o.total : sum),
-    0
-  );
+  const totalRevenue = orders.reduce((sum, o) => {
+    if (o.paymentStatus?.toLowerCase() === 'paid') return sum + o.total;
+    if (o.paymentStatus === 'Partial Paid') return sum + (o.advancePaid ?? 150);
+    return sum;
+  }, 0);
   const newOrdersCount = orders.filter((o) => o.orderStatus === 'pending').length;
   const confirmedReadyCount = orders.filter(
     (o) => o.orderStatus === 'confirmed' || o.orderStatus === 'packed'
@@ -141,7 +123,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   const shippedOrdersCount = orders.filter(
     (o) => o.orderStatus === 'shipped' || o.orderStatus === 'delivered'
   ).length;
-  const codOrdersCount = orders.filter((o) => o.paymentMethod === 'cod').length;
+  const codOrdersCount = orders.filter(
+    (o) =>
+      o.paymentMethod === 'Partial COD' ||
+      o.paymentMode === 'Partial COD' ||
+      o.paymentMethod === 'cod'
+  ).length;
   const pendingOrdersCount = newOrdersCount + confirmedReadyCount;
   const lowStockCount = products.filter((p) => p.stock <= 5).length;
 
@@ -220,36 +207,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     );
   };
 
-  const handleTestDelhiveryPincode = async () => {
+  const handleTestDelhiveryPincode = () => {
     const clean = testPincode.trim();
-    if (!/^\d{6}$/.test(clean)) {
+    const est = estimateDeliveryByPincode(clean, []);
+    if (!est.valid) {
       setTestPincodeResult({
         serviceable: false,
         pincode: clean,
-        error: 'Please enter a valid 6-digit Indian pincode.',
+        error: est.error || 'Please enter a valid 6-digit Indian pincode.',
       });
       return;
     }
-    setTestPincodeLoading(true);
-    setTestPincodeResult(null);
-    try {
-      const res = settings.fshipEnabled
-        ? await checkFshipPincodeServiceability(clean, {
-            env: settings.fshipEnv || 'staging',
-            clientKey: fshipApiSignature,
-            sourcePincode: settings.fshipSourcePincode || '201016',
-          })
-        : await checkDelhiveryServiceability(clean);
-      setTestPincodeResult(res);
-    } catch {
-      setTestPincodeResult({
-        serviceable: false,
-        pincode: clean,
-        error: 'Could not reach courier serviceability route.',
-      });
-    } finally {
-      setTestPincodeLoading(false);
-    }
+    setTestPincodeResult({
+      serviceable: true,
+      pincode: est.pincode,
+      city: est.state,
+      prepaid: true,
+      cod: true,
+      pickup: true,
+      message: `${est.zoneLabel} · Est. ${est.estimatedDays} · Shipping ₹${est.approxMinCharge}–₹${est.maxDeliveryCharge} (from PIN 201016)`,
+    });
   };
 
   const dispatchTargetOrder = shippingPrompt
@@ -269,6 +246,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           pendingOrdersCount={pendingOrdersCount}
           codOrdersCount={codOrdersCount}
           customersCount={customerAccounts.length}
+          teamCount={teamMembers.length}
+          blogsCount={blogs.length}
         />
 
         <AdminFirebaseBar
@@ -361,6 +340,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           <AdminCustomersTab customerAccounts={customerAccounts} orders={orders} />
         )}
 
+        {activeTab === 'team' && (
+          <AdminTeamTab
+            teamMembers={teamMembers}
+            onAddMember={addTeamMember}
+            onUpdateMember={updateTeamMember}
+            onDeleteMember={deleteTeamMember}
+            onReorderMember={reorderTeamMember}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+          />
+        )}
+
+        {activeTab === 'blog' && (
+          <AdminBlogTab
+            blogs={blogs}
+            onAddBlog={addBlogPost}
+            onUpdateBlog={updateBlogPost}
+            onDeleteBlog={deleteBlogPost}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+          />
+        )}
+
         {activeTab === 'dashboard' && (
           <AdminDashboardTab
             orders={orders}
@@ -392,11 +392,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             updateFshipApiSignature={updateFshipApiSignature}
             resetToDefaults={resetToDefaults}
             delhiveryStatus={delhiveryStatus}
-            delhiveryStatusLoading={delhiveryStatusLoading}
-            refreshDelhiveryConnection={refreshDelhiveryConnection}
+            delhiveryStatusLoading={false}
+            refreshDelhiveryConnection={() => undefined}
             testPincode={testPincode}
             setTestPincode={setTestPincode}
-            testPincodeLoading={testPincodeLoading}
+            testPincodeLoading={false}
             testPincodeResult={testPincodeResult}
             onTestDelhiveryPincode={handleTestDelhiveryPincode}
           />
@@ -427,37 +427,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           key={dispatchTargetOrder.id}
           order={dispatchTargetOrder}
           settings={settings}
-          fshipApiSignature={fshipApiSignature}
           initialTrackingNumber={shippingPrompt.initialTracking}
-          delhiveryStatus={delhiveryStatus}
-          serverAdminToken={serverAdminToken}
-          serverAuthMode={serverAuthMode}
-          onSetServerAdminToken={setServerAdminToken}
-          onSetServerAuthMode={setServerAuthMode}
           onConfirmManualDispatch={(orderId, courierPartner, trackingNumber) => {
             updateOrderStatus(orderId, 'shipped', courierPartner, trackingNumber);
             setShippingPrompt(null);
-          }}
-          onFshipBooked={(orderId, courierName, waybill, fshipOrderId) => {
-            updateOrderStatus(orderId, 'shipped', courierName, waybill);
-            if (fshipOrderId) {
-              editOrder(orderId, { fshipOrderId });
-            }
             showToast(
-              `Fship AWB Generated: ${waybill}`,
-              `Order ${orderId} booked via ${courierName}. You can now register pickup.`,
+              `Dispatched: ${orderId}`,
+              `Courier: ${courierPartner} · AWB: ${trackingNumber} — Live tracking is now visible to customer.`,
               undefined,
               5000
             );
           }}
-          onPickupRegistered={(orderId, waybill) => {
-            editOrder(orderId, { pickupRegistered: true });
-            showToast(
-              `Fship Pickup Registered`,
-              `Pickup scheduled for AWB ${waybill} (Order ${orderId})`,
-              undefined,
-              4500
-            );
+          onOpenLabelModal={(ord) => {
+            setShippingPrompt(null);
+            setLabelOrder(ord);
           }}
           onClose={() => setShippingPrompt(null)}
         />
@@ -555,7 +538,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         <ShippingLabelModal
           order={labelOrder}
           settings={settings}
-          adminToken={serverAdminToken}
           onClose={() => setLabelOrder(null)}
         />
       )}

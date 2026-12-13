@@ -30,6 +30,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidSessionId(id) {
+      return id is string && id.size() >= 12 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     // Bootstrapped owner admin (zero DB reads - safe for list rules)
     function isBootstrappedAdmin() {
       return isVerifiedSignedIn()
@@ -104,7 +108,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'customerUid', 'date', 'customerId', 'customer', 'items',
           'subtotal', 'discount', 'shippingFee', 'total',
-          'paymentMethod', 'paymentStatus', 'orderStatus',
+          'paymentMethod', 'paymentMode', 'paymentStatus',
+          'advancePaid', 'codBalanceDue', 'refundDueIfAny',
+          'orderStatus',
           'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
           'transactionRef', 'razorpayPaymentId',
           'gstBillingAddress', 'pickupAddress', 'rtoAddress',
@@ -122,8 +128,12 @@ service cloud.firestore {
         && data.discount is number && data.discount >= 0 && data.discount <= 10000000
         && data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 100000
         && data.total is number && data.total >= 0 && data.total <= 10000000
-        && data.paymentMethod in ['upi', 'card', 'netbanking', 'razorpay', 'Online (Razorpay)', 'cod']
-        && data.paymentStatus in ['paid', 'Paid', 'pending', 'failed']
+        && data.paymentMethod in ['upi', 'card', 'netbanking', 'razorpay', 'Online (Razorpay)', 'Partial COD', 'cod']
+        && (!('paymentMode' in data) || data.paymentMode in ['Full Prepaid', 'Partial COD', 'COD'])
+        && data.paymentStatus in ['paid', 'Paid', 'Partial Paid', 'pending', 'failed']
+        && (!('advancePaid' in data) || (data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 10000000))
+        && (!('codBalanceDue' in data) || (data.codBalanceDue is number && data.codBalanceDue >= 0 && data.codBalanceDue <= 10000000))
+        && (!('refundDueIfAny' in data) || (data.refundDueIfAny is number && data.refundDueIfAny >= 0 && data.refundDueIfAny <= 10000000))
         && data.orderStatus in ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled']
         && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
         && (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 100))
@@ -203,6 +213,60 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTeamMember(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'role', 'experience', 'specialty', 'photoUrl', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'role', 'experience', 'specialty', 'phone', 'whatsapp', 'photoUrl', 'order', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 120
+        && data.experience is string && data.experience.size() <= 160
+        && data.specialty is string && data.specialty.size() <= 500
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40))
+        && data.photoUrl is string && data.photoUrl.size() <= 180000
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBlogPost(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'slug', 'category', 'readTime', 'author',
+          'excerpt', 'content', 'coverImageUrl', 'publishedDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'slug', 'category', 'readTime', 'author',
+          'excerpt', 'content', 'coverImageUrl', 'relatedSearchTerm', 'publishedDate', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.readTime is string && data.readTime.size() <= 40
+        && data.author is string && data.author.size() <= 100
+        && data.excerpt is string && data.excerpt.size() <= 600
+        && data.content is string && data.content.size() <= 15000
+        && data.coverImageUrl is string && data.coverImageUrl.size() <= 240000
+        && (!('relatedSearchTerm' in data) || (data.relatedSearchTerm is string && data.relatedSearchTerm.size() <= 100))
+        && data.publishedDate is string && data.publishedDate.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveVisitor(data) {
+      return data.keys().hasAll(['sessionId', 'page', 'region', 'createdAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['sessionId', 'page', 'region', 'createdAt', 'lastSeenAt'])
+        && isValidSessionId(data.sessionId)
+        && data.page in ['home', 'about', 'why-us', 'team', 'blog', 'admin']
+        && data.region is string && data.region.size() >= 1 && data.region.size() <= 60
+        && data.createdAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
     // =========================================================================
     // Collection 1: /products/{productId} (Public Catalog, Admin-Only Writes)
     // =========================================================================
@@ -259,14 +323,20 @@ service cloud.firestore {
           || (
             incoming().customerUid == request.auth.uid
             && incoming().orderStatus in ['pending', 'confirmed']
-            && (incoming().paymentMethod != 'cod' || incoming().paymentStatus == 'pending')
+            && incoming().paymentMethod in ['Online (Razorpay)', 'Partial COD']
+            && 'razorpayPaymentId' in incoming()
+            && incoming().razorpayPaymentId is string
+            && incoming().razorpayPaymentId.size() >= 4
             && (
-              incoming().paymentMethod != 'Online (Razorpay)'
+              (
+                incoming().paymentMethod == 'Online (Razorpay)'
+                && incoming().paymentStatus == 'Paid'
+              )
               || (
-                incoming().paymentStatus == 'Paid'
-                && 'razorpayPaymentId' in incoming()
-                && incoming().razorpayPaymentId is string
-                && incoming().razorpayPaymentId.size() >= 4
+                incoming().paymentMethod == 'Partial COD'
+                && incoming().paymentMode == 'Partial COD'
+                && incoming().advancePaid == 150
+                && incoming().paymentStatus in ['Partial Paid', 'Paid']
               )
             )
             && (!('trackingNumber' in incoming()) || incoming().trackingNumber == '')
@@ -286,7 +356,9 @@ service cloud.firestore {
             isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'customer', 'items', 'subtotal', 'discount', 'shippingFee', 'total',
-              'paymentMethod', 'paymentStatus', 'orderStatus',
+              'paymentMethod', 'paymentMode', 'paymentStatus',
+              'advancePaid', 'codBalanceDue', 'refundDueIfAny',
+              'orderStatus',
               'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
               'transactionRef', 'razorpayPaymentId',
               'gstBillingAddress', 'pickupAddress', 'rtoAddress',
@@ -385,6 +457,97 @@ service cloud.firestore {
 
       allow delete: if isBootstrappedAdmin()
         && isValidId(adminId);
+    }
+
+    // =========================================================================
+    // Collection 5: /teamMembers/{memberId} (Public Team Showcase, Admin-Only Writes)
+    // =========================================================================
+    match /teamMembers/{memberId} {
+      allow get: if isValidId(memberId);
+      allow list: if true;
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(memberId)
+        && isValidTeamMember(incoming())
+        && incoming().id == memberId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(memberId)
+        && isValidTeamMember(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'experience', 'specialty', 'phone', 'whatsapp', 'photoUrl', 'order', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(memberId)
+        && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection 6: /blogs/{blogId} (Public Auto Care Blog, Admin-Only Writes)
+    // =========================================================================
+    match /blogs/{blogId} {
+      allow get: if isValidId(blogId);
+      allow list: if true;
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(blogId)
+        && isValidBlogPost(incoming())
+        && incoming().id == blogId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(blogId)
+        && isValidBlogPost(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'slug', 'category', 'readTime', 'author',
+          'excerpt', 'content', 'coverImageUrl', 'relatedSearchTerm', 'publishedDate', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(blogId)
+        && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection 7: /liveVisitors/{sessionId} (Zero-PII Real-Time All-India Presence)
+    // =========================================================================
+    match /liveVisitors/{sessionId} {
+      allow get: if isValidSessionId(sessionId);
+      allow list: if request.query.limit <= 250;
+
+      allow create: if isValidSessionId(sessionId)
+        && isValidLiveVisitor(incoming())
+        && incoming().sessionId == sessionId
+        && incoming().createdAt == request.time
+        && incoming().lastSeenAt == request.time;
+
+      allow update: if isValidSessionId(sessionId)
+        && isValidLiveVisitor(incoming())
+        && incoming().sessionId == existing().sessionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastSeenAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['page', 'region', 'lastSeenAt']);
+
+      allow delete: if isValidSessionId(sessionId)
+        && (
+          isAdmin()
+          || existing().lastSeenAt < request.time - duration.value(2, 'm')
+          || existing().sessionId == sessionId
+        );
     }
   }
 }

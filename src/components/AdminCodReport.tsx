@@ -17,10 +17,23 @@ import { exportCodReportToExcel } from '../utils/excelExport';
 
 interface AdminCodReportProps {
   orders: Order[];
-  onTogglePaymentStatus: (orderId: string, nextStatus: 'paid' | 'pending') => void;
+  onTogglePaymentStatus: (orderId: string, nextStatus: Order['paymentStatus']) => void;
   onGenerateLabel: (order: Order) => void;
   onTrackOrder: (order: Order) => void;
   onViewInvoice: (order: Order) => void;
+}
+
+function getCodBreakdown(order: Order) {
+  const isPartialCod = order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
+  const advancePaid = isPartialCod ? order.advancePaid ?? 150 : 0;
+  const codBalanceDue = isPartialCod
+    ? order.codBalanceDue ?? Math.max(0, order.total - 150)
+    : order.total;
+  const refundDueIfAny = isPartialCod
+    ? order.refundDueIfAny ?? Math.max(0, 150 - order.total)
+    : 0;
+  const isFullySettled = order.paymentStatus?.toLowerCase() === 'paid';
+  return { isPartialCod, advancePaid, codBalanceDue, refundDueIfAny, isFullySettled };
 }
 
 export const AdminCodReport: React.FC<AdminCodReportProps> = ({
@@ -35,24 +48,46 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const codOrders = useMemo(
-    () => orders.filter((o) => o.paymentMethod === 'cod'),
+    () =>
+      orders.filter(
+        (o) =>
+          o.paymentMethod === 'Partial COD' ||
+          o.paymentMode === 'Partial COD' ||
+          o.paymentMethod === 'cod'
+      ),
     [orders]
   );
 
   const stats = useMemo(() => {
     const totalCount = codOrders.length;
+    let totalAdvanceCollected = 0;
+    let collectedAmount = 0;
+    let pendingAmount = 0;
+    let collectedCount = 0;
+    let pendingCount = 0;
+
+    for (const o of codOrders) {
+      const { advancePaid, codBalanceDue, isFullySettled } = getCodBreakdown(o);
+      totalAdvanceCollected += advancePaid;
+      if (isFullySettled) {
+        collectedCount += 1;
+        collectedAmount += o.total;
+      } else if (o.orderStatus !== 'cancelled') {
+        pendingCount += 1;
+        collectedAmount += advancePaid;
+        pendingAmount += codBalanceDue;
+      }
+    }
+
     const totalAmount = codOrders.reduce((sum, o) => sum + o.total, 0);
-    const collectedOrders = codOrders.filter((o) => o.paymentStatus === 'paid');
-    const pendingOrders = codOrders.filter((o) => o.paymentStatus !== 'paid' && o.orderStatus !== 'cancelled');
-    const collectedAmount = collectedOrders.reduce((sum, o) => sum + o.total, 0);
-    const pendingAmount = pendingOrders.reduce((sum, o) => sum + o.total, 0);
 
     return {
       totalCount,
       totalAmount,
-      collectedCount: collectedOrders.length,
+      totalAdvanceCollected,
+      collectedCount,
       collectedAmount,
-      pendingCount: pendingOrders.length,
+      pendingCount,
       pendingAmount,
     };
   }, [codOrders]);
@@ -60,8 +95,9 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
   const filteredCodOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return codOrders.filter((order) => {
-      if (codFilter === 'pending' && order.paymentStatus === 'paid') return false;
-      if (codFilter === 'collected' && order.paymentStatus !== 'paid') return false;
+      const isSettled = order.paymentStatus?.toLowerCase() === 'paid';
+      if (codFilter === 'pending' && isSettled) return false;
+      if (codFilter === 'collected' && !isSettled) return false;
       if (codFilter === 'shipped' && order.orderStatus !== 'shipped') return false;
       if (codFilter === 'delivered' && order.orderStatus !== 'delivered') return false;
 
@@ -91,9 +127,11 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
             <Banknote className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-white">COD Payment & Remittance Report (COD रिपोर्ट)</h3>
+            <h3 className="text-base font-bold text-white">
+              Partial COD &amp; Remittance Report (₹150 Token Advance + COD Balance)
+            </h3>
             <p className="text-xs text-slate-400">
-              सभी Cash-on-Delivery ऑर्डर्स का कलेक्शन, बाकी राशि और कूरियर सेटलमेंट ट्रैकिंग
+              Track ₹150 token advances paid online, remaining COD collectible balances, and excess refunds due
             </p>
           </div>
         </div>
@@ -113,44 +151,46 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#141822] border border-slate-800 rounded-xl p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Total COD Orders (कुल COD)</span>
+            <span>Total Partial/COD Orders</span>
             <PackageCheck className="w-4 h-4 text-sky-400" />
           </div>
           <p className="text-2xl font-black text-white tabular-nums">{stats.totalCount}</p>
-          <p className="text-[11px] text-slate-500">All Cash-on-Delivery shipments</p>
+          <p className="text-[11px] text-slate-500">
+            Gross Order Value: ₹{stats.totalAmount.toLocaleString('en-IN')}
+          </p>
         </div>
 
         <div className="bg-[#141822] border border-slate-800 rounded-xl p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Total COD Value (कुल राशि)</span>
+            <span>Token Advances Paid</span>
             <Banknote className="w-4 h-4 text-amber-400" />
           </div>
           <p className="text-2xl font-black text-amber-400 tabular-nums">
-            ₹{stats.totalAmount.toLocaleString('en-IN')}
+            ₹{stats.totalAdvanceCollected.toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-slate-500">Gross COD order amount</p>
+          <p className="text-[11px] text-slate-500">₹150 Razorpay token advances</p>
         </div>
 
         <div className="bg-[#141822] border border-emerald-900/60 rounded-xl p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-emerald-300">
-            <span>COD Collected (वसूल हुआ)</span>
+            <span>Total Collected So Far</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
           <p className="text-2xl font-black text-emerald-400 tabular-nums">
             ₹{stats.collectedAmount.toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-emerald-500/80">{stats.collectedCount} orders settled / paid</p>
+          <p className="text-[11px] text-emerald-500/80">{stats.collectedCount} orders fully settled</p>
         </div>
 
         <div className="bg-[#141822] border border-rose-900/60 rounded-xl p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-rose-300">
-            <span>Pending COD Collection (बाकी)</span>
+            <span>Balance Due on Delivery</span>
             <Clock className="w-4 h-4 text-rose-400" />
           </div>
           <p className="text-2xl font-black text-rose-400 tabular-nums">
             ₹{stats.pendingAmount.toLocaleString('en-IN')}
           </p>
-          <p className="text-[11px] text-rose-400/80">{stats.pendingCount} orders pending remittance</p>
+          <p className="text-[11px] text-rose-400/80">{stats.pendingCount} orders awaiting COD balance</p>
         </div>
       </div>
 
@@ -159,9 +199,9 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'all', label: `All COD (${stats.totalCount})` },
-            { id: 'pending', label: `Pending Collection (${stats.pendingCount})` },
-            { id: 'collected', label: `Collected / Paid (${stats.collectedCount})` },
-            { id: 'shipped', label: 'In Transit / Shipped' },
+            { id: 'pending', label: `Balance Pending (${stats.pendingCount})` },
+            { id: 'collected', label: `Fully Settled (${stats.collectedCount})` },
+            { id: 'shipped', label: 'Dispatched' },
             { id: 'delivered', label: 'Delivered' },
           ].map((tab) => (
             <button
@@ -196,9 +236,9 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
         {filteredCodOrders.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <Banknote className="w-10 h-10 mx-auto text-slate-600" />
-            <p className="text-sm font-bold text-white">No COD Orders Found</p>
+            <p className="text-sm font-bold text-white">No Partial COD / COD Orders Found</p>
             <p className="text-xs text-slate-400">
-              जब कोई ग्राहक Cash on Delivery (COD) से ऑर्डर करेगा तो उसकी पूरी पेमेंट रिपोर्ट यहाँ दिखेगी।
+              Orders placed via Partial COD (₹150 Token Advance) will appear here with advance &amp; delivery balance tracking.
             </p>
           </div>
         ) : (
@@ -206,110 +246,140 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-900/90 text-slate-400 uppercase text-[10px] border-b border-slate-800">
                 <tr>
-                  <th className="py-3 px-4">Order ID & Date</th>
-                  <th className="py-3 px-4">Customer & Location</th>
+                  <th className="py-3 px-4">Order ID &amp; Date</th>
+                  <th className="py-3 px-4">Customer &amp; Location</th>
                   <th className="py-3 px-4">AWB / Courier</th>
                   <th className="py-3 px-4">Order Status</th>
-                  <th className="py-3 px-4 text-right">COD Amount</th>
-                  <th className="py-3 px-4">COD Payment</th>
+                  <th className="py-3 px-4 text-right">Total / Advance / COD Due</th>
+                  <th className="py-3 px-4">Settlement</th>
                   <th className="py-3 px-4 text-right">Quick Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80">
-                {filteredCodOrders.map((order) => (
-                  <tr key={order.id} className="hover:bg-slate-900/40 transition">
-                    <td className="py-3 px-4">
-                      <span className="font-mono font-bold text-amber-400 block">{order.id}</span>
-                      <span className="text-[11px] text-slate-500">
-                        {new Date(order.date).toLocaleDateString('en-IN')}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className="font-bold text-white block">{order.customer.fullName}</span>
-                      <span className="text-[11px] text-slate-400 block">
-                        {order.customer.phone} · {order.customer.city} ({order.customer.pincode})
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      {order.trackingNumber ? (
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-sky-300">{order.trackingNumber}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyAwb(order.id, order.trackingNumber!)}
-                              className="text-slate-400 hover:text-white"
-                              title="Copy AWB"
-                            >
-                              {copiedId === order.id ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-400" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
+                {filteredCodOrders.map((order) => {
+                  const { isPartialCod, advancePaid, codBalanceDue, refundDueIfAny, isFullySettled } =
+                    getCodBreakdown(order);
+                  return (
+                    <tr key={order.id} className="hover:bg-slate-900/40 transition">
+                      <td className="py-3 px-4">
+                        <span className="font-mono font-bold text-amber-400 block">{order.id}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {new Date(order.date).toLocaleDateString('en-IN')}
+                        </span>
+                        {isPartialCod && (
+                          <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
+                            PARTIAL COD
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="font-bold text-white block">{order.customer.fullName}</span>
+                        <span className="text-[11px] text-slate-400 block">
+                          {order.customer.phone} · {order.customer.city} ({order.customer.pincode})
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        {order.trackingNumber ? (
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-sky-300">{order.trackingNumber}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyAwb(order.id, order.trackingNumber!)}
+                                className="text-slate-400 hover:text-white"
+                                title="Copy AWB"
+                              >
+                                {copiedId === order.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            <span className="text-[11px] text-slate-500 block">
+                              {order.courierName || 'Fship Courier'}
+                            </span>
                           </div>
-                          <span className="text-[11px] text-slate-500 block">{order.courierName || 'FShip / Delhivery'}</span>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-slate-500 italic">Not Shipped Yet</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-bold uppercase text-[10px]">
-                        {order.orderStatus}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-black text-white tabular-nums text-sm">
-                      ₹{order.total.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3 px-4">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onTogglePaymentStatus(order.id, order.paymentStatus === 'paid' ? 'pending' : 'paid')
-                        }
-                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border transition ${
-                          order.paymentStatus === 'paid'
-                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
-                            : 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30'
-                        }`}
-                        title="Click to toggle COD Collected / Pending"
-                      >
-                        {order.paymentStatus === 'paid' ? '✓ COD Collected' : 'Mark Collected'}
-                      </button>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="inline-flex items-center gap-1.5">
+                        ) : (
+                          <span className="text-[11px] text-slate-500 italic">Not Dispatched</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-bold uppercase text-[10px]">
+                          {order.orderStatus === 'shipped' ? 'Dispatched' : order.orderStatus}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">
+                        <span className="font-bold text-white block">
+                          Total: ₹{order.total.toLocaleString('en-IN')}
+                        </span>
+                        {isPartialCod && (
+                          <span className="text-[10px] text-emerald-400 font-bold block">
+                            Adv Paid: ₹{advancePaid}
+                          </span>
+                        )}
+                        {refundDueIfAny > 0 ? (
+                          <span className="text-[10px] text-sky-300 font-bold block">
+                            Due: ₹0 | Refund: ₹{refundDueIfAny}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-black text-amber-400 block">
+                            COD Due: ₹{codBalanceDue.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
                         <button
                           type="button"
-                          onClick={() => onGenerateLabel(order)}
-                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700"
-                          title="Generate & Print Shipping Label"
+                          onClick={() =>
+                            onTogglePaymentStatus(
+                              order.id,
+                              isFullySettled ? (isPartialCod ? 'Partial Paid' : 'pending') : 'Paid'
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border transition ${
+                            isFullySettled
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                              : 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30'
+                          }`}
+                          title="Click to toggle COD Balance Settled / Pending"
                         >
-                          <Tag className="w-3.5 h-3.5" />
+                          {isFullySettled ? '✓ Fully Settled' : 'Mark Balance Paid'}
                         </button>
-                        {order.trackingNumber && (
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onTrackOrder(order)}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700"
-                            title="Live Track Order"
+                            onClick={() => onGenerateLabel(order)}
+                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700"
+                            title="Generate & Print Shipping Label"
                           >
-                            <Truck className="w-3.5 h-3.5" />
+                            <Tag className="w-3.5 h-3.5" />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onViewInvoice(order)}
-                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
-                          title="Print Tax Invoice"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {order.trackingNumber && (
+                            <button
+                              type="button"
+                              onClick={() => onTrackOrder(order)}
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700"
+                              title="Track Order"
+                            >
+                              <Truck className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onViewInvoice(order)}
+                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
+                            title="Print Tax Invoice"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Order, StoreSettings } from '../../types';
 import { BUSINESS_DETAILS } from '../../data/policiesData';
-import { CheckCircle2, PackageCheck, Printer } from 'lucide-react';
+import { CheckCircle2, PackageCheck, Printer, Info } from 'lucide-react';
 
 interface CheckoutSuccessViewProps {
   order: Order;
@@ -22,6 +22,15 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
     order.pickupAddress || settings?.warehouseAddress?.trim() || BUSINESS_DETAILS.warehouseAddress;
   const gstin = settings?.gstin?.trim() || BUSINESS_DETAILS.gstin;
   const supportPhone = settings?.phone?.trim() || BUSINESS_DETAILS.supportPhone;
+
+  const isPartialCod = order.paymentMode === 'Partial COD' || order.paymentMethod === 'Partial COD';
+  const advancePaid = isPartialCod ? order.advancePaid ?? 150 : order.total;
+  const codBalanceDue = isPartialCod
+    ? order.codBalanceDue ?? Math.max(0, order.total - 150)
+    : order.paymentMethod === 'cod'
+      ? order.total
+      : 0;
+  const refundDueIfAny = isPartialCod ? order.refundDueIfAny ?? Math.max(0, 150 - order.total) : 0;
 
   return (
     <div className="p-6 sm:p-8 text-center space-y-6">
@@ -53,9 +62,9 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
           </span>
         </div>
         <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
-          <span className="text-slate-500 shrink-0">Payment Status:</span>
+          <span className="text-slate-500 shrink-0">Payment Mode:</span>
           <span className="text-emerald-700 font-bold uppercase text-right">
-            {order.paymentStatus} via {order.paymentMethod}
+            {order.paymentStatus} · {order.paymentMode || order.paymentMethod}
           </span>
         </div>
         {order.razorpayPaymentId && (
@@ -64,12 +73,47 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
             <span className="text-slate-900 font-mono font-bold text-right">{order.razorpayPaymentId}</span>
           </div>
         )}
-        <div className="flex justify-between pt-1 pb-2 border-b border-slate-200">
-          <span className="text-slate-500">Total Amount:</span>
-          <span className="text-red-600 font-black text-sm tabular-nums">
-            ₹{order.total.toLocaleString('en-IN')}
-          </span>
+
+        {/* Order Total & Partial COD Breakdown */}
+        <div className="pt-1 pb-2 border-b border-slate-200 space-y-1.5">
+          <div className="flex justify-between">
+            <span className="text-slate-600 font-medium">Order Total:</span>
+            <span className="text-slate-900 font-black text-sm tabular-nums">
+              ₹{order.total.toLocaleString('en-IN')}
+            </span>
+          </div>
+
+          {isPartialCod && (
+            <>
+              <div className="flex justify-between text-emerald-700 font-bold">
+                <span>Token Advance Paid:</span>
+                <span className="tabular-nums">₹{advancePaid.toLocaleString('en-IN')}</span>
+              </div>
+              {refundDueIfAny > 0 ? (
+                <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold text-[11px]">
+                  Balance Payable on Delivery: ₹0 | Excess Refundable After Delivery: ₹
+                  {refundDueIfAny.toLocaleString('en-IN')}
+                </div>
+              ) : (
+                <div className="flex justify-between text-red-700 font-black">
+                  <span>Balance Due on Delivery:</span>
+                  <span className="text-sm tabular-nums">₹{codBalanceDue.toLocaleString('en-IN')}</span>
+                </div>
+              )}
+            </>
+          )}
         </div>
+
+        {/* Exact Customer Assurance Note for Partial COD */}
+        {isPartialCod && (
+          <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 flex items-start gap-2 text-[11px]">
+            <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <p className="leading-relaxed font-medium">
+              Note: ₹150 token advance is required to confirm your COD order. Any remaining/excess amount after order delivery &amp; shipping adjustment will be refunded directly to your UPI ID or Bank Account.
+            </p>
+          </div>
+        )}
+
         <div className="pt-1 space-y-1 text-[11px] text-slate-600">
           <p>
             <strong className="text-slate-800">Registered GST Billing Address:</strong> {gstBillingAddress} ·{' '}
