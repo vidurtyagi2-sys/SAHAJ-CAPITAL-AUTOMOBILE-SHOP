@@ -10,6 +10,7 @@ import {
   BlogPost,
   WalkInSale,
   CustomerAccount,
+  ReturnRequest,
 } from './types';
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
@@ -586,6 +587,71 @@ export function sanitizeCustomerProfileForFirestore(
   }
   if (typeof account.deleted === 'boolean') {
     payload.deleted = account.deleted;
+  }
+
+  if (mode === 'create') {
+    payload.createdAt = serverTimestamp();
+  } else if (existingCreatedAt) {
+    payload.createdAt = existingCreatedAt;
+  }
+
+  return payload;
+}
+
+export function sanitizeReturnRequestForFirestore(
+  req: ReturnRequest,
+  mode: 'create' | 'update',
+  existingCreatedAt?: Timestamp
+): Record<string, unknown> {
+  const id = sanitizeDocId(req.id, 'RET');
+  const validReasons = [
+    'wrong_fit',
+    'wrong_item',
+    'damaged',
+    'ordered_wrong_part',
+    'missing_item',
+  ] as const;
+  const reason = validReasons.includes(req.reason) ? req.reason : 'wrong_fit';
+  const requestType = req.requestType === 'exchange' ? 'exchange' : 'return';
+  const validStatuses = ['review', 'approved', 'refunded', 'rejected'] as const;
+  const status = validStatuses.includes(req.status) ? req.status : 'review';
+
+  const payload: Record<string, unknown> = {
+    id,
+    orderNumber: clampStr(req.orderNumber, 80, 'UNKNOWN'),
+    customerName: clampStr(req.customerName, 120, 'Customer'),
+    contact: clampStr(req.contact, 120, 'N/A'),
+    requestType,
+    reason,
+    itemDetails: clampStr(req.itemDetails, 300, 'Spare part return'),
+    status,
+    refundAmount: Math.max(0, Math.min(10000000, Number(req.refundAmount) || 0)),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (req.customerUid && req.customerUid.trim()) {
+    payload.customerUid = clampStr(req.customerUid, 128);
+  }
+  if (req.phone && req.phone.trim()) {
+    payload.phone = clampStr(req.phone, 30);
+  }
+  if (req.email && req.email.trim()) {
+    payload.email = clampStr(req.email, 120).toLowerCase();
+  }
+  if (req.refundUpiOrBank && req.refundUpiOrBank.trim()) {
+    payload.refundUpiOrBank = clampStr(req.refundUpiOrBank, 160);
+  }
+  if (req.customerNotes && req.customerNotes.trim()) {
+    payload.customerNotes = clampStr(req.customerNotes, 600);
+  }
+  if (req.returnTrackingNumber && req.returnTrackingNumber.trim()) {
+    payload.returnTrackingNumber = clampStr(req.returnTrackingNumber, 80);
+  }
+  if (req.refundRef && req.refundRef.trim()) {
+    payload.refundRef = clampStr(req.refundRef, 120);
+  }
+  if (req.adminNotes && req.adminNotes.trim()) {
+    payload.adminNotes = clampStr(req.adminNotes, 500);
   }
 
   if (mode === 'create') {

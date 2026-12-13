@@ -261,7 +261,7 @@ service cloud.firestore {
       return data.keys().hasAll(['sessionId', 'page', 'region', 'createdAt', 'lastSeenAt'])
         && data.keys().hasOnly(['sessionId', 'page', 'region', 'createdAt', 'lastSeenAt'])
         && isValidSessionId(data.sessionId)
-        && data.page in ['home', 'about', 'why-us', 'team', 'blog', 'admin']
+        && data.page in ['home', 'about', 'why-us', 'team', 'returns', 'blog', 'admin']
         && data.region is string && data.region.size() >= 1 && data.region.size() <= 60
         && data.createdAt is timestamp
         && data.lastSeenAt is timestamp;
@@ -333,6 +333,38 @@ service cloud.firestore {
         && (!('bikeModel' in data) || (data.bikeModel is string && data.bikeModel.size() <= 120))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('deleted' in data) || data.deleted is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReturnRequest(data) {
+      return data.keys().hasAll([
+          'id', 'orderNumber', 'customerName', 'contact', 'requestType',
+          'reason', 'itemDetails', 'status', 'refundAmount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orderNumber', 'customerUid', 'customerName', 'contact', 'phone', 'email',
+          'requestType', 'reason', 'itemDetails', 'refundUpiOrBank', 'customerNotes',
+          'status', 'returnTrackingNumber', 'refundAmount', 'refundRef', 'adminNotes',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 80
+        && (!('customerUid' in data) || (data.customerUid is string && data.customerUid.size() <= 128))
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.contact is string && data.contact.size() >= 4 && data.contact.size() <= 120
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && data.requestType in ['return', 'exchange']
+        && data.reason in ['wrong_fit', 'wrong_item', 'damaged', 'ordered_wrong_part', 'missing_item']
+        && data.itemDetails is string && data.itemDetails.size() >= 1 && data.itemDetails.size() <= 300
+        && (!('refundUpiOrBank' in data) || (data.refundUpiOrBank is string && data.refundUpiOrBank.size() <= 160))
+        && (!('customerNotes' in data) || (data.customerNotes is string && data.customerNotes.size() <= 600))
+        && data.status in ['review', 'approved', 'refunded', 'rejected']
+        && (!('returnTrackingNumber' in data) || (data.returnTrackingNumber is string && data.returnTrackingNumber.size() <= 80))
+        && data.refundAmount is number && data.refundAmount >= 0 && data.refundAmount <= 10000000
+        && (!('refundRef' in data) || (data.refundRef is string && data.refundRef.size() <= 120))
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -693,6 +725,58 @@ service cloud.firestore {
 
       allow delete: if isVerifiedSignedIn()
         && isValidId(customerId)
+        && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection 10: /returnRequests/{requestId} (10-Day Returns & Exchanges)
+    // =========================================================================
+    match /returnRequests/{requestId} {
+      allow get: if isVerifiedSignedIn()
+        && isValidId(requestId)
+        && (isAdmin() || ('customerUid' in existing() && existing().customerUid == request.auth.uid));
+
+      // Pillar 8: Zero get()/exists() in allow list; strictly owner or bootstrapped admin
+      allow list: if isBootstrappedAdmin()
+        || (isVerifiedSignedIn() && resource.data.customerUid == request.auth.uid);
+
+      // Write-only customer dropbox (forced status=='review', refundAmount==0, no admin fields) OR verified admin create
+      allow create: if isValidId(requestId)
+        && isValidReturnRequest(incoming())
+        && incoming().id == requestId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isVerifiedSignedIn() && isAdmin())
+          || (
+            incoming().status == 'review'
+            && incoming().refundAmount == 0
+            && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
+            && (!('refundRef' in incoming()) || incoming().refundRef == '')
+            && (
+              !('customerUid' in incoming())
+              || incoming().customerUid == ''
+              || (isVerifiedSignedIn() && incoming().customerUid == request.auth.uid)
+            )
+          )
+        );
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(requestId)
+        && isValidReturnRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'orderNumber', 'customerName', 'contact', 'phone', 'email',
+          'requestType', 'reason', 'itemDetails', 'refundUpiOrBank', 'customerNotes',
+          'status', 'returnTrackingNumber', 'refundAmount', 'refundRef', 'adminNotes',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(requestId)
         && isAdmin();
     }
   }

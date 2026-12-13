@@ -341,6 +341,13 @@ export const Footer: React.FC<FooterProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => onNavigatePage?.('returns')}
+                    className="text-left text-red-400 hover:text-red-300 font-semibold transition-colors cursor-pointer"
+                  >
+                    Returns &amp; Exchanges →
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onNavigatePage?.('blog')}
                     className="text-left text-slate-300 hover:text-white transition-colors cursor-pointer"
                   >

@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Users,
   BookOpen,
+  RotateCcw,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './BrandLogo';
@@ -259,6 +260,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                 >
                   <Users className="w-4 h-4 text-red-600 shrink-0" />
                   <span>Our Team</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleOpenPage('returns')}
+                  className={`w-full px-4 py-2.5 text-left text-sm font-semibold transition-colors flex items-center gap-3 cursor-pointer ${
+                    activePage === 'returns'
+                      ? 'bg-red-50 text-red-600'
+                      : 'text-slate-800 hover:bg-red-50 hover:text-red-600'
+                  }`}
+                >
+                  <RotateCcw className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>Returns &amp; Exchanges</span>
                 </button>
 
                 <button

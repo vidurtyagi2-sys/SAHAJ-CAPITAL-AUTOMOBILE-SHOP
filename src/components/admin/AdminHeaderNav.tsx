@@ -11,12 +11,14 @@ import {
   UserCheck,
   BookOpen,
   Store,
+  RotateCcw,
 } from 'lucide-react';
 
 export type AdminTabKey =
   | 'dashboard'
   | 'products'
   | 'orders'
+  | 'returns'
   | 'walkin_sales'
   | 'cod_report'
   | 'customers'
@@ -30,6 +32,8 @@ interface AdminHeaderNavProps {
   onSelectTab: (tab: AdminTabKey) => void;
   productsCount: number;
   ordersCount: number;
+  returnsCount: number;
+  pendingReturnsCount: number;
   walkInSalesCount: number;
   pendingOrdersCount: number;
   codOrdersCount: number;
@@ -78,6 +82,8 @@ export const AdminTabBar: React.FC<Omit<AdminHeaderNavProps, 'storeName' | 'onCl
   onSelectTab,
   productsCount,
   ordersCount,
+  returnsCount,
+  pendingReturnsCount,
   walkInSalesCount,
   pendingOrdersCount,
   codOrdersCount,
@@ -110,6 +116,16 @@ export const AdminTabBar: React.FC<Omit<AdminHeaderNavProps, 'storeName' | 'onCl
         {pendingOrdersCount > 0 && (
           <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-1.5 py-0.2 rounded-full">
             {pendingOrdersCount} new
+          </span>
+        )}
+      </button>
+
+      <button type="button" onClick={() => onSelectTab('returns')} className={`${tabClass('returns')} relative`}>
+        <RotateCcw className="w-4 h-4" />
+        <span>Returns &amp; Exchanges ({returnsCount})</span>
+        {pendingReturnsCount > 0 && (
+          <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-1.5 py-0.2 rounded-full">
+            {pendingReturnsCount} review
           </span>
         )}
       </button>

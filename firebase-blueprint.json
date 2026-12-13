@@ -573,7 +573,7 @@
         },
         "page": {
           "type": "string",
-          "enum": ["home", "about", "why-us", "team", "blog", "admin"]
+          "enum": ["home", "about", "why-us", "team", "blog", "returns", "admin"]
         },
         "region": {
           "type": "string",
@@ -806,6 +806,106 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ReturnRequest": {
+      "title": "ReturnRequest",
+      "description": "10-day customer return or exchange request submitted from the storefront and managed in Admin Panel (Review -> Approved -> Refunded).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "contact": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["return", "exchange"]
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["wrong_fit", "wrong_item", "damaged", "ordered_wrong_part", "missing_item"]
+        },
+        "itemDetails": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "refundUpiOrBank": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "customerNotes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["review", "approved", "refunded", "rejected"]
+        },
+        "returnTrackingNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "refundAmount": {
+          "type": "number"
+        },
+        "refundRef": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "orderNumber",
+        "customerName",
+        "contact",
+        "requestType",
+        "reason",
+        "itemDetails",
+        "status",
+        "refundAmount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -868,6 +968,12 @@
         "$ref": "#/entities/CustomerProfile"
       },
       "description": "Strictly admin-only customer directory profiles for editing and deleting customer contact records."
+    },
+    "/returnRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/ReturnRequest"
+      },
+      "description": "Customer-submitted 10-day return and exchange requests; write-only create for storefront customers, PII-isolated read/manage strictly for verified store admin or owning authenticated customer."
     }
   }
 }

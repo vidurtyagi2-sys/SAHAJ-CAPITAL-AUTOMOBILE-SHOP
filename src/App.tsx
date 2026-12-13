@@ -9,6 +9,7 @@ import { AboutUsSection } from './components/AboutUsSection';
 import { WhyChooseUsSection } from './components/WhyChooseUsSection';
 import { OurTeamSection } from './components/OurTeamSection';
 import { BlogSection } from './components/BlogSection';
+import { ReturnsExchangesSection } from './components/ReturnsExchangesSection';
 import { OemBrandsMarquee } from './components/OemBrandsMarquee';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
@@ -28,12 +29,13 @@ import { PolicyTab } from './data/policiesData';
 import { ShoppingBag, ArrowUp, ArrowLeft } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
 
-export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'blog';
+export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog';
 
 const DEDICATED_PAGE_TABS: Array<{ id: Exclude<StorePageView, 'home'>; label: string }> = [
   { id: 'about', label: 'About Us' },
   { id: 'why-us', label: 'Why Choose Us' },
   { id: 'team', label: 'Our Team' },
+  { id: 'returns', label: 'Returns & Exchanges' },
   { id: 'blog', label: 'Blog' },
 ];
 
@@ -149,6 +151,7 @@ function StorefrontApp() {
             )}
             {activePage === 'why-us' && <WhyChooseUsSection />}
             {activePage === 'team' && <OurTeamSection />}
+            {activePage === 'returns' && <ReturnsExchangesSection />}
             {activePage === 'blog' && (
               <BlogSection
                 onShopRelatedParts={() => handleNavigatePage('home', 'catalog-section')}

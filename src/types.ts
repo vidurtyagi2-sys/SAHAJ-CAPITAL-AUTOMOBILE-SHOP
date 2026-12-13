@@ -247,5 +247,38 @@ export interface WalkInSale {
   createdAt: string;
 }
 
+export type ReturnRequestType = 'return' | 'exchange';
+
+export type ReturnReason =
+  | 'wrong_fit'
+  | 'wrong_item'
+  | 'damaged'
+  | 'ordered_wrong_part'
+  | 'missing_item';
+
+export type ReturnStatus = 'review' | 'approved' | 'refunded' | 'rejected';
+
+export interface ReturnRequest {
+  id: string;
+  orderNumber: string;
+  customerUid?: string;
+  customerName: string;
+  contact: string;
+  phone?: string;
+  email?: string;
+  requestType: ReturnRequestType;
+  reason: ReturnReason;
+  itemDetails: string;
+  refundUpiOrBank?: string;
+  customerNotes?: string;
+  status: ReturnStatus;
+  returnTrackingNumber?: string;
+  refundAmount: number;
+  refundRef?: string;
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 
 

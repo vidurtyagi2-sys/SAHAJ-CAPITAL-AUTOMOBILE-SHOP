@@ -32,6 +32,7 @@ import {
   TeamMember,
   BlogPost,
   WalkInSale,
+  ReturnRequest,
 } from '../types';
 import {
   INITIAL_PRODUCTS,
@@ -114,6 +115,15 @@ import {
   persistCustomerProfileDoc,
   deleteCustomerProfileDoc,
 } from '../utils/customerFirestore';
+import {
+  loadInitialReturnRequests,
+  saveLocalReturnRequests,
+  sortReturnRequests,
+  mapFirestoreReturnRequestDoc,
+  createReturnRequestDoc,
+  updateReturnRequestDoc,
+  deleteReturnRequestDoc,
+} from '../utils/returnsFirestore';
 
 export interface FirebaseCloudState {
   projectId: string;
@@ -268,6 +278,15 @@ interface StoreContextType {
     orderIds?: string[];
     deleteOrders?: boolean;
   }) => void;
+  returnRequests: ReturnRequest[];
+  submitReturnRequest: (
+    input: Omit<ReturnRequest, 'id' | 'status' | 'refundAmount' | 'createdAt' | 'updatedAt'> & {
+      status?: ReturnRequest['status'];
+      refundAmount?: number;
+    }
+  ) => ReturnRequest;
+  updateReturnRequest: (id: string, updates: Partial<ReturnRequest>) => void;
+  deleteReturnRequest: (id: string) => void;
   resetToDefaults: () => void;
 }
 
@@ -289,12 +308,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(loadInitialTeamMembers);
   const [blogs, setBlogs] = useState<BlogPost[]>(loadInitialBlogPosts);
   const [walkInSales, setWalkInSales] = useState<WalkInSale[]>(loadInitialWalkInSales);
+  const [returnRequests, setReturnRequests] = useState<ReturnRequest[]>(loadInitialReturnRequests);
   const teamCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
   const blogCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
   const walkInCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
   const walkInSalesRef = useRef<WalkInSale[]>(walkInSales);
   const customerCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
   const customerAccountsRef = useRef<CustomerAccount[]>(customerAccounts);
+  const returnCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
+  const returnRequestsRef = useRef<ReturnRequest[]>(returnRequests);
 
   useEffect(() => {
     walkInSalesRef.current = walkInSales;
@@ -303,6 +325,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     customerAccountsRef.current = customerAccounts;
   }, [customerAccounts]);
+
+  useEffect(() => {
+    returnRequestsRef.current = returnRequests;
+  }, [returnRequests]);
 
   const [adminMode, setAdminMode] = useState<boolean>(false);
   const [selectedBike, setSelectedBike] = useState<SelectedBike | null>(loadInitialSelectedBike);
@@ -749,6 +775,50 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, path);
+      }
+    );
+    return () => unsub();
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+
+  // 4f. Real-Time Listener: Return & Exchange Requests (/returnRequests)
+  useEffect(() => {
+    if (!firebaseAuthReady || !firebaseUser || !firebaseUser.emailVerified) {
+      return;
+    }
+
+    const path = 'returnRequests';
+    const isBootstrapped = isAuthorizedAdminEmail(firebaseUser.email);
+    const returnsQuery = isBootstrapped
+      ? query(collection(db, path), limit(500))
+      : query(collection(db, path), where('customerUid', '==', firebaseUser.uid), limit(100));
+
+    const unsub = onSnapshot(
+      returnsQuery,
+      (snapshot) => {
+        const nextMap = new Map<string, Timestamp>();
+        const cloudList: ReturnRequest[] = [];
+        const cloudIds = new Set<string>();
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d.createdAt && typeof d.createdAt.toDate === 'function') {
+            nextMap.set(docSnap.id, d.createdAt as Timestamp);
+          }
+          const mapped = mapFirestoreReturnRequestDoc(docSnap.id, d);
+          cloudList.push(mapped);
+          cloudIds.add(mapped.id);
+        });
+        returnCreatedAtRef.current = nextMap;
+
+        setReturnRequests((prev) => {
+          const localOnly = prev.filter((item) => !cloudIds.has(item.id));
+          const merged = sortReturnRequests(isBootstrapped ? [...cloudList] : [...cloudList, ...localOnly]);
+          saveLocalReturnRequests(merged);
+          return merged;
+        });
+        if (cloudList.length > 0) markSyncedNow();
+      },
+      (error) => {
+        console.warn('Return requests listener notice:', error);
       }
     );
     return () => unsub();
@@ -1903,6 +1973,88 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const submitReturnRequest: StoreContextType['submitReturnRequest'] = (input) => {
+    const nowIso = new Date().toISOString();
+    const randSuffix = Math.floor(100000 + Math.random() * 900000);
+    const isVerifiedUid =
+      firebaseUser && firebaseUser.emailVerified ? firebaseUser.uid : undefined;
+
+    const newReq: ReturnRequest = {
+      id: `RET-${randSuffix}`,
+      orderNumber: input.orderNumber.trim().replace(/^#/, ''),
+      customerUid: input.customerUid || isVerifiedUid,
+      customerName: input.customerName.trim() || 'Customer',
+      contact: input.contact.trim(),
+      phone: input.phone?.trim() || undefined,
+      email: input.email?.trim().toLowerCase() || undefined,
+      requestType: input.requestType === 'exchange' ? 'exchange' : 'return',
+      reason: input.reason,
+      itemDetails: input.itemDetails.trim(),
+      refundUpiOrBank: input.refundUpiOrBank?.trim() || undefined,
+      customerNotes: input.customerNotes?.trim() || undefined,
+      status: isFirebaseAdmin && input.status ? input.status : 'review',
+      returnTrackingNumber: input.returnTrackingNumber?.trim() || undefined,
+      refundAmount: isFirebaseAdmin && typeof input.refundAmount === 'number' ? input.refundAmount : 0,
+      refundRef: isFirebaseAdmin ? input.refundRef?.trim() || undefined : undefined,
+      adminNotes: isFirebaseAdmin ? input.adminNotes?.trim() || undefined : undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setReturnRequests((prev) => {
+      const next = sortReturnRequests([newReq, ...prev]);
+      saveLocalReturnRequests(next);
+      return next;
+    });
+
+    void createReturnRequestDoc(newReq).then((ok) => {
+      if (ok) markSyncedNow();
+    });
+
+    return newReq;
+  };
+
+  const updateReturnRequest = (id: string, updates: Partial<ReturnRequest>) => {
+    const existing = returnRequestsRef.current.find((r) => r.id === id);
+    if (!existing) return;
+
+    const updated: ReturnRequest = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setReturnRequests((prev) => {
+      const next = sortReturnRequests(prev.map((r) => (r.id === id ? updated : r)));
+      saveLocalReturnRequests(next);
+      return next;
+    });
+
+    if (isFirebaseAdmin) {
+      void updateReturnRequestDoc(updated, isFirebaseAdmin, returnCreatedAtRef.current).then(
+        (ok) => {
+          if (ok) markSyncedNow();
+        }
+      );
+    }
+  };
+
+  const deleteReturnRequest = (id: string) => {
+    setReturnRequests((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      saveLocalReturnRequests(next);
+      return next;
+    });
+
+    if (isFirebaseAdmin) {
+      void deleteReturnRequestDoc(id, isFirebaseAdmin, returnCreatedAtRef.current).then((ok) => {
+        if (ok) markSyncedNow();
+      });
+    }
+  };
+
   const resetToDefaults = () => {
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
@@ -2006,6 +2158,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addCustomerDirectoryEntry,
         updateCustomerDirectoryEntry,
         deleteCustomerDirectoryEntry,
+        returnRequests,
+        submitReturnRequest,
+        updateReturnRequest,
+        deleteReturnRequest,
         resetToDefaults,
       }}
     >

@@ -16,7 +16,7 @@ import { db } from '../firebase';
 import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
 import { useStore } from './StoreContext';
 
-export type VisitorPageKey = 'home' | 'about' | 'why-us' | 'team' | 'blog' | 'admin';
+export type VisitorPageKey = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog' | 'admin';
 
 interface LiveVisitorDoc {
   sessionId: string;

@@ -16,6 +16,7 @@ import { AdminDashboardTab } from './admin/AdminDashboardTab';
 import { AdminSettingsTab } from './admin/AdminSettingsTab';
 import { AdminTeamTab } from './admin/AdminTeamTab';
 import { AdminBlogTab } from './admin/AdminBlogTab';
+import { AdminReturnsTab } from './admin/AdminReturnsTab';
 import { AdminPartFormModal, PartFormPayload } from './admin/AdminPartFormModal';
 import { AdminDispatchModal } from './admin/AdminDispatchModal';
 import { AdminCategoryManagerModal } from './admin/AdminCategoryManagerModal';
@@ -76,6 +77,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     addCustomerDirectoryEntry,
     updateCustomerDirectoryEntry,
     deleteCustomerDirectoryEntry,
+    returnRequests,
+    submitReturnRequest,
+    updateReturnRequest,
+    deleteReturnRequest,
     resetToDefaults,
   } = useStore();
 
@@ -143,6 +148,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   const pendingOrdersCount = newOrdersCount + confirmedReadyCount;
   const lowStockCount = products.filter((p) => p.stock <= 5).length;
   const activeCustomersCount = buildActiveCustomerDirectory(customerAccounts, orders).length;
+  const pendingReturnsCount = returnRequests.filter((r) => r.status === 'review').length;
 
   const filteredPipelineOrders = orders.filter((order) => {
     if (orderPipelineFilter === 'new' && order.orderStatus !== 'pending') return false;
@@ -289,6 +295,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           onSelectTab={setActiveTab}
           productsCount={products.length}
           ordersCount={orders.length}
+          returnsCount={returnRequests.length}
+          pendingReturnsCount={pendingReturnsCount}
           walkInSalesCount={walkInSales.length}
           pendingOrdersCount={pendingOrdersCount}
           codOrdersCount={codOrdersCount}
@@ -372,6 +380,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onOpenLabelModal={setLabelOrder}
             onOpenTrackingModal={setTrackingOrder}
             onCopyOrderAwb={handleCopyOrderAwb}
+          />
+        )}
+
+        {activeTab === 'returns' && (
+          <AdminReturnsTab
+            returnRequests={returnRequests}
+            onAddReturnRequest={submitReturnRequest}
+            onUpdateReturnRequest={updateReturnRequest}
+            onDeleteReturnRequest={deleteReturnRequest}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
           />
         )}
 
