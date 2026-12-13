@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useStore } from '../context/StoreContext';
 import { useLiveVisitors } from '../context/LiveVisitorsContext';
 import { BrandLogo } from './BrandLogo';
-import { Phone, Mail, MapPin, ShieldCheck, Lock, QrCode, X } from 'lucide-react';
-import { GooglePayQrCard } from './GooglePayQrCard';
+import { Phone, Mail, MapPin, ShieldCheck, Lock } from 'lucide-react';
 import { resolvePublicAssetUrl } from '../utils/imageUrl';
 import { BUSINESS_DETAILS, PolicyTab } from '../data/policiesData';
 import { CourierPartnersMarquee } from './CourierPartnersMarquee';
@@ -29,6 +28,94 @@ const POPULAR_BIKE_GROUPS: Array<{ brand: string; summary: string }> = [
   { brand: 'Yezdi', summary: 'Roadster/Adventure' },
 ];
 
+const PAYMENT_MINI_BADGES: Array<{ id: string; label: string; render: () => React.ReactNode }> = [
+  {
+    id: 'upi',
+    label: 'UPI',
+    render: () => (
+      <span className="inline-flex items-center gap-0.5 text-[9px] font-black tracking-tight text-slate-900">
+        <svg viewBox="0 0 14 12" className="w-3 h-2.5 shrink-0" aria-hidden="true">
+          <polygon points="1,1 7,6 1,11 4,6" fill="#097939" />
+          <polygon points="6,1 12,6 6,11 9,6" fill="#ED752E" />
+        </svg>
+        <span>UPI</span>
+      </span>
+    ),
+  },
+  {
+    id: 'gpay',
+    label: 'Google Pay',
+    render: () => (
+      <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold text-slate-800">
+        <svg viewBox="0 0 12 12" className="w-2.5 h-2.5 shrink-0" aria-hidden="true">
+          <circle cx="6" cy="6" r="5" fill="#4285F4" />
+          <path d="M6 1 A5 5 0 0 1 11 6 H6 Z" fill="#EA4335" />
+          <path d="M11 6 A5 5 0 0 1 6 11 V6 Z" fill="#34A853" />
+          <path d="M6 11 A5 5 0 0 1 1 6 H6 Z" fill="#FBBC05" />
+          <circle cx="6" cy="6" r="2.3" fill="#FFFFFF" />
+        </svg>
+        <span>GPay</span>
+      </span>
+    ),
+  },
+  {
+    id: 'visa',
+    label: 'Visa Cards',
+    render: () => (
+      <span className="inline-flex items-center gap-0.5 text-[9.5px] font-black italic tracking-tight text-[#1A1F71]">
+        <svg viewBox="0 0 14 10" className="w-3 h-2.5 shrink-0" aria-hidden="true">
+          <rect x="0.5" y="1" width="13" height="8" rx="1.5" fill="#1A1F71" />
+          <rect x="0.5" y="1" width="13" height="2" rx="0.5" fill="#F7B600" />
+          <rect x="2" y="5.5" width="4" height="1.5" rx="0.4" fill="#FFFFFF" />
+        </svg>
+        <span>VISA</span>
+      </span>
+    ),
+  },
+  {
+    id: 'mastercard',
+    label: 'Mastercard',
+    render: () => (
+      <span className="inline-flex items-center gap-0.5 text-[8.5px] font-extrabold text-slate-900">
+        <svg viewBox="0 0 16 10" className="w-3.5 h-2.5 shrink-0" aria-hidden="true">
+          <circle cx="5.5" cy="5" r="4.2" fill="#EB001B" />
+          <circle cx="10.5" cy="5" r="4.2" fill="#F79E1B" fillOpacity="0.9" />
+        </svg>
+        <span>Cards</span>
+      </span>
+    ),
+  },
+  {
+    id: 'rupay',
+    label: 'RuPay',
+    render: () => (
+      <span className="inline-flex items-center gap-0.5 text-[9px] font-black italic text-[#094A8E]">
+        <span>RuPay</span>
+        <svg viewBox="0 0 10 10" className="w-2.5 h-2.5 shrink-0" aria-hidden="true">
+          <polygon points="1,1 6,5 1,9 3.5,5" fill="#F47920" />
+          <polygon points="4.5,1 9.5,5 4.5,9 7,5" fill="#008C45" />
+        </svg>
+      </span>
+    ),
+  },
+  {
+    id: 'netbanking',
+    label: 'NetBanking',
+    render: () => (
+      <span className="inline-flex items-center gap-0.5 text-[8.5px] font-extrabold text-slate-800">
+        <svg viewBox="0 0 14 12" className="w-3 h-2.5 shrink-0" aria-hidden="true">
+          <polygon points="7,0.8 13,4 1,4" fill="#0284C7" />
+          <rect x="2.2" y="4.8" width="1.5" height="4.5" fill="#0F172A" />
+          <rect x="6.25" y="4.8" width="1.5" height="4.5" fill="#0F172A" />
+          <rect x="10.3" y="4.8" width="1.5" height="4.5" fill="#0F172A" />
+          <rect x="1" y="9.8" width="12" height="1.5" rx="0.5" fill="#0284C7" />
+        </svg>
+        <span>NetBanking</span>
+      </span>
+    ),
+  },
+];
+
 export const Footer: React.FC<FooterProps> = ({
   onOpenAdminLogin,
   onOpenPolicies,
@@ -36,7 +123,6 @@ export const Footer: React.FC<FooterProps> = ({
 }) => {
   const { settings } = useStore();
   const { liveCount, activeRegions } = useLiveVisitors();
-  const [showQrModal, setShowQrModal] = useState(false);
 
   const supportPhone = settings.phone?.trim() || BUSINESS_DETAILS.supportPhone;
   const telDigits = supportPhone.replace(/\D/g, '').slice(-10) || BUSINESS_DETAILS.phoneDigits;
@@ -291,58 +377,71 @@ export const Footer: React.FC<FooterProps> = ({
         </div>
 
         {/* Bottom Copyright */}
-        <div className="mt-8 pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-slate-500 text-center sm:text-left">
+        <div className="mt-8 pt-6 border-t border-slate-800/80 flex flex-col lg:flex-row items-center justify-between gap-4 text-[11px] text-slate-500 text-center lg:text-left">
           <p className="min-w-0">
             © 2019 - 2026 {BUSINESS_DETAILS.businessName} (GSTIN: {gstin}). All rights reserved. Ghaziabad, UP.
           </p>
-          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-3 sm:gap-4 max-w-full">
+          <div className="flex flex-wrap items-center justify-center lg:justify-end gap-3 max-w-full">
             <button
               type="button"
               onClick={onOpenAdminLogin}
-              className="text-slate-400 hover:text-red-400 transition-colors flex items-center gap-1"
+              className="text-slate-400 hover:text-red-400 transition-colors flex items-center gap-1 shrink-0"
             >
               <Lock className="w-3 h-3 text-red-500" />
               <span>Store Owner Admin</span>
             </button>
-            <span className="hidden sm:inline">·</span>
-            <button
-              type="button"
-              onClick={() => setShowQrModal(true)}
-              className="text-slate-400 hover:text-white transition-colors flex items-center gap-1.5 px-2.5 py-1 bg-slate-900 border border-slate-800 rounded-lg hover:border-slate-700 max-w-full"
-              title="Click to view & scan official Google Pay QR"
-            >
-              <QrCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="truncate">
-                UPI: <strong className="text-red-400 font-mono">{settings.upiId}</strong>
-              </span>
-              <span className="text-[10px] text-emerald-400 font-bold ml-1 shrink-0">Scan QR</span>
-            </button>
+            <span className="hidden sm:inline text-slate-700">·</span>
+
+            {/* Razorpay Secured Badge + Ultra-Lightweight Scrolling Mini Icons */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-2 px-2.5 py-1.5 bg-slate-900/90 border border-slate-800 rounded-lg max-w-full">
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10.5px] leading-tight">
+                <span className="text-slate-200 font-semibold whitespace-nowrap">
+                  🔒 Payments Secured by{' '}
+                  <strong className="text-sky-400 font-extrabold">Razorpay</strong>
+                </span>
+                <span className="text-slate-600" aria-hidden="true">|</span>
+                <span className="text-slate-300 font-medium whitespace-nowrap">
+                  UPI • Cards • NetBanking
+                </span>
+              </div>
+
+              {/* Tiny smooth-scrolling UPI / Cards / NetBanking vector badges */}
+              <div
+                aria-label="Accepted payment methods: UPI, Cards, NetBanking"
+                className="relative w-36 sm:w-44 h-5 overflow-hidden rounded bg-slate-950/80 border border-slate-800/90 shrink-0 select-none"
+              >
+                <div
+                  className="pointer-events-none absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-slate-950 to-transparent z-10"
+                  aria-hidden="true"
+                />
+                <div
+                  className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-slate-950 to-transparent z-10"
+                  aria-hidden="true"
+                />
+                <div className="animate-payment-badges-marquee items-center h-full">
+                  {[0, 1].map((copyIdx) => (
+                    <div
+                      key={copyIdx}
+                      className="flex items-center gap-1.5 pr-1.5 shrink-0"
+                      aria-hidden={copyIdx === 1}
+                    >
+                      {PAYMENT_MINI_BADGES.map((badge) => (
+                        <div
+                          key={`${copyIdx}-${badge.id}`}
+                          title={badge.label}
+                          className="h-4 px-1.5 rounded-sm bg-white/95 flex items-center justify-center shrink-0"
+                        >
+                          {badge.render()}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-
-      {/* Instant QR Modal */}
-      {showQrModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="relative bg-white text-slate-900 p-6 rounded-2xl max-w-sm w-full shadow-2xl border border-slate-200 text-center">
-            <button
-              type="button"
-              onClick={() => setShowQrModal(false)}
-              aria-label="Close UPI QR dialog"
-              className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-900 rounded-lg"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <h3 className="text-sm font-bold text-slate-900 mb-2">Scan &amp; Pay via Any UPI App</h3>
-            <div className="flex justify-center my-3">
-              <GooglePayQrCard />
-            </div>
-            <p className="text-[11px] text-slate-500 mt-2">
-              Google Pay · PhonePe · Paytm · BHIM · Any Banking App
-            </p>
-          </div>
-        </div>
-      )}
     </footer>
   );
 };

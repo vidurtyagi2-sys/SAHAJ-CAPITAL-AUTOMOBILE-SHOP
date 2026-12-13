@@ -109,11 +109,23 @@
   animation-play-state: paused;
 }
 
+.animate-payment-badges-marquee {
+  display: flex;
+  width: max-content;
+  animation: bikeBrandMarquee 16s linear infinite;
+  will-change: transform;
+}
+
+.animate-payment-badges-marquee:hover {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-bike-brand-marquee,
   .animate-oem-brand-marquee,
   .animate-announcement-marquee,
-  .animate-courier-partners-marquee {
+  .animate-courier-partners-marquee,
+  .animate-payment-badges-marquee {
     animation: none;
   }
 }
