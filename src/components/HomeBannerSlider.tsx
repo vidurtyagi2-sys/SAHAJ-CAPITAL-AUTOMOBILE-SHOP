@@ -104,26 +104,32 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({ paused = fal
           onTouchEnd={handleTouchEnd}
           onClick={handleBannerClick}
         >
-          {/* Horizontal Sliding Track */}
+          {/* Horizontal Sliding Track (unmounts off-screen banners while checkout is open to free mobile RAM) */}
           <div
-            className="flex h-full transition-transform duration-700 ease-in-out"
+            className={`flex h-full ${paused ? '' : 'transition-transform duration-700 ease-in-out'}`}
             style={{ transform: `translateX(-${currentIndex * 100}%)` }}
           >
-            {HOME_BANNERS.map((banner, idx) => (
-              <div
-                key={banner.id}
-                className="relative w-full h-full shrink-0 overflow-hidden bg-[#080b10]"
-              >
-                <img
-                  src={banner.imageUrl}
-                  alt={banner.alt}
-                  loading={idx === 0 ? 'eager' : 'lazy'}
-                  decoding="async"
-                  fetchPriority={idx === 0 ? 'high' : 'auto'}
-                  className="w-full h-full object-cover object-center"
-                />
-              </div>
-            ))}
+            {HOME_BANNERS.map((banner, idx) => {
+              const shouldRenderImage = !paused || idx === currentIndex;
+              return (
+                <div
+                  key={banner.id}
+                  className="relative w-full h-full shrink-0 overflow-hidden bg-[#080b10]"
+                >
+                  {shouldRenderImage && (
+                    <img
+                      src={banner.imageUrl}
+                      alt={banner.alt}
+                      loading={idx === 0 ? 'eager' : 'lazy'}
+                      decoding="async"
+                      draggable={false}
+                      fetchPriority={idx === 0 ? 'high' : 'auto'}
+                      className="w-full h-full object-cover object-center select-none"
+                    />
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {/* Left Navigation Arrow */}

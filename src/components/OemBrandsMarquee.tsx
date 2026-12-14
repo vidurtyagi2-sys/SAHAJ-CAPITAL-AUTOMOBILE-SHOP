@@ -380,7 +380,11 @@ const OEM_BRANDS: OemBrandItem[] = [
   },
 ];
 
-export const OemBrandsMarquee: React.FC = () => {
+interface OemBrandsMarqueeProps {
+  paused?: boolean;
+}
+
+export const OemBrandsMarquee: React.FC<OemBrandsMarqueeProps> = ({ paused = false }) => {
   const { products, setSearchQuery, setSelectedBike, setSelectedCategory } = useStore();
 
   // Only show OEM brand logos that actually have live spare parts in the store catalog
@@ -443,8 +447,14 @@ export const OemBrandsMarquee: React.FC = () => {
               aria-hidden="true"
             />
 
-            <div className="animate-oem-brand-marquee items-center py-2">
-              {[0, 1].map((trackCopy) => (
+            <div
+              className={
+                paused
+                  ? 'flex items-center py-2'
+                  : 'animate-oem-brand-marquee items-center py-2'
+              }
+            >
+              {(paused ? [0] : [0, 1]).map((trackCopy) => (
                 <div
                   key={trackCopy}
                   className="flex items-center gap-3.5 sm:gap-4 pr-3.5 sm:pr-4 shrink-0"

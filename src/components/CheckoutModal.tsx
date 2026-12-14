@@ -148,14 +148,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const setPaymentBusy = (active: boolean) => {
     razorpayActiveRef.current = active;
     setIsProcessing(active);
-    setRazorpayCheckoutPaused(active);
+    if (active) {
+      setRazorpayCheckoutPaused(true);
+    } else {
+      unlockMobileScrollAfterRazorpay();
+    }
     onRazorpayActiveChange?.(active);
   };
 
   useEffect(() => {
     return () => {
       razorpayActiveRef.current = false;
-      setRazorpayCheckoutPaused(false);
+      unlockMobileScrollAfterRazorpay();
       onRazorpayActiveChange?.(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

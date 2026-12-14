@@ -43,7 +43,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
   return (
     <div
       onClick={() => onSelect(product)}
-      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden transition-all duration-300 flex flex-col h-full shadow-sm hover:shadow-xl hover:shadow-red-950/10 min-w-0"
+      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden transition-all duration-300 flex flex-col h-full shadow-sm hover:shadow-xl hover:shadow-red-950/10 min-w-0 select-none"
     >
       {/* Product Image Container */}
       <div className="relative aspect-[4/3] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center p-4">
@@ -53,9 +53,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
             alt={product.name}
             loading="lazy"
             decoding="async"
+            draggable={false}
             onError={() => setImageError(true)}
             referrerPolicy="no-referrer"
-            className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300"
+            className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300 select-none"
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400">

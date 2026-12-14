@@ -256,7 +256,11 @@ const BIKE_COMPANY_LOGOS: BikeCompanyLogo[] = [
   },
 ];
 
-export const BikeBrandMarquee: React.FC = () => {
+interface BikeBrandMarqueeProps {
+  paused?: boolean;
+}
+
+export const BikeBrandMarquee: React.FC<BikeBrandMarqueeProps> = ({ paused = false }) => {
   const { products, setSearchQuery, setSelectedBike, setSelectedCategory } = useStore();
 
   // Only show bike company logos that actually have live spare parts in the store catalog
@@ -322,8 +326,14 @@ export const BikeBrandMarquee: React.FC = () => {
           aria-hidden="true"
         />
 
-        <div className="animate-bike-brand-marquee items-center py-1">
-          {[0, 1].map((trackCopy) => (
+        <div
+          className={
+            paused
+              ? 'flex items-center py-1'
+              : 'animate-bike-brand-marquee items-center py-1'
+          }
+        >
+          {(paused ? [0] : [0, 1]).map((trackCopy) => (
             <div
               key={trackCopy}
               className="flex items-center gap-3.5 sm:gap-4 pr-3.5 sm:pr-4 shrink-0"

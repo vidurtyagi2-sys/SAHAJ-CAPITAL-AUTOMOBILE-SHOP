@@ -19,8 +19,9 @@ const BlogCoverThumb: React.FC<{ post: BlogPost; className?: string }> = ({
           referrerPolicy="no-referrer"
           loading="lazy"
           decoding="async"
+          draggable={false}
           onError={() => setImgError(true)}
-          className="w-full h-full object-cover"
+          className="w-full h-full object-cover select-none"
         />
       </div>
     );

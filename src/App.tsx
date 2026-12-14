@@ -80,6 +80,36 @@ function StorefrontApp() {
   const [policiesModalTab, setPoliciesModalTab] = useState<PolicyTab | null>(null);
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
+
+  // Pause heavy storefront animations, marquees, banner slides, videos & live visitor listeners whenever checkout/Razorpay is open
+  useEffect(() => {
+    setRazorpayCheckoutPaused(isCheckoutMediaPaused);
+  }, [isCheckoutMediaPaused]);
+
+  const isEditableOrAllowedTarget = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest('input, textarea, select, [contenteditable="true"], .allow-text-select')
+    );
+  };
+
+  const handleStorefrontContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isEditableOrAllowedTarget(e.target)) return;
+    e.preventDefault();
+  };
+
+  const handleStorefrontDragStart = (e: React.DragEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.tagName === 'IMG' || !isEditableOrAllowedTarget(target)) {
+      e.preventDefault();
+    }
+  };
+
+  const handleStorefrontCopy = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (isEditableOrAllowedTarget(e.target)) return;
+    e.preventDefault();
+  };
 
   // Silent check on app load AND focus/pageshow/visibility return for UPI, Card 3DS OTP, and Net Banking redirects
   useEffect(() => {
@@ -185,7 +215,7 @@ function StorefrontApp() {
   const visitorPage = adminMode && firebaseState.isAdmin ? 'admin' : activePage;
 
   return (
-    <LiveVisitorsProvider activePage={visitorPage} paused={isRazorpayActive}>
+    <LiveVisitorsProvider activePage={visitorPage} paused={isCheckoutMediaPaused}>
       {adminMode && firebaseState.isAdmin ? (
         <>
           <AdminPanel
@@ -199,7 +229,12 @@ function StorefrontApp() {
           />
         </>
       ) : (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#fafbfc] text-slate-900 flex flex-col font-sans">
+    <div
+      className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#fafbfc] text-slate-900 flex flex-col font-sans storefront-protected"
+      onContextMenu={handleStorefrontContextMenu}
+      onDragStart={handleStorefrontDragStart}
+      onCopy={handleStorefrontCopy}
+    >
       {/* Top Navbar (Clean top bar with 3-dot menu beside logo) */}
       <Navbar
         activePage={activePage}
@@ -220,11 +255,11 @@ function StorefrontApp() {
       <main className="flex-1">
         {activePage === 'home' ? (
           <>
-            <HomeBannerSlider paused={isRazorpayActive} />
-            <BikeBrandMarquee />
+            <HomeBannerSlider paused={isCheckoutMediaPaused} />
+            <BikeBrandMarquee paused={isCheckoutMediaPaused} />
             <HeroSection />
             <CatalogSection onSelectProduct={(p) => setSelectedProduct(p)} />
-            <OemBrandsMarquee />
+            <OemBrandsMarquee paused={isCheckoutMediaPaused} />
           </>
         ) : (
           <div className="min-h-[70vh] flex flex-col">
@@ -281,6 +316,7 @@ function StorefrontApp() {
         onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
         onOpenPolicies={(tab) => setPoliciesModalTab(tab)}
         onNavigatePage={handleNavigatePage}
+        paused={isCheckoutMediaPaused}
       />
 
       {/* Official Shipping & Return/Refund Policies Modal */}
@@ -395,6 +431,7 @@ function StorefrontApp() {
             alt="WhatsApp Support"
             loading="lazy"
             decoding="async"
+            draggable={false}
             className="w-12 h-12 object-contain"
           />
         </a>

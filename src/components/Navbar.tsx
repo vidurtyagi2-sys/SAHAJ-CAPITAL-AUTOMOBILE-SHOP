@@ -368,6 +368,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               <img
                 src={resolvePublicAssetUrl('assets/aistudio/person_9a5c444e.png')}
                 alt="Customer Account"
+                loading="lazy"
+                decoding="async"
+                draggable={false}
                 className="w-4 h-4 object-contain shrink-0"
               />
               <span className="max-w-[68px] sm:max-w-[100px] truncate">{currentUser.name}</span>
@@ -380,6 +383,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               <img
                 src={resolvePublicAssetUrl('assets/aistudio/person_9a5c444e.png')}
                 alt="Customer Login"
+                loading="lazy"
+                decoding="async"
+                draggable={false}
                 className="w-4 h-4 object-contain shrink-0"
               />
               <span className="hidden sm:inline">Customer Login</span>

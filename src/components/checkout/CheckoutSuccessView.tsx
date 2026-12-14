@@ -43,7 +43,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         <p className="text-sm text-slate-600 mt-1">
           Thank you for shopping with Sahaj Capital Automobile. Your order has been confirmed and saved.
         </p>
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 allow-text-select">
           <div className="inline-block px-3 py-1 bg-red-50 border border-red-200 rounded-lg text-red-700 font-mono text-xs sm:text-sm font-bold">
             Order ID: {order.id}
           </div>

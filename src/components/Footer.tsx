@@ -12,6 +12,7 @@ interface FooterProps {
   onOpenAdminLogin: () => void;
   onOpenPolicies?: (tab: PolicyTab) => void;
   onNavigatePage?: (page: StorePageView, sectionId?: string) => void;
+  paused?: boolean;
 }
 
 const POPULAR_BIKE_GROUPS: Array<{ brand: string; summary: string }> = [
@@ -120,6 +121,7 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenAdminLogin,
   onOpenPolicies,
   onNavigatePage,
+  paused = false,
 }) => {
   const { settings } = useStore();
   const { liveCount, activeRegions } = useLiveVisitors();
@@ -252,6 +254,7 @@ export const Footer: React.FC<FooterProps> = ({
                   alt="WhatsApp"
                   loading="lazy"
                   decoding="async"
+                  draggable={false}
                   className="w-4 h-4 object-contain shrink-0"
                 />
                 <span>WhatsApp: {supportPhone}</span>
@@ -380,7 +383,7 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
 
           {/* Our Courier Partners — Running Ultra-Lightweight Vector Logos */}
-          <CourierPartnersMarquee />
+          <CourierPartnersMarquee paused={paused} />
         </div>
 
         {/* Bottom Copyright */}
@@ -425,8 +428,14 @@ export const Footer: React.FC<FooterProps> = ({
                   className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-slate-950 to-transparent z-10"
                   aria-hidden="true"
                 />
-                <div className="animate-payment-badges-marquee items-center h-full">
-                  {[0, 1].map((copyIdx) => (
+                <div
+                  className={
+                    paused
+                      ? 'flex items-center h-full'
+                      : 'animate-payment-badges-marquee items-center h-full'
+                  }
+                >
+                  {(paused ? [0] : [0, 1]).map((copyIdx) => (
                     <div
                       key={copyIdx}
                       className="flex items-center gap-1.5 pr-1.5 shrink-0"

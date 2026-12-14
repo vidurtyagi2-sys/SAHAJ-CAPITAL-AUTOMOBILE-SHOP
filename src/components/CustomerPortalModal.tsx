@@ -310,8 +310,9 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
                             alt={item.name}
                             loading="lazy"
                             decoding="async"
+                            draggable={false}
                             onError={handleImageErrorFallback}
-                            className="w-10 h-10 object-contain rounded bg-white p-1 shrink-0 border border-slate-200"
+                            className="w-10 h-10 object-contain rounded bg-white p-1 shrink-0 border border-slate-200 select-none"
                             referrerPolicy="no-referrer"
                           />
                           <div className="min-w-0 flex-1 text-xs">

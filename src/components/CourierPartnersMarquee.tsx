@@ -218,7 +218,13 @@ const COURIER_PARTNERS: CourierPartner[] = [
   },
 ];
 
-export const CourierPartnersMarquee: React.FC = () => {
+interface CourierPartnersMarqueeProps {
+  paused?: boolean;
+}
+
+export const CourierPartnersMarquee: React.FC<CourierPartnersMarqueeProps> = ({
+  paused = false,
+}) => {
   return (
     <div
       aria-label="Our Courier Partners"
@@ -245,8 +251,14 @@ export const CourierPartnersMarquee: React.FC = () => {
           aria-hidden="true"
         />
 
-        <div className="animate-courier-partners-marquee items-center py-1">
-          {[0, 1].map((copyIdx) => (
+        <div
+          className={
+            paused
+              ? 'flex items-center py-1'
+              : 'animate-courier-partners-marquee items-center py-1'
+          }
+        >
+          {(paused ? [0] : [0, 1]).map((copyIdx) => (
             <div
               key={copyIdx}
               className="flex items-center gap-2.5 sm:gap-3 pr-2.5 sm:pr-3 shrink-0"

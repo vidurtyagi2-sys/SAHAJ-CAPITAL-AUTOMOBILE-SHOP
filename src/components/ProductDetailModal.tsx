@@ -140,9 +140,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <img
                     src={currentImage}
                     alt={`${product.name} - View ${safeIndex + 1}`}
+                    loading="lazy"
                     decoding="async"
+                    draggable={false}
                     onError={() => setMainImgError(true)}
-                    className="w-full h-full object-contain transition-all duration-300"
+                    className="w-full h-full object-contain transition-all duration-300 select-none"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
@@ -199,8 +201,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         alt={`Thumbnail ${idx + 1}`}
                         loading="lazy"
                         decoding="async"
+                        draggable={false}
                         onError={handleImageErrorFallback}
-                        className="w-full h-full object-contain"
+                        className="w-full h-full object-contain select-none"
                         referrerPolicy="no-referrer"
                       />
                       <span className="absolute bottom-0.5 right-0.5 bg-slate-900/80 text-[8px] text-white px-1 rounded font-mono font-bold">

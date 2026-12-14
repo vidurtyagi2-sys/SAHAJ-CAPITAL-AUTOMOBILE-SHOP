@@ -32,8 +32,9 @@ const TeamMemberCard: React.FC<{ member: TeamMember }> = ({ member }) => {
               referrerPolicy="no-referrer"
               loading="lazy"
               decoding="async"
+              draggable={false}
               onError={() => setImgError(true)}
-              className="w-20 h-20 rounded-2xl object-cover border border-slate-200 shrink-0 bg-slate-100"
+              className="w-20 h-20 rounded-2xl object-cover border border-slate-200 shrink-0 bg-slate-100 select-none"
             />
           ) : (
             <div

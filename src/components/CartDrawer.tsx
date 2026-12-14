@@ -366,8 +366,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       alt={item.part.name}
                       loading="lazy"
                       decoding="async"
+                      draggable={false}
                       onError={handleImageErrorFallback}
-                      className="w-full h-full object-contain"
+                      className="w-full h-full object-contain select-none"
                       referrerPolicy="no-referrer"
                     />
                   </div>

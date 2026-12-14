@@ -30,6 +30,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         <img
           src={resolvePublicAssetUrl('assets/aistudio/logo-transparent-png_2e6cd935.png')}
           alt="Sahaj Capital Automobile Logo"
+          decoding="async"
+          draggable={false}
           onError={() => setImgError(true)}
           className={`${currentSize.img} object-contain select-none shrink-0`}
         />

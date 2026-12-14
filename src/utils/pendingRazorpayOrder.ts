@@ -291,6 +291,13 @@ export function setRazorpayCheckoutPaused(paused: boolean): void {
     document.body.classList.toggle('rzp-checkout-active', paused);
     if (paused) {
       clearBeforeUnloadHandlers();
+      document.querySelectorAll('video').forEach((video) => {
+        try {
+          video.pause();
+        } catch {
+          // ignore
+        }
+      });
     } else {
       unlockMobileScrollAfterRazorpay();
     }

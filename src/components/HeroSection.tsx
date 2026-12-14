@@ -136,7 +136,8 @@ export const HeroSection: React.FC = () => {
           alt="Motorcycle spare parts workshop"
           loading="lazy"
           decoding="async"
-          className="w-full h-full object-cover object-center opacity-15 contrast-125"
+          draggable={false}
+          className="w-full h-full object-cover object-center opacity-15 contrast-125 select-none"
           referrerPolicy="no-referrer"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-white via-white/80 to-transparent" />
