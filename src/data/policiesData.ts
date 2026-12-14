@@ -38,7 +38,7 @@ export const BUSINESS_DETAILS = {
   whatsappDigits: '919548984717',
   primaryEmail: 'sahajcapitalautomobile@zohomail.in',
   supportEmail: 'sahajcapitalautomobileindia@gmail.com',
-  website: 'https://vidurtyagi2-sys.github.io/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/',
+  website: 'https://sahajcapitalautomobile.com/',
   businessHours: 'Monday to Saturday, 9:30 AM – 7:30 PM IST (Closed on Sundays & Public Holidays)',
   effectiveDate: '18 October 2026',
 } as const;

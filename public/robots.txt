@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://vidurtyagi2-sys.github.io/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/sitemap.xml
+Sitemap: https://sahajcapitalautomobile.com/sitemap.xml
