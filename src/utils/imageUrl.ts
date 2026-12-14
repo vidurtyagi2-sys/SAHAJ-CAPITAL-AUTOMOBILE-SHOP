@@ -1,23 +1,24 @@
 import type React from 'react';
 
+const LEGACY_SUBPATH_RE = /^\/?SAHAJ-CAPITAL-AUTOMOBILE-SHOP(?=\/|$)/i;
+
 /**
  * Resolves any local public asset path (e.g. "assets/aistudio/logo.png" or
- * "/assets/aistudio/logo.png") via Vite's `import.meta.env.BASE_URL` so images
- * and media work reliably both at "/" and on GitHub Pages subpaths like
- * "/SAHAJ-CAPITAL-AUTOMOBILE-SHOP/".
+ * "/assets/aistudio/logo.png") cleanly from the custom domain root "/"
+ * and strips any legacy repository subpath prefix from cached/database records.
  */
 export function resolvePublicAssetUrl(path: string): string {
   if (!path) return '';
-  if (/^(https?:|data:|blob:)/i.test(path)) return path;
+  if (/^(data:|blob:)/i.test(path)) return path;
+
+  if (/^https?:\/\//i.test(path)) {
+    return path.replace(/\/SAHAJ-CAPITAL-AUTOMOBILE-SHOP(?=\/)/i, '');
+  }
 
   const baseRaw = import.meta.env.BASE_URL || '/';
   const baseWithSlash = baseRaw.endsWith('/') ? baseRaw : `${baseRaw}/`;
-  const baseTrimmed = baseWithSlash.replace(/\/+$/, '');
-  const cleanRel = path.replace(/^\/+/, '');
-
-  if (baseTrimmed && (`/${cleanRel}` === baseTrimmed || `/${cleanRel}`.startsWith(`${baseTrimmed}/`))) {
-    return `/${cleanRel}`;
-  }
+  const strippedLegacy = path.trim().replace(LEGACY_SUBPATH_RE, '');
+  const cleanRel = strippedLegacy.replace(/^\/+/, '');
 
   return `${baseWithSlash}${cleanRel}`;
 }
@@ -32,6 +33,14 @@ const LEGACY_LOCAL_ASSET_MAP: Record<string, string> = {
   '/src/assets/images/product_engine_cylinder_piston_1792011136649.jpg': ENGINE_PISTON_WEBP,
   '/src/assets/images/product_drive_chain_sprocket_1792011136474.jpg': DRIVE_CHAIN_WEBP,
   '/src/assets/images/hero_motorcycle_workshop_1792011134944.jpg': WORKSHOP_HERO_WEBP,
+  '/brake_rotor.webp': DISC_BRAKE_WEBP,
+  'brake_rotor.webp': DISC_BRAKE_WEBP,
+  '/engine_piston.webp': ENGINE_PISTON_WEBP,
+  'engine_piston.webp': ENGINE_PISTON_WEBP,
+  '/drive_chain.webp': DRIVE_CHAIN_WEBP,
+  'drive_chain.webp': DRIVE_CHAIN_WEBP,
+  '/workshop.webp': WORKSHOP_HERO_WEBP,
+  'workshop.webp': WORKSHOP_HERO_WEBP,
 };
 
 export const DEFAULT_PART_IMAGE = DISC_BRAKE_WEBP;
@@ -42,7 +51,7 @@ export const DEFAULT_PART_IMAGE = DISC_BRAKE_WEBP;
  * - Compressed WebP / AVIF / PNG / JPEG URLs (Cloudinary, ImgBB i.ibb.co, Amazon, Flipkart, IndiaMART)
  * - Cloudinary auto-optimization (`f_auto,q_auto`) preserved cleanly
  * - Data URLs (data:image/...) copied via "Copy image address"
- * - Local paths (/src/assets/..., assets/..., /assets/...) mapped via import.meta.env.BASE_URL
+ * - Local paths (/src/assets/..., assets/..., /assets/...) resolved cleanly from root "/"
  * - Google Images redirect links (google.com/imgres?imgurl=...)
  * - Google Drive share links (drive.google.com/file/d/... or open?id=...)
  * - Dropbox share links (?dl=0 -> ?raw=1)
@@ -54,12 +63,17 @@ export function normalizeImageUrl(rawUrl: string | undefined | null): string {
   let url = rawUrl.trim().replace(/^["']+|["']+$/g, '').trim();
   if (!url) return '';
 
-  // Map legacy /src/assets/images/... paths stored in Firestore or initial data to BASE_URL-aware WebP assets
+  // Strip any legacy repository subpath prefix so custom domain root "/" loads cleanly
+  if (LEGACY_SUBPATH_RE.test(url)) {
+    url = url.replace(LEGACY_SUBPATH_RE, '') || '/';
+  }
+
+  // Map legacy /src/assets/images/... or short filename aliases to root WebP assets
   if (LEGACY_LOCAL_ASSET_MAP[url]) {
     return LEGACY_LOCAL_ASSET_MAP[url];
   }
 
-  // Allow safe local asset paths (resolved against BASE_URL for GitHub Pages subpath hosting)
+  // Allow safe local asset paths resolved against root "/"
   if ((url.startsWith('/') && !url.startsWith('//')) || url.startsWith('assets/')) {
     return resolvePublicAssetUrl(url);
   }

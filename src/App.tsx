@@ -26,12 +26,16 @@ import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { LiveVisitorsProvider } from './context/LiveVisitorsContext';
 import { SparePart, Order } from './types';
 import { PolicyTab } from './data/policiesData';
-import { ShoppingBag, ArrowUp, ArrowLeft } from 'lucide-react';
+import { ShoppingBag, ArrowUp, ArrowLeft, Clock, X as CloseIcon } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
 import {
   buildRecoveredOrderLookup,
+  clearActiveOrderId,
   clearPendingRazorpayCheckout,
+  disableBeforeUnloadOnMobile,
   extractRazorpayPaymentIdFromUrl,
+  getActiveOrderId,
+  getActiveOrderSnapshot,
   getCompletedOrderIdForPayment,
   loadPendingRazorpayCheckout,
   setRazorpayCheckoutPaused,
@@ -53,8 +57,10 @@ function StorefrontApp() {
     adminMode,
     setAdminMode,
     cart,
+    clearCart,
     orders,
-    placeOrder,
+    confirmDraftOrderPayment,
+    fetchOrderById,
     settings,
     currentUser,
     firebaseState,
@@ -66,12 +72,20 @@ function StorefrontApp() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isRazorpayActive, setIsRazorpayActive] = useState(false);
   const [recoveredOrder, setRecoveredOrder] = useState<Order | null>(null);
+  const [resumedDraftOrder, setResumedDraftOrder] = useState<Order | null>(null);
+  const [activeRecoveryBannerOrder, setActiveRecoveryBannerOrder] = useState<Order | null>(null);
   const ordersRef = useRef(orders);
   ordersRef.current = orders;
-  const placeOrderRef = useRef(placeOrder);
-  placeOrderRef.current = placeOrder;
+  const confirmDraftOrderPaymentRef = useRef(confirmDraftOrderPayment);
+  confirmDraftOrderPaymentRef.current = confirmDraftOrderPayment;
+  const fetchOrderByIdRef = useRef(fetchOrderById);
+  fetchOrderByIdRef.current = fetchOrderById;
+  const clearCartRef = useRef(clearCart);
+  clearCartRef.current = clearCart;
   const isRazorpayActiveRef = useRef(isRazorpayActive);
   isRazorpayActiveRef.current = isRazorpayActive;
+  const isCheckoutOpenRef = useRef(isCheckoutOpen);
+  isCheckoutOpenRef.current = isCheckoutOpen;
   const [isTrackOrderOpen, setIsTrackOrderOpen] = useState(false);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
   const [isCustomerAuthOpen, setIsCustomerAuthOpen] = useState(false);
@@ -111,15 +125,24 @@ function StorefrontApp() {
     e.preventDefault();
   };
 
-  // Silent check on app load AND focus/pageshow/visibility return for UPI, Card 3DS OTP, and Net Banking redirects
+  // Disable window.onbeforeunload automatically on mobile viewports (< 768px)
   useEffect(() => {
-    const checkReturnedPayment = (isInitialLoad: boolean) => {
+    disableBeforeUnloadOnMobile();
+  }, []);
+
+  // Step C: Mobile Tab Reload Recovery & Post-Redirect Payment Reconciliation
+  useEffect(() => {
+    let cancelled = false;
+
+    const checkReturnedPayment = async (isInitialLoad: boolean) => {
       if (isInitialLoad) {
+        disableBeforeUnloadOnMobile();
         setRazorpayCheckoutPaused(false);
       }
 
       const urlPaymentId = extractRazorpayPaymentIdFromUrl();
       const pending = loadPendingRazorpayCheckout();
+      const activeOrderId = getActiveOrderId();
 
       if (urlPaymentId) {
         stripRazorpayParamsFromUrl();
@@ -129,61 +152,96 @@ function StorefrontApp() {
         urlPaymentId ||
         (pending?.status === 'payment_captured' ? pending.razorpayPaymentId || '' : '');
 
+      // 1. If Razorpay returned a payment ID via URL redirect or captured state, immediately confirm & open success screen
       if (capturedPaymentId) {
         const completedId = getCompletedOrderIdForPayment(capturedPaymentId);
         const alreadySaved = buildRecoveredOrderLookup(
           ordersRef.current,
           capturedPaymentId,
-          completedId || pending?.savedOrderId || pending?.pendingOrderId || pending?.orderId
+          completedId || activeOrderId || pending?.savedOrderId || pending?.pendingOrderId || pending?.orderId
         );
 
         if (alreadySaved) {
+          clearActiveOrderId();
           clearPendingRazorpayCheckout();
-          setIsRazorpayActive(false);
-          setRazorpayCheckoutPaused(false);
-          setRecoveredOrder(alreadySaved);
-          setIsCheckoutOpen(true);
+          if (!cancelled) {
+            setActiveRecoveryBannerOrder(null);
+            setIsRazorpayActive(false);
+            setRazorpayCheckoutPaused(false);
+            setRecoveredOrder(alreadySaved);
+            setIsCheckoutOpen(true);
+          }
           return;
         }
 
         if (pending && pending.cart.length > 0) {
           const isPartial = pending.paymentMethod === 'Partial COD';
-          const savedOrder = placeOrderRef.current(
-            pending.customer,
-            pending.paymentMethod,
-            isPartial ? `RZP-ADV: ${capturedPaymentId}` : `RZP: ${capturedPaymentId}`,
-            pending.shippingFee,
-            pending.discount,
-            capturedPaymentId,
-            pending.cart,
-            pending.pendingOrderId || pending.orderId
-          );
-          clearPendingRazorpayCheckout();
-          setIsRazorpayActive(false);
-          setRazorpayCheckoutPaused(false);
-          setRecoveredOrder(savedOrder);
-          setIsCheckoutOpen(true);
+          const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
+            orderId: activeOrderId || pending.pendingOrderId || pending.orderId,
+            razorpayPaymentId: capturedPaymentId,
+            customer: pending.customer,
+            paymentMethod: pending.paymentMethod,
+            shippingFeeOverride: pending.shippingFee,
+            discountOverride: pending.discount,
+            cartOverride: pending.cart,
+            transactionRef: isPartial ? `RZP-ADV: ${capturedPaymentId}` : `RZP: ${capturedPaymentId}`,
+          });
+          if (!cancelled) {
+            setActiveRecoveryBannerOrder(null);
+            setIsRazorpayActive(false);
+            setRazorpayCheckoutPaused(false);
+            setRecoveredOrder(savedOrder);
+            setIsCheckoutOpen(true);
+          }
           return;
         }
       }
 
-      // On cold reload (not during an active checkout), silently clear stale abandoned pending records without any popup
-      if (isInitialLoad && pending && !isRazorpayActiveRef.current) {
-        const ageMs = Date.now() - (Number(pending.timestamp || pending.createdAt) || 0);
-        if (ageMs > 10_000) {
+      // 2. Step C: On mobile tab reload, if `sca_active_order_id` is still stored and checkout is not open,
+      // fetch that order from Firestore (with graceful fallback to local snapshot) so customer can resume or view status smoothly.
+      if (activeOrderId && !isRazorpayActiveRef.current && !isCheckoutOpenRef.current) {
+        const fetched = (await fetchOrderByIdRef.current(activeOrderId)) || getActiveOrderSnapshot();
+        if (cancelled) return;
+
+        if (fetched) {
+          const isAlreadyPaid =
+            fetched.status === 'Confirmed' ||
+            fetched.paymentStatus === 'paid' ||
+            fetched.paymentStatus === 'Paid' ||
+            fetched.paymentStatus === 'Partial Paid' ||
+            Boolean((fetched.razorpayPaymentId || fetched.razorpay_payment_id || '').trim());
+
+          if (isAlreadyPaid) {
+            clearActiveOrderId();
+            clearPendingRazorpayCheckout();
+            clearCartRef.current();
+            setActiveRecoveryBannerOrder(null);
+            setRecoveredOrder(fetched);
+            setIsCheckoutOpen(true);
+            return;
+          }
+
+          // Still Pending Payment -> show clean, dismissible recovery banner (no UTR popup)
+          setActiveRecoveryBannerOrder(fetched);
+          return;
+        }
+
+        // If no matching order exists anywhere, clean up stale key
+        if (isInitialLoad) {
+          clearActiveOrderId();
           clearPendingRazorpayCheckout();
         }
       }
     };
 
-    checkReturnedPayment(true);
+    void checkReturnedPayment(true);
 
     const handleReturnCheck = () => {
-      checkReturnedPayment(false);
+      void checkReturnedPayment(false);
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        checkReturnedPayment(false);
+        void checkReturnedPayment(false);
       }
     };
 
@@ -193,12 +251,13 @@ function StorefrontApp() {
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      cancelled = true;
       window.removeEventListener('focus', handleReturnCheck);
       window.removeEventListener('pageshow', handleReturnCheck);
       window.removeEventListener('hashchange', handleReturnCheck);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [firebaseState.authReady]);
 
   const handleNavigatePage = (page: StorePageView, sectionId?: string) => {
     if (adminMode) setAdminMode(false);
@@ -250,6 +309,65 @@ function StorefrontApp() {
         onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
         onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
       />
+
+      {/* Step C: Mobile Tab Reload Recovery Banner for Pending Payment Draft Orders */}
+      {activeRecoveryBannerOrder && !isCheckoutOpen && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-3">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+              <div className="min-w-0 text-xs sm:text-sm text-amber-950">
+                <span className="font-extrabold">Unfinished Order Detected:</span>{' '}
+                <span className="font-mono font-bold">{activeRecoveryBannerOrder.id}</span>
+                <span className="text-amber-800">
+                  {' '}
+                  (
+                  {activeRecoveryBannerOrder.paymentMethod === 'Partial COD'
+                    ? '₹150 Token Advance'
+                    : `₹${activeRecoveryBannerOrder.total.toLocaleString('en-IN')}`}
+                  ) — Resume checkout or check order status anytime.
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const draft = activeRecoveryBannerOrder;
+                  setActiveRecoveryBannerOrder(null);
+                  setResumedDraftOrder(draft);
+                  setIsCheckoutOpen(true);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                Resume Payment
+              </button>
+              <a
+                href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
+                  `Namaste Sahaj Capital Automobile, please check status for Order ID: ${activeRecoveryBannerOrder.id}`
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-bold transition-colors"
+              >
+                WhatsApp Support
+              </a>
+              <button
+                type="button"
+                aria-label="Dismiss order recovery notice"
+                onClick={() => {
+                  clearActiveOrderId();
+                  clearPendingRazorpayCheckout();
+                  setActiveRecoveryBannerOrder(null);
+                }}
+                className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-200/70 transition-colors cursor-pointer"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Content: Clean Storefront Home OR Dedicated Page View */}
       <main className="flex-1">
@@ -352,15 +470,18 @@ function StorefrontApp() {
         onClose={() => {
           setIsCheckoutOpen(false);
           setRecoveredOrder(null);
+          setResumedDraftOrder(null);
           setIsRazorpayActive(false);
         }}
         onOrderSuccess={() => {
-          // keep open on success screen
+          setActiveRecoveryBannerOrder(null);
         }}
         onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
         onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
         recoveredOrder={recoveredOrder}
         onClearRecoveredOrder={() => setRecoveredOrder(null)}
+        resumedDraftOrder={resumedDraftOrder}
+        onClearResumedDraftOrder={() => setResumedDraftOrder(null)}
         onRazorpayActiveChange={setIsRazorpayActive}
       />
 

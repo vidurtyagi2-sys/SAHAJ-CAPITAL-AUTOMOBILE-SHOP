@@ -6,6 +6,7 @@ import {
   handleFirestoreError,
   sanitizeWalkInSaleForFirestore,
 } from '../firebase';
+import { safeLocalGet, safeLocalSet } from './safeStorage';
 
 const WALKIN_STORAGE_KEY = 'sahaj_walkin_sales_v1';
 
@@ -19,7 +20,7 @@ export function sortWalkInSales(sales: WalkInSale[]): WalkInSale[] {
 
 export function loadInitialWalkInSales(): WalkInSale[] {
   try {
-    const raw = localStorage.getItem(WALKIN_STORAGE_KEY);
+    const raw = safeLocalGet(WALKIN_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -33,7 +34,7 @@ export function loadInitialWalkInSales(): WalkInSale[] {
 
 export function saveLocalWalkInSales(sales: WalkInSale[]): void {
   try {
-    localStorage.setItem(WALKIN_STORAGE_KEY, JSON.stringify(sales));
+    safeLocalSet(WALKIN_STORAGE_KEY, JSON.stringify(sales));
   } catch {
     // ignore quota errors
   }

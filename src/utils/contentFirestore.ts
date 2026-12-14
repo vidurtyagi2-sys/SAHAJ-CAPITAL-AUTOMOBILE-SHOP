@@ -8,13 +8,14 @@ import {
   sanitizeBlogPostForFirestore,
 } from '../firebase';
 import { INITIAL_TEAM_MEMBERS, INITIAL_BLOG_POSTS } from '../data/storeContent';
+import { safeLocalGet, safeLocalSet } from './safeStorage';
 
 const TEAM_STORAGE_KEY = 'sahaj_moto_team_v1';
 const BLOGS_STORAGE_KEY = 'sahaj_moto_blogs_v1';
 
 export function loadInitialTeamMembers(): TeamMember[] {
   try {
-    const raw = localStorage.getItem(TEAM_STORAGE_KEY);
+    const raw = safeLocalGet(TEAM_STORAGE_KEY);
     if (!raw) return INITIAL_TEAM_MEMBERS;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
@@ -28,7 +29,7 @@ export function loadInitialTeamMembers(): TeamMember[] {
 
 export function saveLocalTeamMembers(members: TeamMember[]): void {
   try {
-    localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(members));
+    safeLocalSet(TEAM_STORAGE_KEY, JSON.stringify(members));
   } catch {
     // ignore quota errors
   }
@@ -36,7 +37,7 @@ export function saveLocalTeamMembers(members: TeamMember[]): void {
 
 export function loadInitialBlogPosts(): BlogPost[] {
   try {
-    const raw = localStorage.getItem(BLOGS_STORAGE_KEY);
+    const raw = safeLocalGet(BLOGS_STORAGE_KEY);
     if (!raw) return INITIAL_BLOG_POSTS;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
@@ -50,7 +51,7 @@ export function loadInitialBlogPosts(): BlogPost[] {
 
 export function saveLocalBlogPosts(posts: BlogPost[]): void {
   try {
-    localStorage.setItem(BLOGS_STORAGE_KEY, JSON.stringify(posts));
+    safeLocalSet(BLOGS_STORAGE_KEY, JSON.stringify(posts));
   } catch {
     // ignore quota errors
   }

@@ -8,12 +8,15 @@ import {
   normalizePhoneToE164,
   formatPhoneForCheckoutInput,
 } from '../utils/orderWebhook';
-import { X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Copy, X } from 'lucide-react';
 import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
 import { CheckoutAddressStep, LocalPincodeCheckResult } from './checkout/CheckoutAddressStep';
 import { CheckoutPaymentStep } from './checkout/CheckoutPaymentStep';
 import { CheckoutSuccessView } from './checkout/CheckoutSuccessView';
+import { buildNewOrderRecord } from '../utils/storeHelpers';
 import {
+  clearActiveOrderId,
+  clearBeforeUnloadHandlers,
   clearPendingRazorpayCheckout,
   generateCheckoutOrderId,
   markPendingRazorpayCaptured,
@@ -57,6 +60,8 @@ interface CheckoutModalProps {
   onOpenCustomerAuth?: () => void;
   recoveredOrder?: Order | null;
   onClearRecoveredOrder?: () => void;
+  resumedDraftOrder?: Order | null;
+  onClearResumedDraftOrder?: () => void;
   onRazorpayActiveChange?: (active: boolean) => void;
 }
 
@@ -68,12 +73,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onOpenCustomerAuth,
   recoveredOrder = null,
   onClearRecoveredOrder,
+  resumedDraftOrder = null,
+  onClearResumedDraftOrder,
   onRazorpayActiveChange,
 }) => {
   const {
     cart,
     settings,
-    placeOrder,
+    createDraftOrder,
+    confirmDraftOrderPayment,
     selectedBike,
     currentUser,
     deliveryPincode,
@@ -90,6 +98,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const [step, setStep] = useState<'auth' | 'details' | 'payment' | 'success'>('details');
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+  const [paymentFallbackAlert, setPaymentFallbackAlert] = useState<{
+    paymentId: string;
+    orderId: string;
+    message: string;
+  } | null>(null);
+  const [copiedFallbackPid, setCopiedFallbackPid] = useState(false);
 
   // Customer shipping form state
   const [customer, setCustomer] = useState<ShippingAddress>({
@@ -131,8 +145,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const paymentHandledRef = useRef(false);
   const razorpayActiveRef = useRef(false);
   const wasOpenRef = useRef(false);
-  const placeOrderRef = useRef(placeOrder);
-  placeOrderRef.current = placeOrder;
+  const resumedDraftOrderIdRef = useRef<string | null>(null);
+  const createDraftOrderRef = useRef(createDraftOrder);
+  createDraftOrderRef.current = createDraftOrder;
+  const confirmDraftOrderPaymentRef = useRef(confirmDraftOrderPayment);
+  confirmDraftOrderPaymentRef.current = confirmDraftOrderPayment;
   const onOrderSuccessRef = useRef(onOrderSuccess);
   onOrderSuccessRef.current = onOrderSuccess;
   const activeCheckoutSnapshotRef = useRef<{
@@ -149,6 +166,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     razorpayActiveRef.current = active;
     setIsProcessing(active);
     if (active) {
+      clearBeforeUnloadHandlers();
       setRazorpayCheckoutPaused(true);
     } else {
       unlockMobileScrollAfterRazorpay();
@@ -245,9 +263,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (!isOpen) {
       wasOpenRef.current = false;
       activeCheckoutSnapshotRef.current = null;
+      resumedDraftOrderIdRef.current = null;
       pincodeAbortRef.current?.abort();
       lastFetchedPinRef.current = '';
       setPaymentBusy(false);
+      setPaymentFallbackAlert(null);
+      setCopiedFallbackPid(false);
       setStep('details');
       setCreatedOrder(null);
       return;
@@ -263,8 +284,39 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       wasOpenRef.current = true;
       setPaymentBusy(false);
       setPaymentError(null);
+      setPaymentFallbackAlert(null);
       setCreatedOrder(recoveredOrder);
       setStep('success');
+      return;
+    }
+
+    // If opened from Step C Mobile Tab Reload Recovery banner for a Pending Payment draft order
+    if (resumedDraftOrder) {
+      wasOpenRef.current = true;
+      resumedDraftOrderIdRef.current = resumedDraftOrder.id;
+      setPaymentBusy(false);
+      setPaymentError(null);
+      setPaymentFallbackAlert(null);
+      if (resumedDraftOrder.customer) {
+        setCustomer({
+          fullName: resumedDraftOrder.customer.fullName || '',
+          phone: resumedDraftOrder.customer.phone
+            ? formatPhoneForCheckoutInput(resumedDraftOrder.customer.phone)
+            : '+91 ',
+          email: resumedDraftOrder.customer.email || '',
+          street: resumedDraftOrder.customer.street || '',
+          city: resumedDraftOrder.customer.city || '',
+          state: resumedDraftOrder.customer.state || '',
+          pincode: resumedDraftOrder.customer.pincode || '',
+          bikeModel: resumedDraftOrder.customer.bikeModel || '',
+        });
+      }
+      setPaymentMethod(
+        resumedDraftOrder.paymentMethod === 'Partial COD' && enablePartialCod
+          ? 'Partial COD'
+          : 'razorpay'
+      );
+      setStep('payment');
       return;
     }
 
@@ -273,6 +325,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
     if (justOpened) {
       setPaymentError(null);
+      setPaymentFallbackAlert(null);
       setPaymentMethod(isTestOrderCart(cart) ? 'razorpay' : resolveEnabledMethod(preferredPaymentType));
     }
 
@@ -304,9 +357,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       }
       setStep((prevStep) => (prevStep === 'success' ? prevStep : 'auth'));
     }
-    // Intentionally only sync when modal opens, recoveredOrder changes, or logged-in user changes
+    // Intentionally only sync when modal opens, recoveredOrder/resumedDraftOrder changes, or logged-in user changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser, isOpen, recoveredOrder]);
+  }, [currentUser, isOpen, recoveredOrder, resumedDraftOrder]);
 
   // Mobile UPI app-switch safety guard: only unlock if the Razorpay DOM is completely gone long after returning from Paytm/GPay/PhonePe
   useEffect(() => {
@@ -368,11 +421,47 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   if (!isOpen) return null;
 
-  const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
-  const isTestCart = isTestOrderCart(cart);
-  const pincodeEstimate = estimateDeliveryByPincode(customer.pincode, cart);
+  // Support resumed draft orders cleanly even if mobile tab reload cleared the live cart
+  const effectiveCart =
+    cart.length > 0
+      ? cart
+      : resumedDraftOrder && Array.isArray(resumedDraftOrder.items) && resumedDraftOrder.items.length > 0
+        ? resumedDraftOrder.items.map((item) => ({
+            part: {
+              id: item.id,
+              name: item.name,
+              partNumber: item.partNumber,
+              category: 'Spare Parts',
+              brand: 'Sahaj OEM Genuine',
+              compatibleBikes: [],
+              isUniversal: true,
+              isTestProduct: item.price <= 1 && resumedDraftOrder.total <= 1,
+              price: item.price,
+              mrp: item.price,
+              stock: 99,
+              imageUrl: item.imageUrl || '',
+              images: item.imageUrl ? [item.imageUrl] : [],
+              description: '',
+              specs: {},
+              isGenuineOem: true,
+              rating: 5,
+              reviewCount: 1,
+              createdAt: resumedDraftOrder.date,
+            },
+            quantity: item.quantity,
+          }))
+        : [];
+
+  const subtotal = effectiveCart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
+  const isTestCart = isTestOrderCart(effectiveCart);
+  const freeShippingThreshold =
+    typeof settings.freeShippingAbove === 'number' && settings.freeShippingAbove > 0
+      ? settings.freeShippingAbove
+      : 1000;
+  const qualifiesFreeShipping = subtotal >= freeShippingThreshold;
+  const pincodeEstimate = estimateDeliveryByPincode(customer.pincode, effectiveCart);
   const shippingFee =
-    subtotal === 0 || isTestCart
+    subtotal === 0 || isTestCart || qualifiesFreeShipping
       ? 0
       : pincodeEstimate.valid
         ? pincodeEstimate.maxDeliveryCharge
@@ -462,54 +551,85 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       if (rzpVisible) return;
     }
     activeCheckoutSnapshotRef.current = null;
+    resumedDraftOrderIdRef.current = null;
     setPaymentBusy(false);
+    setPaymentFallbackAlert(null);
     if (recoveredOrder) {
       onClearRecoveredOrder?.();
+    }
+    if (resumedDraftOrder) {
+      onClearResumedDraftOrder?.();
     }
     onClose();
   };
 
-  const finalizePlacedOrder = (
-    method: Order['paymentMethod'],
-    transactionRef?: string,
-    razorpayPaymentId?: string,
-    snapshot?: {
-      orderId?: string;
-      customer: ShippingAddress;
-      cart: typeof cart;
-      shippingFee: number;
-      discount: number;
-    }
-  ) => {
-    const effectiveCustomer: ShippingAddress = snapshot?.customer || {
-      ...customer,
-      phone: normalizePhoneToE164(customer.phone) || customer.phone.trim(),
-    };
-    const effectiveShipping = snapshot ? snapshot.shippingFee : shippingFee;
-    const appliedDiscount = snapshot
-      ? snapshot.discount
-      : method === 'Partial COD' || method === 'cod'
-        ? 0
-        : activePrepaidDiscount;
-
-    const newOrder = placeOrderRef.current(
-      effectiveCustomer,
+  /**
+   * Step B: Immediately renders the lightweight Order Confirmation screen with Order ID
+   * & Payment ID, updates the pre-saved Firestore draft via `updateDoc` (with `setDoc`
+   * fallback), clears cart & `sca_active_order_id`, and dispatches EmailJS + SMS in background.
+   */
+  const finalizeConfirmedPayment = async (params: {
+    orderId: string;
+    paymentId: string;
+    method: 'Online (Razorpay)' | 'Partial COD';
+    isPartialCod: boolean;
+    customerSnapshot: ShippingAddress;
+    cartSnapshot: typeof effectiveCart;
+    shippingFeeSnapshot: number;
+    discountSnapshot: number;
+  }) => {
+    const {
+      orderId,
+      paymentId,
       method,
-      transactionRef,
-      effectiveShipping,
-      appliedDiscount,
-      razorpayPaymentId,
-      snapshot?.cart,
-      snapshot?.orderId
-    );
+      isPartialCod,
+      customerSnapshot,
+      cartSnapshot,
+      shippingFeeSnapshot,
+      discountSnapshot,
+    } = params;
+
+    const txRef = isPartialCod ? `RZP-ADV: ${paymentId}` : `RZP: ${paymentId}`;
+
+    // 1. Immediately display the lightweight confirmation screen BEFORE any async network awaits
+    const instantOrder = buildNewOrderRecord({
+      cart: cartSnapshot,
+      customer: customerSnapshot,
+      currentUser,
+      settings,
+      paymentMethod: method,
+      transactionRef: txRef,
+      shippingFeeOverride: shippingFeeSnapshot,
+      discountOverride: discountSnapshot,
+      razorpayPaymentId: paymentId,
+      orderIdOverride: orderId,
+      isDraft: false,
+    });
 
     activeCheckoutSnapshotRef.current = null;
+    resumedDraftOrderIdRef.current = null;
     setPaymentBusy(false);
     setPaymentError(null);
-    setCreatedOrder(newOrder);
+    setPaymentFallbackAlert(null);
+    setCreatedOrder(instantOrder);
     setStep('success');
+
+    // 2. Update Firestore orders/{orderId} via updateDoc, clear sca_active_order_id & cart, and fire EmailJS + SMS asynchronously
+    const { order: finalizedOrder } = await confirmDraftOrderPaymentRef.current({
+      orderId,
+      razorpayPaymentId: paymentId,
+      customer: customerSnapshot,
+      paymentMethod: method,
+      shippingFeeOverride: shippingFeeSnapshot,
+      discountOverride: discountSnapshot,
+      cartOverride: cartSnapshot,
+      transactionRef: txRef,
+    });
+
+    setCreatedOrder(finalizedOrder);
+    onClearResumedDraftOrder?.();
     try {
-      onOrderSuccessRef.current(newOrder);
+      onOrderSuccessRef.current(finalizedOrder);
     } catch (err) {
       console.warn('[Checkout] onOrderSuccess callback warning:', err);
     }
@@ -621,6 +741,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         },
         notes: {
           order_id: pendingOrderId,
+          order_doc_id: pendingOrderId,
           customer_phone: contactNumber,
         },
         prefill: {
@@ -654,11 +775,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           },
         },
         theme: { color: '#dc2626' },
-        handler: (response: RazorpayPaymentSuccessResponse) => {
+        handler: async (response: RazorpayPaymentSuccessResponse) => {
+          const paymentId = (response?.razorpay_payment_id || '').trim();
+          const snap = activeCheckoutSnapshotRef.current;
+          const finalOrderId = snap?.orderId || pendingOrderId;
           try {
             unlockMobileScrollAfterRazorpay();
             if (paymentHandledRef.current) return;
-            const paymentId = (response?.razorpay_payment_id || '').trim();
             if (!paymentId) {
               setPaymentBusy(false);
               setPaymentError(
@@ -667,31 +790,31 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               return;
             }
             paymentHandledRef.current = true;
-            const snap = activeCheckoutSnapshotRef.current;
-            const finalOrderId = snap?.orderId || pendingOrderId;
             const finalMethod = snap?.method || resolvedMethod;
             const finalIsPartial = snap ? snap.isPartialCod : isPartialCod;
 
             markPendingRazorpayCaptured(paymentId, finalOrderId);
 
-            finalizePlacedOrder(
-              finalMethod,
-              finalIsPartial ? `RZP-ADV: ${paymentId}` : `RZP: ${paymentId}`,
+            await finalizeConfirmedPayment({
+              orderId: finalOrderId,
               paymentId,
-              {
-                orderId: finalOrderId,
-                customer: snap?.customer || normalizedCustomerSnapshot,
-                cart: snap?.cart || cartSnapshot,
-                shippingFee: snap ? snap.shippingFee : shippingFeeSnapshot,
-                discount: snap ? snap.discount : appliedDiscountSnapshot,
-              }
-            );
+              method: finalMethod,
+              isPartialCod: finalIsPartial,
+              customerSnapshot: snap?.customer || normalizedCustomerSnapshot,
+              cartSnapshot: snap?.cart || cartSnapshot,
+              shippingFeeSnapshot: snap ? snap.shippingFee : shippingFeeSnapshot,
+              discountSnapshot: snap ? snap.discount : appliedDiscountSnapshot,
+            });
           } catch (err) {
             console.error('[RazorpayHandler] Error finalizing order:', err);
+            unlockMobileScrollAfterRazorpay();
             setPaymentBusy(false);
-            setPaymentError(
-              'Payment succeeded, but there was a brief browser hiccup. Please check My Account or contact support at 95489 84717.'
-            );
+            setPaymentFallbackAlert({
+              paymentId: paymentId || 'Captured (Check UPI App)',
+              orderId: finalOrderId,
+              message:
+                'Your payment succeeded, but your browser experienced a brief sync hiccup. Please save your Payment ID below or tap WhatsApp Support — your order is safe with us.',
+            });
           }
         },
         modal: {
@@ -705,6 +828,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               return;
             }
             activeCheckoutSnapshotRef.current = null;
+            clearActiveOrderId();
             clearPendingRazorpayCheckout();
             setPaymentBusy(false);
             setPaymentError(
@@ -729,9 +853,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         );
       });
 
+      // Immediately clear any active beforeunload handler right before calling rzp.open()
+      clearBeforeUnloadHandlers();
       rzp.open();
     } catch {
       activeCheckoutSnapshotRef.current = null;
+      clearActiveOrderId();
       clearPendingRazorpayCheckout();
       setPaymentBusy(false);
       setPaymentError(
@@ -740,9 +867,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   };
 
-  const handleExecutePayment = () => {
+  const handleExecutePayment = async () => {
     if (isProcessing) return;
     setPaymentError(null);
+    setPaymentFallbackAlert(null);
 
     const isPartialCod = paymentMethod === 'Partial COD';
     if (!razorpayKeyId) {
@@ -758,22 +886,42 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
 
     paymentHandledRef.current = false;
-    // Immediately disable beforeunload prompts & pause heavy background tasks BEFORE opening Razorpay
+    // Immediately disable beforeunload prompts & pause heavy background tasks BEFORE Step A & Razorpay
+    clearBeforeUnloadHandlers();
     setPaymentBusy(true);
 
     const contactNumber =
       normalizePhoneToE164(customer.phone) || customer.phone.replace(/\D/g, '').slice(-10);
-    const pendingOrderId = generateCheckoutOrderId();
+    const pendingOrderId = resumedDraftOrderIdRef.current || generateCheckoutOrderId();
     const normalizedCustomerSnapshot: ShippingAddress = {
       ...customer,
       phone: contactNumber || customer.phone.trim(),
     };
-    const cartSnapshot = cart.map((item) => ({ ...item }));
+    const cartSnapshot = effectiveCart.map((item) => ({ ...item }));
     const appliedDiscountSnapshot = isPartialCod ? 0 : activePrepaidDiscount;
     const shippingFeeSnapshot = shippingFee;
     const resolvedMethod: 'Online (Razorpay)' | 'Partial COD' = isPartialCod
       ? 'Partial COD'
       : 'Online (Razorpay)';
+
+    // Step A (Pre-Save Draft Order): Save sanitized 'Pending Payment' document to Firestore
+    // and persist `sca_active_order_id` in safeStorage BEFORE opening Razorpay.
+    // Capped at 2.2s so slow mobile networks never block Razorpay from opening.
+    try {
+      await Promise.race([
+        createDraftOrderRef.current({
+          orderId: pendingOrderId,
+          customer: normalizedCustomerSnapshot,
+          paymentMethod: resolvedMethod,
+          shippingFeeOverride: shippingFeeSnapshot,
+          discountOverride: appliedDiscountSnapshot,
+          cartOverride: cartSnapshot,
+        }),
+        new Promise((resolve) => window.setTimeout(resolve, 2200)),
+      ]);
+    } catch (draftErr) {
+      console.warn('[Checkout] Draft pre-save notice (continuing to Razorpay):', draftErr);
+    }
 
     const launchParams = {
       isPartialCod,
@@ -788,7 +936,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       resolvedMethod,
     };
 
-    // Prefer synchronous launch inside the tap gesture so Mobile Chrome allows Paytm/GPay/PhonePe UPI intents cleanly
     const existingRazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
     if (existingRazorpayCtor) {
       launchRazorpayCheckout(existingRazorpayCtor, launchParams);
@@ -796,17 +943,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
 
     // Fallback: load checkout.js on demand if preload has not finished yet
-    void loadRazorpayCheckoutScript().then((loaded) => {
-      const RazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
-      if (!loaded || !RazorpayCtor) {
-        setPaymentBusy(false);
-        setPaymentError(
-          'Could not load Razorpay Checkout. Please check your internet connection and try again.'
-        );
-        return;
-      }
-      launchRazorpayCheckout(RazorpayCtor, launchParams);
-    });
+    const loaded = await loadRazorpayCheckoutScript();
+    const RazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
+    if (!loaded || !RazorpayCtor) {
+      setPaymentBusy(false);
+      setPaymentError(
+        'Could not load Razorpay Checkout. Please check your internet connection and try again.'
+      );
+      return;
+    }
+    launchRazorpayCheckout(RazorpayCtor, launchParams);
   };
 
   const isRazorpayOverlayActive = isProcessing && step === 'payment';
@@ -851,6 +997,70 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
         {/* Scrollable Modal Body */}
         <div className="flex-1 overflow-y-auto overscroll-contain">
+          {/* Visible Fallback Alert Banner if an unexpected error ever occurs inside Razorpay handler */}
+          {paymentFallbackAlert && (
+            <div className="m-4 p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-2.5 allow-text-select">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-sm font-extrabold">Payment Captured — Save Your Payment ID</p>
+                  <p className="text-xs text-amber-900 leading-relaxed">{paymentFallbackAlert.message}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-white/90 border border-amber-200 rounded-lg p-2.5">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-500 block">Order ID</span>
+                  <span className="font-mono font-extrabold text-slate-900">{paymentFallbackAlert.orderId}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Razorpay Payment ID</span>
+                    <span className="font-mono font-extrabold text-emerald-700 break-all">
+                      {paymentFallbackAlert.paymentId}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        navigator.clipboard?.writeText(paymentFallbackAlert.paymentId);
+                        setCopiedFallbackPid(true);
+                        window.setTimeout(() => setCopiedFallbackPid(false), 2000);
+                      } catch {
+                        // ignore clipboard errors
+                      }
+                    }}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-red-600 transition-colors cursor-pointer"
+                  >
+                    {copiedFallbackPid ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <a
+                  href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
+                    `Namaste Sahaj Capital Automobile, my payment succeeded.\nOrder ID: ${paymentFallbackAlert.orderId}\nPayment ID: ${paymentFallbackAlert.paymentId}`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                >
+                  Share on WhatsApp (95489 84717)
+                </a>
+              </div>
+            </div>
+          )}
+
           {/* STEP 0: CUSTOMER LOGIN / GUEST MOBILE CHECKOUT */}
           {step === 'auth' && (
             <CheckoutAuthStep
@@ -867,7 +1077,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           {step === 'details' && (
             <CheckoutAddressStep
               currentUser={currentUser}
-              cart={cart}
+              cart={effectiveCart}
               customer={customer}
               setCustomer={setCustomer}
               formErrors={formErrors}

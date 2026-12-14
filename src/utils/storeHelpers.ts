@@ -30,9 +30,11 @@ import {
   handleFirestoreError,
   sanitizeProductForFirestore,
   sanitizeOrderForFirestore,
+  buildOrderPaymentConfirmUpdate,
   sanitizeSettingsForFirestore,
   sanitizeFshipSecretsForFirestore,
 } from '../firebase';
+import { safeLocalGet, safeLocalRemove, safeLocalSet } from './safeStorage';
 
 export const DEMO_SEED_PRODUCT_IDS = new Set([
   'part-01',
@@ -63,7 +65,7 @@ export interface OrderDocMeta {
 
 export function safeReadLocalJson<T>(key: string, fallback: T): T {
   try {
-    const saved = localStorage.getItem(key);
+    const saved = safeLocalGet(key);
     if (saved) return JSON.parse(saved) as T;
   } catch {
     // ignore storage/parse failures
@@ -73,7 +75,7 @@ export function safeReadLocalJson<T>(key: string, fallback: T): T {
 
 export function readPendingLocalProducts(): PendingLocalProducts {
   try {
-    const raw = localStorage.getItem(PENDING_PRODUCTS_STORAGE_KEY);
+    const raw = safeLocalGet(PENDING_PRODUCTS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
@@ -89,7 +91,7 @@ export function readPendingLocalProducts(): PendingLocalProducts {
 
 export function writePendingLocalProducts(pending: PendingLocalProducts): void {
   try {
-    localStorage.setItem(PENDING_PRODUCTS_STORAGE_KEY, JSON.stringify(pending));
+    safeLocalSet(PENDING_PRODUCTS_STORAGE_KEY, JSON.stringify(pending));
   } catch {
     // ignore
   }
@@ -97,7 +99,7 @@ export function writePendingLocalProducts(pending: PendingLocalProducts): void {
 
 export function readPendingLocalCategories(): string[] {
   try {
-    const raw = localStorage.getItem(PENDING_CATEGORIES_STORAGE_KEY);
+    const raw = safeLocalGet(PENDING_CATEGORIES_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed.map((c) => String(c).trim()).filter(Boolean);
@@ -110,7 +112,7 @@ export function readPendingLocalCategories(): string[] {
 
 export function writePendingLocalCategories(cats: string[]): void {
   try {
-    localStorage.setItem(PENDING_CATEGORIES_STORAGE_KEY, JSON.stringify(cats));
+    safeLocalSet(PENDING_CATEGORIES_STORAGE_KEY, JSON.stringify(cats));
   } catch {
     // ignore
   }
@@ -118,7 +120,7 @@ export function writePendingLocalCategories(cats: string[]): void {
 
 export function readPendingLocalOrders(): Record<string, Order> {
   try {
-    const raw = localStorage.getItem(PENDING_ORDERS_STORAGE_KEY);
+    const raw = safeLocalGet(PENDING_ORDERS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') return parsed as Record<string, Order>;
@@ -131,7 +133,7 @@ export function readPendingLocalOrders(): Record<string, Order> {
 
 export function writePendingLocalOrders(pending: Record<string, Order>): void {
   try {
-    localStorage.setItem(PENDING_ORDERS_STORAGE_KEY, JSON.stringify(pending));
+    safeLocalSet(PENDING_ORDERS_STORAGE_KEY, JSON.stringify(pending));
   } catch {
     // ignore
   }
@@ -146,7 +148,7 @@ export function countPendingLocalChanges(): number {
 
 export function loadInitialProducts(): SparePart[] {
   try {
-    const saved = localStorage.getItem('sahaj_moto_products');
+    const saved = safeLocalGet('sahaj_moto_products');
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
@@ -166,7 +168,7 @@ export function loadInitialProducts(): SparePart[] {
 
 export function loadInitialSettings(): StoreSettings {
   try {
-    const saved = localStorage.getItem('sahaj_moto_settings');
+    const saved = safeLocalGet('sahaj_moto_settings');
     if (saved) {
       const parsed = JSON.parse(saved);
       const isOldStore = !parsed.storeName || parsed.storeName.toLowerCase().includes('tyagi');
@@ -236,7 +238,7 @@ const FSHIP_SIGNATURE_STORAGE_KEY = 'sahaj_fship_admin_signature_v1';
 
 export function loadLocalFshipSignature(): string {
   try {
-    return (localStorage.getItem(FSHIP_SIGNATURE_STORAGE_KEY) || '').trim();
+    return (safeLocalGet(FSHIP_SIGNATURE_STORAGE_KEY) || '').trim();
   } catch {
     return '';
   }
@@ -246,9 +248,9 @@ export function saveLocalFshipSignature(signature: string): void {
   try {
     const clean = signature.trim();
     if (clean) {
-      localStorage.setItem(FSHIP_SIGNATURE_STORAGE_KEY, clean);
+      safeLocalSet(FSHIP_SIGNATURE_STORAGE_KEY, clean);
     } else {
-      localStorage.removeItem(FSHIP_SIGNATURE_STORAGE_KEY);
+      safeLocalRemove(FSHIP_SIGNATURE_STORAGE_KEY);
     }
   } catch {
     // ignore
@@ -257,7 +259,7 @@ export function saveLocalFshipSignature(signature: string): void {
 
 export function loadInitialSelectedBike(): SelectedBike | null {
   try {
-    const saved = localStorage.getItem('sahaj_selected_bike');
+    const saved = safeLocalGet('sahaj_selected_bike');
     if (saved) {
       const parsed = JSON.parse(saved);
       if (
@@ -278,7 +280,7 @@ export function loadInitialSelectedBike(): SelectedBike | null {
 
 export function loadInitialCategories(): string[] {
   try {
-    const saved = localStorage.getItem('sahaj_moto_categories');
+    const saved = safeLocalGet('sahaj_moto_categories');
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -373,6 +375,12 @@ export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>
 }
 
 export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>): Order {
+  const resolvedRzpId = d.razorpayPaymentId
+    ? String(d.razorpayPaymentId)
+    : d.razorpay_payment_id
+      ? String(d.razorpay_payment_id)
+      : undefined;
+
   return {
     id: docId,
     date: String(d.date || timestampToIso(d.createdAt)),
@@ -393,12 +401,15 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
     codBalanceDue: typeof d.codBalanceDue === 'number' ? d.codBalanceDue : undefined,
     refundDueIfAny: typeof d.refundDueIfAny === 'number' ? d.refundDueIfAny : undefined,
     orderStatus: d.orderStatus as Order['orderStatus'],
+    status: typeof d.status === 'string' ? (d.status as Order['status']) : undefined,
     trackingNumber: d.trackingNumber ? String(d.trackingNumber) : undefined,
     courierName: d.courierName ? String(d.courierName) : undefined,
     fshipOrderId: d.fshipOrderId ? String(d.fshipOrderId) : undefined,
     pickupRegistered: typeof d.pickupRegistered === 'boolean' ? d.pickupRegistered : undefined,
     transactionRef: d.transactionRef ? String(d.transactionRef) : undefined,
-    razorpayPaymentId: d.razorpayPaymentId ? String(d.razorpayPaymentId) : undefined,
+    razorpayPaymentId: resolvedRzpId,
+    razorpay_payment_id: resolvedRzpId,
+    paidAt: d.paidAt ? timestampToIso(d.paidAt) : undefined,
     gstBillingAddress: d.gstBillingAddress ? String(d.gstBillingAddress) : undefined,
     pickupAddress: d.pickupAddress ? String(d.pickupAddress) : undefined,
     rtoAddress: d.rtoAddress ? String(d.rtoAddress) : undefined,
@@ -486,6 +497,7 @@ export function buildNewOrderRecord(params: {
   discountOverride?: number;
   razorpayPaymentId?: string;
   orderIdOverride?: string;
+  isDraft?: boolean;
 }): Order {
   const {
     cart,
@@ -498,18 +510,25 @@ export function buildNewOrderRecord(params: {
     discountOverride,
     razorpayPaymentId,
     orderIdOverride,
+    isDraft = false,
   } = params;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
   const hasTestProduct = cart.some((item) => Boolean(item.part?.isTestProduct));
+  const freeShippingThreshold =
+    typeof settings.freeShippingAbove === 'number' && settings.freeShippingAbove > 0
+      ? settings.freeShippingAbove
+      : 1000;
+  const qualifiesFreeShipping = subtotal >= freeShippingThreshold;
   const pinEstimate = estimateDeliveryByPincode(customer.pincode, cart);
-  const shippingFee = hasTestProduct
-    ? 0
-    : typeof shippingFeeOverride === 'number' && shippingFeeOverride >= 0
-      ? shippingFeeOverride
-      : pinEstimate.valid
-        ? pinEstimate.maxDeliveryCharge
-        : settings.standardShippingFee;
+  const shippingFee =
+    subtotal === 0 || hasTestProduct || qualifiesFreeShipping
+      ? 0
+      : typeof shippingFeeOverride === 'number' && shippingFeeOverride >= 0
+        ? shippingFeeOverride
+        : pinEstimate.valid
+          ? pinEstimate.maxDeliveryCharge
+          : settings.standardShippingFee;
 
   const isPartialCod = paymentMethod === 'Partial COD';
   const isPrepaid = paymentMethod !== 'cod' && !isPartialCod;
@@ -547,15 +566,30 @@ export function buildNewOrderRecord(params: {
       ? 0
       : total;
   const refundDueIfAny = isPartialCod ? Math.max(0, PARTIAL_COD_TOKEN_ADVANCE - total) : 0;
-  const resolvedPaymentStatus: Order['paymentStatus'] = isPartialCod
-    ? codBalanceDue === 0
-      ? 'Paid'
-      : 'Partial Paid'
-    : paymentMethod === 'cod'
-      ? 'pending'
-      : paymentMethod === 'Online (Razorpay)'
-        ? 'Paid'
+
+  const cleanRzpPid = razorpayPaymentId?.trim() || '';
+  const isPaidNow = !isDraft && (Boolean(cleanRzpPid) || paymentMethod !== 'cod');
+  const resolvedPaymentStatus: Order['paymentStatus'] = isDraft
+    ? 'pending'
+    : isPartialCod
+      ? codBalanceDue === 0
+        ? 'paid'
+        : 'Partial Paid'
+      : paymentMethod === 'cod'
+        ? 'pending'
         : 'paid';
+
+  const resolvedOrderStatus: Order['orderStatus'] = isDraft
+    ? 'pending'
+    : cleanRzpPid
+      ? 'confirmed'
+      : 'pending';
+
+  const resolvedStatus: NonNullable<Order['status']> = isDraft
+    ? 'Pending Payment'
+    : cleanRzpPid
+      ? 'Confirmed'
+      : 'Pending Payment';
 
   const formattedDate = new Date().toLocaleString('en-IN', {
     day: '2-digit',
@@ -611,32 +645,41 @@ export function buildNewOrderRecord(params: {
     advancePaid,
     codBalanceDue,
     refundDueIfAny,
-    orderStatus: 'pending',
-    transactionRef:
-      transactionRef ||
-      (razorpayPaymentId
-        ? `${isPartialCod ? 'RZP-ADV' : 'RZP'}: ${razorpayPaymentId}`
-        : paymentMethod === 'upi'
-          ? `UPI/${Date.now().toString().slice(-8)}`
-          : undefined),
-    razorpayPaymentId: razorpayPaymentId?.trim() || undefined,
+    orderStatus: resolvedOrderStatus,
+    status: resolvedStatus,
+    transactionRef: isDraft
+      ? ''
+      : transactionRef ||
+        (cleanRzpPid
+          ? `${isPartialCod ? 'RZP-ADV' : 'RZP'}: ${cleanRzpPid}`
+          : paymentMethod === 'upi'
+            ? `UPI/${Date.now().toString().slice(-8)}`
+            : ''),
+    razorpayPaymentId: isDraft ? '' : cleanRzpPid || undefined,
+    razorpay_payment_id: isDraft ? '' : cleanRzpPid || undefined,
+    paidAt: isPaidNow && cleanRzpPid ? new Date().toISOString() : undefined,
     gstBillingAddress,
     pickupAddress,
     rtoAddress,
     statusHistory: [
       {
         status: 'pending',
-        title: 'New Order Received',
+        title: isDraft ? 'Awaiting Payment' : 'New Order Received',
         timestamp: formattedDate,
-        description: 'Your order has been received by Sahaj Capital Automobile and awaits confirmation.',
+        description: isDraft
+          ? 'Draft order created. Waiting for Razorpay payment confirmation.'
+          : 'Your order has been received by Sahaj Capital Automobile.',
         done: true,
       },
       {
         status: 'confirmed',
         title: 'Order Confirmed',
-        timestamp: 'Pending confirmation',
-        description: 'Store admin will confirm and pack your genuine spare parts.',
-        done: false,
+        timestamp: isPaidNow && cleanRzpPid ? formattedDate : 'Pending confirmation',
+        description:
+          isPaidNow && cleanRzpPid
+            ? `Payment verified (${cleanRzpPid}). Preparing your genuine spare parts for dispatch.`
+            : 'Store admin will confirm and pack your genuine spare parts.',
+        done: Boolean(isPaidNow && cleanRzpPid),
       },
       {
         status: 'shipped',
@@ -747,6 +790,130 @@ export async function deleteProductDoc(
   }
 }
 
+function resolveOrderOwnerUid(
+  order: Order,
+  firebaseUser: User | null,
+  existingMeta?: OrderDocMeta
+): string {
+  const isVerifiedAuth = Boolean(firebaseUser && firebaseUser.emailVerified);
+  if (isVerifiedAuth) {
+    return existingMeta?.customerUid || firebaseUser!.uid;
+  }
+  const rawGuestSeed = String(order.customerId || order.id || Date.now())
+    .replace(/^guest-?/i, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+  return `guest-${(rawGuestSeed || 'order').slice(0, 64)}`;
+}
+
+/**
+ * Step A (Pre-Save Draft Order): Saves a sanitized `Pending Payment` document
+ * to Firestore `orders/{order.id}` BEFORE opening Razorpay so mobile tab reloads
+ * never lose the customer's checkout record.
+ */
+export async function createDraftOrderDoc(
+  order: Order,
+  options: {
+    firebaseUser: User | null;
+    orderMetaMap: Map<string, OrderDocMeta>;
+  }
+): Promise<{ synced: boolean }> {
+  const { firebaseUser, orderMetaMap } = options;
+  const path = `orders/${order.id}`;
+  try {
+    const ownerUid = resolveOrderOwnerUid(order, firebaseUser, orderMetaMap.get(order.id));
+    const draftOrder: Order = {
+      ...order,
+      status: 'Pending Payment',
+      orderStatus: 'pending',
+      paymentStatus: 'pending',
+      razorpayPaymentId: '',
+      razorpay_payment_id: '',
+      transactionRef: '',
+    };
+    const createPayload = sanitizeOrderForFirestore(draftOrder, ownerUid, 'create');
+    await setDoc(doc(db, 'orders', order.id), createPayload);
+    orderMetaMap.set(order.id, {
+      createdAt: Timestamp.now(),
+      customerUid: ownerUid,
+    });
+    return { synced: true };
+  } catch (error) {
+    console.warn(`[Firestore] Pre-save draft ${path} deferred (will save on payment):`, error);
+    return { synced: false };
+  }
+}
+
+/**
+ * Step B (Confirm Draft Order on Payment): Updates the existing `orders/{order.id}`
+ * draft document via `updateDoc` to `status: 'Confirmed'`, `paymentStatus: 'paid'`
+ * (or `'Partial Paid'`), `razorpay_payment_id`, and `paidAt: serverTimestamp()`.
+ * Automatically falls back to `setDoc` if the Step A draft doc was never written.
+ */
+export async function confirmDraftOrderDoc(
+  confirmedOrder: Order,
+  options: {
+    razorpayPaymentId: string;
+    firebaseUser: User | null;
+    orderMetaMap: Map<string, OrderDocMeta>;
+  }
+): Promise<{ synced: boolean; queuedLocally: boolean }> {
+  const { razorpayPaymentId, firebaseUser, orderMetaMap } = options;
+  const cleanPid = razorpayPaymentId.trim();
+  const path = `orders/${confirmedOrder.id}`;
+  const isPartialCod = confirmedOrder.paymentMethod === 'Partial COD';
+
+  try {
+    const updatePayload = buildOrderPaymentConfirmUpdate({
+      razorpayPaymentId: cleanPid,
+      isPartialCod,
+      codBalanceDue: confirmedOrder.codBalanceDue,
+      statusHistory: confirmedOrder.statusHistory,
+    });
+    await updateDoc(doc(db, 'orders', confirmedOrder.id), updatePayload);
+  } catch (updateErr) {
+    console.warn(`[Firestore] updateDoc on ${path} fell back to setDoc:`, updateErr);
+    try {
+      const ownerUid = resolveOrderOwnerUid(
+        confirmedOrder,
+        firebaseUser,
+        orderMetaMap.get(confirmedOrder.id)
+      );
+      const createPayload = sanitizeOrderForFirestore(confirmedOrder, ownerUid, 'create');
+      await setDoc(doc(db, 'orders', confirmedOrder.id), createPayload);
+    } catch (createErr) {
+      console.warn(`[Firestore] Unable to sync confirmed ${path} immediately; queued locally:`, createErr);
+      const pendingOrders = readPendingLocalOrders();
+      pendingOrders[confirmedOrder.id] = confirmedOrder;
+      writePendingLocalOrders(pendingOrders);
+      return { synced: false, queuedLocally: true };
+    }
+  }
+
+  const pendingOrders = readPendingLocalOrders();
+  if (pendingOrders[confirmedOrder.id]) {
+    delete pendingOrders[confirmedOrder.id];
+    writePendingLocalOrders(pendingOrders);
+  }
+  return { synced: true, queuedLocally: false };
+}
+
+/**
+ * Step C (Mobile Tab Reload Recovery): Fetches an order document by ID from Firestore.
+ * Gracefully returns `null` if offline, not found, or `permission-denied` (guest session),
+ * allowing callers to fall back to the saved local snapshot cleanly without crashing.
+ */
+export async function fetchOrderByIdDoc(orderId: string): Promise<Order | null> {
+  const cleanId = orderId.trim();
+  if (!cleanId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'orders', cleanId));
+    if (!snap.exists()) return null;
+    return mapFirestoreOrderDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
 export async function persistOrderDoc(
   order: Order,
   options: {
@@ -760,7 +927,8 @@ export async function persistOrderDoc(
 
   const isVerifiedAuth = Boolean(firebaseUser && firebaseUser.emailVerified);
   const hasRazorpayPid =
-    typeof order.razorpayPaymentId === 'string' && order.razorpayPaymentId.trim().length >= 4;
+    (typeof order.razorpayPaymentId === 'string' && order.razorpayPaymentId.trim().length >= 4) ||
+    (typeof order.razorpay_payment_id === 'string' && order.razorpay_payment_id.trim().length >= 4);
   const isPaidRazorpayOrder =
     hasRazorpayPid &&
     (order.paymentMethod === 'Online (Razorpay)' || order.paymentMethod === 'Partial COD');
@@ -790,13 +958,7 @@ export async function persistOrderDoc(
       delete updatePayload.customerId;
       await updateDoc(doc(db, 'orders', order.id), updatePayload);
     } else {
-      const rawGuestSeed = String(order.customerId || order.id || Date.now())
-        .replace(/^guest-?/i, '')
-        .replace(/[^a-zA-Z0-9_-]/g, '');
-      const fallbackGuestUid = `guest-${(rawGuestSeed || 'order').slice(0, 64)}`;
-      const ownerUid = isVerifiedAuth
-        ? existingMeta?.customerUid || firebaseUser!.uid
-        : fallbackGuestUid;
+      const ownerUid = resolveOrderOwnerUid(order, firebaseUser, existingMeta);
       const createPayload = sanitizeOrderForFirestore(order, ownerUid, 'create');
       await setDoc(doc(db, 'orders', order.id), createPayload);
     }

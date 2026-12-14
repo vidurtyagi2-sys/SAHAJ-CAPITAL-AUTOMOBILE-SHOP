@@ -6,6 +6,7 @@ import {
   handleFirestoreError,
   sanitizeReturnRequestForFirestore,
 } from '../firebase';
+import { safeLocalGet, safeLocalSet } from './safeStorage';
 
 const RETURNS_STORAGE_KEY = 'sahaj_return_requests_v1';
 
@@ -19,7 +20,7 @@ export function sortReturnRequests(items: ReturnRequest[]): ReturnRequest[] {
 
 export function loadInitialReturnRequests(): ReturnRequest[] {
   try {
-    const raw = localStorage.getItem(RETURNS_STORAGE_KEY);
+    const raw = safeLocalGet(RETURNS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -33,7 +34,7 @@ export function loadInitialReturnRequests(): ReturnRequest[] {
 
 export function saveLocalReturnRequests(items: ReturnRequest[]): void {
   try {
-    localStorage.setItem(RETURNS_STORAGE_KEY, JSON.stringify(items));
+    safeLocalSet(RETURNS_STORAGE_KEY, JSON.stringify(items));
   } catch {
     // ignore quota errors
   }

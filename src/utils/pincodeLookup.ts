@@ -1,5 +1,7 @@
 import { estimateDeliveryByPincode } from './shippingEstimator';
 
+import { safeLocalGet, safeLocalSet } from './safeStorage';
+
 export interface PincodeLocationResult {
   valid: boolean;
   pincode: string;
@@ -156,7 +158,7 @@ function loadCachedResult(pin: string): PincodeLocationResult | null {
   const inMem = memoryCache.get(pin);
   if (inMem) return inMem;
   try {
-    const raw = localStorage.getItem(CACHE_STORAGE_KEY);
+    const raw = safeLocalGet(CACHE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, PincodeLocationResult>;
     if (parsed && parsed[pin] && parsed[pin].valid && parsed[pin].city) {
@@ -173,14 +175,14 @@ function saveCachedResult(result: PincodeLocationResult): void {
   if (!result.valid || !result.city) return;
   memoryCache.set(result.pincode, result);
   try {
-    const raw = localStorage.getItem(CACHE_STORAGE_KEY);
+    const raw = safeLocalGet(CACHE_STORAGE_KEY);
     const parsed: Record<string, PincodeLocationResult> = raw ? JSON.parse(raw) : {};
     const keys = Object.keys(parsed);
     if (keys.length >= 60) {
       delete parsed[keys[0]];
     }
     parsed[result.pincode] = result;
-    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(parsed));
+    safeLocalSet(CACHE_STORAGE_KEY, JSON.stringify(parsed));
   } catch {
     // ignore storage quota errors
   }

@@ -111,9 +111,9 @@ service cloud.firestore {
           'subtotal', 'discount', 'shippingFee', 'total',
           'paymentMethod', 'paymentMode', 'paymentStatus',
           'advancePaid', 'codBalanceDue', 'refundDueIfAny',
-          'orderStatus',
+          'orderStatus', 'status',
           'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
-          'transactionRef', 'razorpayPaymentId',
+          'transactionRef', 'razorpayPaymentId', 'razorpay_payment_id', 'paidAt',
           'gstBillingAddress', 'pickupAddress', 'rtoAddress',
           'notes', 'statusHistory',
           'createdAt', 'updatedAt'
@@ -136,12 +136,15 @@ service cloud.firestore {
         && (!('codBalanceDue' in data) || (data.codBalanceDue is number && data.codBalanceDue >= 0 && data.codBalanceDue <= 10000000))
         && (!('refundDueIfAny' in data) || (data.refundDueIfAny is number && data.refundDueIfAny >= 0 && data.refundDueIfAny <= 10000000))
         && data.orderStatus in ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled']
+        && (!('status' in data) || data.status in ['Pending Payment', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'])
         && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 80))
         && (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 100))
         && (!('fshipOrderId' in data) || (data.fshipOrderId is string && data.fshipOrderId.size() <= 80))
         && (!('pickupRegistered' in data) || data.pickupRegistered is bool)
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
         && (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 100))
+        && (!('razorpay_payment_id' in data) || (data.razorpay_payment_id is string && data.razorpay_payment_id.size() <= 100))
+        && (!('paidAt' in data) || data.paidAt is timestamp)
         && (!('gstBillingAddress' in data) || (data.gstBillingAddress is string && data.gstBillingAddress.size() <= 400))
         && (!('pickupAddress' in data) || (data.pickupAddress is string && data.pickupAddress.size() <= 400))
         && (!('rtoAddress' in data) || (data.rtoAddress is string && data.rtoAddress.size() <= 400))
@@ -427,29 +430,40 @@ service cloud.firestore {
               (isVerifiedSignedIn() && incoming().customerUid == request.auth.uid)
               || incoming().customerUid.matches('^guest-[a-zA-Z0-9_\\-]+$')
             )
-            && incoming().orderStatus in ['pending', 'confirmed']
             && incoming().paymentMethod in ['Online (Razorpay)', 'Partial COD']
-            && 'razorpayPaymentId' in incoming()
-            && incoming().razorpayPaymentId is string
-            && incoming().razorpayPaymentId.size() >= 4
+            && (!('trackingNumber' in incoming()) || incoming().trackingNumber == '')
             && (
+              // Step A: Pre-Save Draft Order before opening Razorpay
               (
-                incoming().paymentMethod == 'Online (Razorpay)'
-                && incoming().paymentStatus == 'Paid'
+                incoming().orderStatus == 'pending'
+                && incoming().paymentStatus == 'pending'
+                && (!('status' in incoming()) || incoming().status == 'Pending Payment')
               )
-              || (
-                incoming().paymentMethod == 'Partial COD'
-                && incoming().paymentMode == 'Partial COD'
-                && incoming().advancePaid == 150
-                && incoming().paymentStatus in ['Partial Paid', 'Paid']
+              ||
+              // Fallback Direct Create after Razorpay payment confirmation
+              (
+                incoming().orderStatus in ['pending', 'confirmed']
+                && 'razorpayPaymentId' in incoming()
+                && incoming().razorpayPaymentId is string
+                && incoming().razorpayPaymentId.size() >= 4
+                && (
+                  (
+                    incoming().paymentMethod == 'Online (Razorpay)'
+                    && incoming().paymentStatus in ['paid', 'Paid']
+                  )
+                  || (
+                    incoming().paymentMethod == 'Partial COD'
+                    && incoming().paymentMode == 'Partial COD'
+                    && incoming().advancePaid == 150
+                    && incoming().paymentStatus in ['Partial Paid', 'Paid', 'paid']
+                  )
+                )
               )
             )
-            && (!('trackingNumber' in incoming()) || incoming().trackingNumber == '')
           )
         );
 
-      allow update: if isVerifiedSignedIn()
-        && isValidId(orderId)
+      allow update: if isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().id == existing().id
         && incoming().customerUid == existing().customerUid
@@ -458,14 +472,15 @@ service cloud.firestore {
         && (
           // Tier 1: Store Admin can update order status, shipping AWB, payment status, or customer corrections
           (
-            isAdmin()
+            isVerifiedSignedIn()
+            && isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'customer', 'items', 'subtotal', 'discount', 'shippingFee', 'total',
               'paymentMethod', 'paymentMode', 'paymentStatus',
               'advancePaid', 'codBalanceDue', 'refundDueIfAny',
-              'orderStatus',
+              'orderStatus', 'status',
               'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
-              'transactionRef', 'razorpayPaymentId',
+              'transactionRef', 'razorpayPaymentId', 'razorpay_payment_id', 'paidAt',
               'gstBillingAddress', 'pickupAddress', 'rtoAddress',
               'notes', 'statusHistory',
               'updatedAt'
@@ -474,10 +489,36 @@ service cloud.firestore {
           ||
           // Tier 2: Owning customer can only cancel a non-terminal order (Terminal State Locking)
           (
-            existing().customerUid == request.auth.uid
+            isVerifiedSignedIn()
+            && existing().customerUid == request.auth.uid
             && existing().orderStatus in ['pending', 'confirmed']
             && incoming().orderStatus == 'cancelled'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'status', 'updatedAt'])
+          )
+          ||
+          // Tier 3: Step B Razorpay Payment Confirmation (One-way state-locked transition from Pending Payment -> Confirmed)
+          (
+            existing().orderStatus == 'pending'
+            && existing().paymentStatus == 'pending'
+            && (
+              (isVerifiedSignedIn() && existing().customerUid == request.auth.uid)
+              || existing().customerUid.matches('^guest-[a-zA-Z0-9_\\-]+$')
+            )
+            && incoming().status == 'Confirmed'
+            && incoming().orderStatus == 'confirmed'
+            && incoming().paymentStatus in ['paid', 'Paid', 'Partial Paid']
+            && 'razorpay_payment_id' in incoming()
+            && incoming().razorpay_payment_id is string
+            && incoming().razorpay_payment_id.size() >= 4
+            && 'razorpayPaymentId' in incoming()
+            && incoming().razorpayPaymentId is string
+            && incoming().razorpayPaymentId.size() >= 4
+            && incoming().paidAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'orderStatus', 'paymentStatus',
+              'razorpay_payment_id', 'razorpayPaymentId',
+              'transactionRef', 'paidAt', 'statusHistory', 'updatedAt'
+            ])
           )
         );
 

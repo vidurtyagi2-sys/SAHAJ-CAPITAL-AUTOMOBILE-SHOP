@@ -1,4 +1,11 @@
 import { CartItem, Order, ShippingAddress } from '../types';
+import {
+  SCA_ACTIVE_ORDER_ID_KEY,
+  SCA_ACTIVE_ORDER_SNAPSHOT_KEY,
+  safeDualGet,
+  safeDualRemove,
+  safeDualSet,
+} from './safeStorage';
 
 const PENDING_RAZORPAY_KEY = 'sahaj_pending_razorpay_checkout_v1';
 const COMPLETED_PAYMENT_MAP_KEY = 'sahaj_completed_rzp_orders_v1';
@@ -25,16 +32,18 @@ export interface PendingRazorpayCheckout {
 
 // Primary in-memory store so Incognito / storage-restricted browsers never lose checkout state across UPI/Card/NetBanking redirects
 let inMemoryPendingCheckout: PendingRazorpayCheckout | null = null;
+let inMemoryActiveOrderId: string | null = null;
+let inMemoryActiveOrderSnapshot: Order | null = null;
 const inMemoryCompletedPayments = new Map<string, string>();
 
 /**
  * Explicitly clears window.onbeforeunload without registering any beforeunload listener,
  * ensuring UPI app switches, Card 3DS OTP pages, and Net Banking redirects never trigger
- * a browser "Leave site?" warning or break bfcache.
+ * a browser "Leave site?" warning or freeze mobile Chrome/Safari.
  */
 export function clearBeforeUnloadHandlers(): void {
   try {
-    if (typeof window !== 'undefined' && window.onbeforeunload !== null) {
+    if (typeof window !== 'undefined') {
       window.onbeforeunload = null;
     }
   } catch {
@@ -42,43 +51,15 @@ export function clearBeforeUnloadHandlers(): void {
   }
 }
 
-function safeWriteStorage(key: string, value: string): void {
+/**
+ * Automatically disables window.onbeforeunload on mobile viewports (< 768px)
+ * so switching to GPay / PhonePe / Paytm never triggers a browser prompt.
+ */
+export function disableBeforeUnloadOnMobile(): void {
   try {
-    sessionStorage.setItem(key, value);
-  } catch {
-    // Incognito / strict storage fallback: in-memory state remains authoritative
-  }
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Incognito / strict storage fallback: in-memory state remains authoritative
-  }
-}
-
-function safeReadStorage(key: string): string | null {
-  try {
-    const fromSession = sessionStorage.getItem(key);
-    if (fromSession) return fromSession;
-  } catch {
-    // ignore
-  }
-  try {
-    const fromLocal = localStorage.getItem(key);
-    if (fromLocal) return fromLocal;
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-function safeRemoveStorage(key: string): void {
-  try {
-    sessionStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
-  try {
-    localStorage.removeItem(key);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      window.onbeforeunload = null;
+    }
   } catch {
     // ignore
   }
@@ -87,6 +68,62 @@ function safeRemoveStorage(key: string): void {
 export function generateCheckoutOrderId(): string {
   return `SCA-ORD-${Math.floor(100000 + Math.random() * 900000)}`;
 }
+
+// ============================================================================
+// Active Order ID Tracking (`sca_active_order_id`) for Mobile Tab Reload Recovery
+// ============================================================================
+
+export function saveActiveOrderId(orderDocId: string, orderSnapshot?: Order): void {
+  const clean = orderDocId.trim();
+  if (!clean) return;
+  inMemoryActiveOrderId = clean;
+  safeDualSet(SCA_ACTIVE_ORDER_ID_KEY, clean);
+  if (orderSnapshot) {
+    inMemoryActiveOrderSnapshot = orderSnapshot;
+    try {
+      safeDualSet(SCA_ACTIVE_ORDER_SNAPSHOT_KEY, JSON.stringify(orderSnapshot));
+    } catch {
+      // ignore serialization issues
+    }
+  }
+}
+
+export function getActiveOrderId(): string | null {
+  if (inMemoryActiveOrderId) return inMemoryActiveOrderId;
+  const fromStorage = safeDualGet(SCA_ACTIVE_ORDER_ID_KEY);
+  if (fromStorage && fromStorage.trim()) {
+    inMemoryActiveOrderId = fromStorage.trim();
+    return inMemoryActiveOrderId;
+  }
+  return null;
+}
+
+export function getActiveOrderSnapshot(): Order | null {
+  if (inMemoryActiveOrderSnapshot) return inMemoryActiveOrderSnapshot;
+  try {
+    const raw = safeDualGet(SCA_ACTIVE_ORDER_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Order;
+    if (parsed && typeof parsed === 'object' && parsed.id) {
+      inMemoryActiveOrderSnapshot = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function clearActiveOrderId(): void {
+  inMemoryActiveOrderId = null;
+  inMemoryActiveOrderSnapshot = null;
+  safeDualRemove(SCA_ACTIVE_ORDER_ID_KEY);
+  safeDualRemove(SCA_ACTIVE_ORDER_SNAPSHOT_KEY);
+}
+
+// ============================================================================
+// Pending Razorpay Checkout Payload Persistence
+// ============================================================================
 
 export function savePendingRazorpayCheckout(
   data: Omit<
@@ -110,7 +147,7 @@ export function savePendingRazorpayCheckout(
     status: 'awaiting_payment',
   };
   inMemoryPendingCheckout = record;
-  safeWriteStorage(PENDING_RAZORPAY_KEY, JSON.stringify(record));
+  safeDualSet(PENDING_RAZORPAY_KEY, JSON.stringify(record));
   return record;
 }
 
@@ -124,16 +161,16 @@ export function loadPendingRazorpayCheckout(): PendingRazorpayCheckout | null {
   }
 
   try {
-    const raw = safeReadStorage(PENDING_RAZORPAY_KEY);
+    const raw = safeDualGet(PENDING_RAZORPAY_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PendingRazorpayCheckout;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cart) || !parsed.customer) {
-      safeRemoveStorage(PENDING_RAZORPAY_KEY);
+      safeDualRemove(PENDING_RAZORPAY_KEY);
       return null;
     }
     const ts = Number(parsed.timestamp || parsed.createdAt) || 0;
     if (Date.now() - ts > MAX_PENDING_AGE_MS) {
-      safeRemoveStorage(PENDING_RAZORPAY_KEY);
+      safeDualRemove(PENDING_RAZORPAY_KEY);
       return null;
     }
     const resolvedOrderId = (parsed.pendingOrderId || parsed.orderId || '').trim() || generateCheckoutOrderId();
@@ -164,13 +201,13 @@ export function markPendingRazorpayCaptured(
     ...(savedOrderId ? { savedOrderId } : {}),
   };
   inMemoryPendingCheckout = updated;
-  safeWriteStorage(PENDING_RAZORPAY_KEY, JSON.stringify(updated));
+  safeDualSet(PENDING_RAZORPAY_KEY, JSON.stringify(updated));
   return updated;
 }
 
 export function clearPendingRazorpayCheckout(): void {
   inMemoryPendingCheckout = null;
-  safeRemoveStorage(PENDING_RAZORPAY_KEY);
+  safeDualRemove(PENDING_RAZORPAY_KEY);
 }
 
 export function recordCompletedRazorpayPayment(paymentId: string, orderId: string): void {
@@ -178,14 +215,14 @@ export function recordCompletedRazorpayPayment(paymentId: string, orderId: strin
   if (!cleanPid || !orderId) return;
   inMemoryCompletedPayments.set(cleanPid, orderId);
   try {
-    const raw = safeReadStorage(COMPLETED_PAYMENT_MAP_KEY);
+    const raw = safeDualGet(COMPLETED_PAYMENT_MAP_KEY);
     const map: Record<string, string> = raw ? (JSON.parse(raw) as Record<string, string>) : {};
     map[cleanPid] = orderId;
     const keys = Object.keys(map);
     if (keys.length > 40) {
       keys.slice(0, keys.length - 40).forEach((k) => delete map[k]);
     }
-    safeWriteStorage(COMPLETED_PAYMENT_MAP_KEY, JSON.stringify(map));
+    safeDualSet(COMPLETED_PAYMENT_MAP_KEY, JSON.stringify(map));
   } catch {
     // ignore storage errors in Incognito
   }
@@ -197,7 +234,7 @@ export function getCompletedOrderIdForPayment(paymentId: string): string | null 
   const memHit = inMemoryCompletedPayments.get(cleanPid);
   if (memHit) return memHit;
   try {
-    const raw = safeReadStorage(COMPLETED_PAYMENT_MAP_KEY);
+    const raw = safeDualGet(COMPLETED_PAYMENT_MAP_KEY);
     if (!raw) return null;
     const map = JSON.parse(raw) as Record<string, string>;
     return typeof map[cleanPid] === 'string' ? map[cleanPid] : null;
@@ -281,10 +318,10 @@ export function unlockMobileScrollAfterRazorpay(): void {
 }
 
 /**
- * Toggles lightweight checkout mode while Razorpay / UPI / Card 3DS / Net Banking is active:
+ * Toggles lightweight checkout mode while Checkout / Razorpay / UPI / Card 3DS / Net Banking is active:
  * - Clears window.onbeforeunload so redirects never show a "Leave site?" prompt
- * - Pauses heavy CSS marquees and ambient animations to minimize Chrome RAM
- * - Cleanly restores mobile scrolling once payment closes
+ * - Pauses heavy CSS marquees, videos, and ambient animations to minimize mobile Chrome RAM
+ * - Cleanly restores mobile scrolling once checkout closes
  */
 export function setRazorpayCheckoutPaused(paused: boolean): void {
   try {
@@ -317,7 +354,11 @@ export function buildRecoveredOrderLookup(
   }
   if (paymentId) {
     const clean = paymentId.trim();
-    const byPid = orders.find((o) => (o.razorpayPaymentId || '').trim() === clean);
+    const byPid = orders.find(
+      (o) =>
+        (o.razorpayPaymentId || '').trim() === clean ||
+        (o.razorpay_payment_id || '').trim() === clean
+    );
     if (byPid) return byPid;
   }
   return null;

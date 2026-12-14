@@ -230,6 +230,28 @@ export function sanitizeOrderForFirestore(
         ? 'COD'
         : 'Full Prepaid';
 
+  const resolvedStatus: NonNullable<Order['status']> =
+    order.status &&
+    (['Pending Payment', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'] as const).includes(
+      order.status
+    )
+      ? order.status
+      : orderStatus === 'confirmed'
+        ? 'Confirmed'
+        : orderStatus === 'packed'
+          ? 'Packed'
+          : orderStatus === 'shipped'
+            ? 'Shipped'
+            : orderStatus === 'delivered'
+              ? 'Delivered'
+              : orderStatus === 'cancelled'
+                ? 'Cancelled'
+                : paymentStatus === 'pending'
+                  ? 'Pending Payment'
+                  : 'Confirmed';
+
+  const cleanRzpPid = clampStr(order.razorpayPaymentId || order.razorpay_payment_id || '', 100);
+
   const payload: Record<string, unknown> = {
     id,
     customerUid: safeUid,
@@ -244,6 +266,11 @@ export function sanitizeOrderForFirestore(
     paymentMode: resolvedPaymentMode,
     paymentStatus,
     orderStatus,
+    status: resolvedStatus,
+    trackingNumber: clampStr(order.trackingNumber || '', 80),
+    transactionRef: clampStr(order.transactionRef || '', 120),
+    razorpayPaymentId: cleanRzpPid,
+    razorpay_payment_id: cleanRzpPid,
     updatedAt: serverTimestamp(),
   };
 
@@ -258,24 +285,71 @@ export function sanitizeOrderForFirestore(
   }
 
   if (order.customerId) payload.customerId = clampStr(order.customerId, 128);
-  if (order.trackingNumber) payload.trackingNumber = clampStr(order.trackingNumber, 80);
   if (order.courierName) payload.courierName = clampStr(order.courierName, 100);
   if (order.fshipOrderId) payload.fshipOrderId = clampStr(order.fshipOrderId, 80);
   if (typeof order.pickupRegistered === 'boolean') payload.pickupRegistered = order.pickupRegistered;
-  if (order.transactionRef) payload.transactionRef = clampStr(order.transactionRef, 120);
-  if (order.razorpayPaymentId) payload.razorpayPaymentId = clampStr(order.razorpayPaymentId, 100);
   if (order.gstBillingAddress) payload.gstBillingAddress = clampStr(order.gstBillingAddress, 400);
   if (order.pickupAddress) payload.pickupAddress = clampStr(order.pickupAddress, 400);
   if (order.rtoAddress) payload.rtoAddress = clampStr(order.rtoAddress, 400);
   if (order.notes) payload.notes = clampStr(order.notes, 500);
   if (Array.isArray(order.statusHistory) && order.statusHistory.length > 0) {
-    payload.statusHistory = order.statusHistory.slice(0, 20);
+    payload.statusHistory = order.statusHistory.slice(0, 20).map((entry) => ({
+      status: clampStr(entry.status, 40, 'pending'),
+      title: clampStr(entry.title, 120, 'Order Update'),
+      timestamp: clampStr(entry.timestamp, 64, ''),
+      description: clampStr(entry.description, 300, ''),
+      done: Boolean(entry.done),
+    }));
+  }
+
+  if (cleanRzpPid && (paymentStatus === 'paid' || paymentStatus === 'Paid' || paymentStatus === 'Partial Paid')) {
+    payload.paidAt = serverTimestamp();
   }
 
   if (mode === 'create') {
     payload.createdAt = serverTimestamp();
   } else if (existingCreatedAt) {
     payload.createdAt = existingCreatedAt;
+  }
+
+  return payload;
+}
+
+export function buildOrderPaymentConfirmUpdate(params: {
+  razorpayPaymentId: string;
+  isPartialCod: boolean;
+  codBalanceDue?: number;
+  statusHistory?: Order['statusHistory'];
+}): Record<string, unknown> {
+  const cleanPid = clampStr(params.razorpayPaymentId, 100);
+  const paymentStatus: Order['paymentStatus'] = params.isPartialCod
+    ? (params.codBalanceDue ?? 1) === 0
+      ? 'paid'
+      : 'Partial Paid'
+    : 'paid';
+
+  const payload: Record<string, unknown> = {
+    status: 'Confirmed',
+    orderStatus: 'confirmed',
+    paymentStatus,
+    razorpay_payment_id: cleanPid,
+    razorpayPaymentId: cleanPid,
+    transactionRef: clampStr(
+      `${params.isPartialCod ? 'RZP-ADV' : 'RZP'}: ${cleanPid}`,
+      120
+    ),
+    paidAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (Array.isArray(params.statusHistory) && params.statusHistory.length > 0) {
+    payload.statusHistory = params.statusHistory.slice(0, 20).map((entry) => ({
+      status: clampStr(entry.status, 40, 'confirmed'),
+      title: clampStr(entry.title, 120, 'Order Confirmed'),
+      timestamp: clampStr(entry.timestamp, 64, ''),
+      description: clampStr(entry.description, 300, ''),
+      done: Boolean(entry.done),
+    }));
   }
 
   return payload;

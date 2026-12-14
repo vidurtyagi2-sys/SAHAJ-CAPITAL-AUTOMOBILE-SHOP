@@ -172,6 +172,10 @@
           "type": "string",
           "enum": ["pending", "confirmed", "packed", "shipped", "delivered", "cancelled"]
         },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Payment", "Confirmed", "Packed", "Shipped", "Delivered", "Cancelled"]
+        },
         "trackingNumber": {
           "type": "string",
           "maxLength": 80
@@ -194,6 +198,14 @@
         "razorpayPaymentId": {
           "type": "string",
           "maxLength": 100
+        },
+        "razorpay_payment_id": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "paidAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "gstBillingAddress": {
           "type": "string",

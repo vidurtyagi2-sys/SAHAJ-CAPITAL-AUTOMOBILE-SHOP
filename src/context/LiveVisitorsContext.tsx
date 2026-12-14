@@ -15,6 +15,7 @@ import {
 import { db } from '../firebase';
 import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
 import { useStore } from './StoreContext';
+import { safeSessionGet, safeSessionSet } from '../utils/safeStorage';
 
 export type VisitorPageKey = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog' | 'admin';
 
@@ -61,12 +62,12 @@ function generateSessionId(): string {
 
 function getOrCreateSessionId(): string {
   try {
-    const existing = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    const existing = safeSessionGet(SESSION_STORAGE_KEY);
     if (existing && /^[a-zA-Z0-9_-]{12,64}$/.test(existing)) {
       return existing;
     }
     const created = generateSessionId();
-    sessionStorage.setItem(SESSION_STORAGE_KEY, created);
+    safeSessionSet(SESSION_STORAGE_KEY, created);
     return created;
   } catch {
     return generateSessionId();

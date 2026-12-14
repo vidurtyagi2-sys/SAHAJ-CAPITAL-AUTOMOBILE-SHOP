@@ -81,6 +81,9 @@ import {
   persistProductDoc,
   deleteProductDoc,
   persistOrderDoc,
+  createDraftOrderDoc,
+  confirmDraftOrderDoc,
+  fetchOrderByIdDoc,
   deleteOrderDoc,
   persistSettingsDoc,
   persistFshipSecretsDoc,
@@ -89,10 +92,14 @@ import {
 import { triggerOrderSmsWebhook } from '../utils/orderWebhook';
 import { sendOrderConfirmationEmail } from '../utils/orderEmail';
 import {
+  clearActiveOrderId,
   clearPendingRazorpayCheckout,
+  getActiveOrderSnapshot,
   getCompletedOrderIdForPayment,
   recordCompletedRazorpayPayment,
+  saveActiveOrderId,
 } from '../utils/pendingRazorpayOrder';
+import { safeLocalGet, safeLocalRemove, safeLocalSet } from '../utils/safeStorage';
 import {
   loadInitialTeamMembers,
   saveLocalTeamMembers,
@@ -235,6 +242,25 @@ interface StoreContextType {
     cartOverride?: CartItem[],
     orderIdOverride?: string
   ) => Order;
+  createDraftOrder: (params: {
+    orderId: string;
+    customer: ShippingAddress;
+    paymentMethod: 'Online (Razorpay)' | 'Partial COD';
+    shippingFeeOverride?: number;
+    discountOverride?: number;
+    cartOverride?: CartItem[];
+  }) => Promise<{ order: Order; synced: boolean }>;
+  confirmDraftOrderPayment: (params: {
+    orderId: string;
+    razorpayPaymentId: string;
+    customer: ShippingAddress;
+    paymentMethod: 'Online (Razorpay)' | 'Partial COD';
+    shippingFeeOverride?: number;
+    discountOverride?: number;
+    cartOverride?: CartItem[];
+    transactionRef?: string;
+  }) => Promise<{ order: Order; synced: boolean }>;
+  fetchOrderById: (orderId: string) => Promise<Order | null>;
   updateOrderStatus: (
     orderId: string,
     status: Order['orderStatus'],
@@ -340,23 +366,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminMode, setAdminMode] = useState<boolean>(false);
   const [selectedBike, setSelectedBike] = useState<SelectedBike | null>(loadInitialSelectedBike);
   const [includeUniversalParts, setIncludeUniversalParts] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('sahaj_include_universal');
-      if (saved !== null) return saved === 'true';
-    } catch {
-      // ignore
-    }
+    const saved = safeLocalGet('sahaj_include_universal');
+    if (saved !== null) return saved === 'true';
     return true;
   });
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [categories, setCategories] = useState<string[]>(loadInitialCategories);
   const [deliveryPincode, setDeliveryPincodeState] = useState<string>(() => {
-    try {
-      return localStorage.getItem('sahaj_moto_pincode') || '';
-    } catch {
-      return '';
-    }
+    return safeLocalGet('sahaj_moto_pincode') || '';
   });
   const [preferredPaymentType, setPreferredPaymentType] = useState<'prepaid' | 'cod'>('prepaid');
 
@@ -407,48 +425,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const setDeliveryPincode = (pin: string) => {
     const clean = pin.replace(/\D/g, '').slice(0, 6);
     setDeliveryPincodeState(clean);
-    try {
-      localStorage.setItem('sahaj_moto_pincode', clean);
-    } catch {
-      // ignore
-    }
+    safeLocalSet('sahaj_moto_pincode', clean);
   };
 
-  // LocalStorage mirror persistence
+  // Safe localStorage mirror persistence (Incognito-proof with in-memory fallback)
   useEffect(() => {
-    try { localStorage.setItem('sahaj_moto_categories', JSON.stringify(effectiveCategories)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_moto_categories', JSON.stringify(effectiveCategories)); } catch { /* ignore */ }
   }, [effectiveCategories]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_moto_products', JSON.stringify(products)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_moto_products', JSON.stringify(products)); } catch { /* ignore */ }
   }, [products]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_moto_orders', JSON.stringify(orders)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_moto_orders', JSON.stringify(orders)); } catch { /* ignore */ }
   }, [orders]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_moto_settings', JSON.stringify(settings)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_moto_settings', JSON.stringify(settings)); } catch { /* ignore */ }
   }, [settings]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_current_customer', JSON.stringify(currentUser)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_current_customer', JSON.stringify(currentUser)); } catch { /* ignore */ }
   }, [currentUser]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_customer_accounts', JSON.stringify(customerAccounts)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_customer_accounts', JSON.stringify(customerAccounts)); } catch { /* ignore */ }
   }, [customerAccounts]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_moto_cart', JSON.stringify(cart)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_moto_cart', JSON.stringify(cart)); } catch { /* ignore */ }
   }, [cart]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_moto_wishlist', JSON.stringify(wishlist)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_moto_wishlist', JSON.stringify(wishlist)); } catch { /* ignore */ }
   }, [wishlist]);
   useEffect(() => {
     try {
-      if (selectedBike) localStorage.setItem('sahaj_selected_bike', JSON.stringify(selectedBike));
-      else localStorage.removeItem('sahaj_selected_bike');
+      if (selectedBike) safeLocalSet('sahaj_selected_bike', JSON.stringify(selectedBike));
+      else safeLocalRemove('sahaj_selected_bike');
     } catch {
       /* ignore */
     }
   }, [selectedBike]);
   useEffect(() => {
-    try { localStorage.setItem('sahaj_include_universal', String(includeUniversalParts)); } catch { /* ignore */ }
+    safeLocalSet('sahaj_include_universal', String(includeUniversalParts));
   }, [includeUniversalParts]);
 
   // 1. Firebase Connectivity & Auth Listener
@@ -615,7 +629,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           );
           setOrders(nextOrders);
           try {
-            localStorage.setItem('sahaj_moto_orders', JSON.stringify(nextOrders));
+            safeLocalSet('sahaj_moto_orders', JSON.stringify(nextOrders));
           } catch {
             // ignore
           }
@@ -1343,7 +1357,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setProducts((prev) => {
       const next = prev.filter((p) => p.id !== id);
       try {
-        localStorage.setItem('sahaj_moto_products', JSON.stringify(next));
+        safeLocalSet('sahaj_moto_products', JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -1499,6 +1513,207 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setWishlist((prev) => (prev.includes(partId) ? prev.filter((id) => id !== partId) : [...prev, partId]));
   };
 
+  const scheduleOrderNotifications = (order: Order) => {
+    const dispatchAsync = () => {
+      window.setTimeout(() => {
+        // Independent non-blocking try/catch for Make.com SMS webhook
+        try {
+          void Promise.resolve()
+            .then(() => triggerOrderSmsWebhook(order))
+            .catch((err) => {
+              console.warn('[OrderWebhook] Background SMS dispatch failed:', err);
+            });
+        } catch (err) {
+          console.warn('[OrderWebhook] Background SMS setup error:', err);
+        }
+
+        // Independent non-blocking try/catch for EmailJS confirmation email
+        try {
+          void Promise.resolve()
+            .then(() => sendOrderConfirmationEmail(order))
+            .catch((err) => {
+              console.warn('[OrderEmail] Background EmailJS dispatch failed:', err);
+            });
+        } catch (err) {
+          console.warn('[OrderEmail] Background EmailJS setup error:', err);
+        }
+      }, 280);
+    };
+
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(dispatchAsync);
+    } else {
+      dispatchAsync();
+    }
+  };
+
+  const deductStockForCart = (effectiveCart: CartItem[]) => {
+    if (effectiveCart.length === 0) return;
+    const qtyByPartId = new Map<string, number>();
+    effectiveCart.forEach((item) => {
+      qtyByPartId.set(item.part.id, (qtyByPartId.get(item.part.id) || 0) + item.quantity);
+    });
+    setProducts((prev) =>
+      prev.map((part) => {
+        const deduct = qtyByPartId.get(part.id);
+        if (!deduct) return part;
+        const updatedPart = { ...part, stock: Math.max(0, part.stock - deduct) };
+        if (isFirebaseAdmin) {
+          void persistProductToFirestore(updatedPart);
+        }
+        return updatedPart;
+      })
+    );
+  };
+
+  /**
+   * Step A (Pre-Save Draft Order): Saves a sanitized `Pending Payment` document
+   * to Firestore `orders/{orderId}` and stores `sca_active_order_id` in safe storage
+   * BEFORE opening Razorpay Checkout.
+   */
+  const createDraftOrder: StoreContextType['createDraftOrder'] = async ({
+    orderId,
+    customer,
+    paymentMethod,
+    shippingFeeOverride,
+    discountOverride,
+    cartOverride,
+  }) => {
+    const effectiveCart = Array.isArray(cartOverride) && cartOverride.length > 0 ? cartOverride : cart;
+    const draftOrder = buildNewOrderRecord({
+      cart: effectiveCart,
+      customer,
+      currentUser,
+      settings,
+      paymentMethod,
+      shippingFeeOverride,
+      discountOverride,
+      orderIdOverride: orderId,
+      isDraft: true,
+    });
+
+    // Store active order ID + snapshot in safeStorage for Step C mobile tab reload recovery
+    saveActiveOrderId(draftOrder.id, draftOrder);
+
+    const res = await createDraftOrderDoc(draftOrder, {
+      firebaseUser,
+      orderMetaMap: orderMetaRef.current,
+    });
+    if (res.synced) markSyncedNow();
+    return { order: draftOrder, synced: res.synced };
+  };
+
+  /**
+   * Step B (Confirm Draft Order on Payment): Updates the pre-saved Firestore draft
+   * document via `updateDoc` (with automatic `setDoc` fallback), clears `sca_active_order_id`
+   * and cart immediately, and fires EmailJS + Make.com SMS asynchronously in background.
+   */
+  const confirmDraftOrderPayment: StoreContextType['confirmDraftOrderPayment'] = async ({
+    orderId,
+    razorpayPaymentId,
+    customer,
+    paymentMethod,
+    shippingFeeOverride,
+    discountOverride,
+    cartOverride,
+    transactionRef,
+  }) => {
+    const cleanPaymentId = razorpayPaymentId.trim();
+    const cleanOrderId = orderId.trim();
+
+    if (cleanPaymentId) {
+      const mappedOrderId = getCompletedOrderIdForPayment(cleanPaymentId);
+      const existingOrder =
+        ordersRef.current.find(
+          (o) =>
+            (o.razorpayPaymentId || '').trim() === cleanPaymentId ||
+            (o.razorpay_payment_id || '').trim() === cleanPaymentId
+        ) ||
+        (mappedOrderId ? ordersRef.current.find((o) => o.id === mappedOrderId) : undefined);
+
+      if (
+        existingOrder &&
+        (existingOrder.status === 'Confirmed' ||
+          existingOrder.paymentStatus === 'paid' ||
+          existingOrder.paymentStatus === 'Paid' ||
+          existingOrder.paymentStatus === 'Partial Paid')
+      ) {
+        clearActiveOrderId();
+        clearPendingRazorpayCheckout();
+        clearCart();
+        return { order: existingOrder, synced: true };
+      }
+    }
+
+    const effectiveCart = Array.isArray(cartOverride) && cartOverride.length > 0 ? cartOverride : cart;
+    const confirmedOrder = buildNewOrderRecord({
+      cart: effectiveCart,
+      customer,
+      currentUser,
+      settings,
+      paymentMethod,
+      transactionRef,
+      shippingFeeOverride,
+      discountOverride,
+      razorpayPaymentId: cleanPaymentId,
+      orderIdOverride: cleanOrderId || undefined,
+      isDraft: false,
+    });
+
+    // Immediately clear active order lock, pending checkout, and cart, and commit local state
+    if (cleanPaymentId) {
+      recordCompletedRazorpayPayment(cleanPaymentId, confirmedOrder.id);
+    }
+    clearActiveOrderId();
+    clearPendingRazorpayCheckout();
+    clearCart();
+    deductStockForCart(effectiveCart);
+
+    setOrders((prev) => {
+      const next = [confirmedOrder, ...prev.filter((o) => o.id !== confirmedOrder.id)];
+      try {
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+
+    // Update existing Firestore draft via updateDoc (or setDoc fallback if Step A failed)
+    const syncRes = await confirmDraftOrderDoc(confirmedOrder, {
+      razorpayPaymentId: cleanPaymentId,
+      firebaseUser,
+      orderMetaMap: orderMetaRef.current,
+    });
+    refreshPendingCounter();
+    if (syncRes.synced) markSyncedNow();
+
+    // Trigger EmailJS and Make.com SMS webhook asynchronously AFTER confirmation UI renders
+    scheduleOrderNotifications(confirmedOrder);
+
+    return { order: confirmedOrder, synced: syncRes.synced };
+  };
+
+  /**
+   * Step C (Mobile Tab Reload Recovery): Fetches an order by ID from Firestore,
+   * gracefully falling back to local order cache or saved active order snapshot.
+   */
+  const fetchOrderById: StoreContextType['fetchOrderById'] = async (orderId: string) => {
+    const cleanId = orderId.trim();
+    if (!cleanId) return null;
+
+    const remote = await fetchOrderByIdDoc(cleanId);
+    if (remote) return remote;
+
+    const fromOrders = ordersRef.current.find((o) => o.id === cleanId);
+    if (fromOrders) return fromOrders;
+
+    const snapshot = getActiveOrderSnapshot();
+    if (snapshot && snapshot.id === cleanId) return snapshot;
+
+    return null;
+  };
+
   const placeOrder = (
     customer: ShippingAddress,
     paymentMethod: Order['paymentMethod'],
@@ -1516,9 +1731,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (cleanPaymentId) {
       const mappedOrderId = getCompletedOrderIdForPayment(cleanPaymentId);
       const existingOrder =
-        ordersRef.current.find((o) => (o.razorpayPaymentId || '').trim() === cleanPaymentId) ||
+        ordersRef.current.find(
+          (o) =>
+            (o.razorpayPaymentId || '').trim() === cleanPaymentId ||
+            (o.razorpay_payment_id || '').trim() === cleanPaymentId
+        ) ||
         (mappedOrderId ? ordersRef.current.find((o) => o.id === mappedOrderId) : undefined);
       if (existingOrder) {
+        clearActiveOrderId();
         clearPendingRazorpayCheckout();
         clearCart();
         return existingOrder;
@@ -1538,32 +1758,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       discountOverride,
       razorpayPaymentId: cleanPaymentId || undefined,
       orderIdOverride: cleanOrderIdOverride,
+      isDraft: false,
     });
 
-    // Batch stock deduction in a single state update to prevent UI re-render storms on mobile
-    if (effectiveCart.length > 0) {
-      const qtyByPartId = new Map<string, number>();
-      effectiveCart.forEach((item) => {
-        qtyByPartId.set(item.part.id, (qtyByPartId.get(item.part.id) || 0) + item.quantity);
-      });
-      setProducts((prev) =>
-        prev.map((part) => {
-          const deduct = qtyByPartId.get(part.id);
-          if (!deduct) return part;
-          const updatedPart = { ...part, stock: Math.max(0, part.stock - deduct) };
-          if (isFirebaseAdmin) {
-            void persistProductToFirestore(updatedPart);
-          }
-          return updatedPart;
-        })
-      );
-    }
+    deductStockForCart(effectiveCart);
 
-    // Immediately update orders state and persist synchronously to localStorage
+    // Immediately update orders state and persist synchronously to safeStorage
     setOrders((prev) => {
       const next = [newOrder, ...prev.filter((o) => o.id !== newOrder.id)];
       try {
-        localStorage.setItem('sahaj_moto_orders', JSON.stringify(next));
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(next));
       } catch {
         // ignore storage quota errors
       }
@@ -1573,41 +1777,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (cleanPaymentId) {
       recordCompletedRazorpayPayment(cleanPaymentId, newOrder.id);
     }
+    clearActiveOrderId();
     clearPendingRazorpayCheckout();
     clearCart();
 
     // Immediately write the order to Firestore 'orders' collection (non-throwing with offline retry queue)
     void persistOrderToFirestore(newOrder, true);
 
-    // Defer EmailJS & Make.com SMS webhook until AFTER the Order Successful screen has painted (5s timeout inside each)
-    const scheduleBackgroundNotifications = () => {
-      window.setTimeout(() => {
-        try {
-          void Promise.resolve()
-            .then(() => triggerOrderSmsWebhook(newOrder))
-            .catch((err) => {
-              console.warn('[OrderWebhook] Background SMS dispatch failed:', err);
-            });
-        } catch (err) {
-          console.warn('[OrderWebhook] Background SMS setup error:', err);
-        }
-        try {
-          void Promise.resolve()
-            .then(() => sendOrderConfirmationEmail(newOrder))
-            .catch((err) => {
-              console.warn('[OrderEmail] Background EmailJS dispatch failed:', err);
-            });
-        } catch (err) {
-          console.warn('[OrderEmail] Background EmailJS setup error:', err);
-        }
-      }, 250);
-    };
-
-    if (typeof window.requestAnimationFrame === 'function') {
-      window.requestAnimationFrame(scheduleBackgroundNotifications);
-    } else {
-      scheduleBackgroundNotifications();
-    }
+    // Defer EmailJS & Make.com SMS webhook until AFTER the Order Successful screen has painted
+    scheduleOrderNotifications(newOrder);
 
     return newOrder;
   };
@@ -1649,7 +1827,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders((prev) => {
       const next = prev.filter((o) => o.id !== orderId);
       try {
-        localStorage.setItem('sahaj_moto_orders', JSON.stringify(next));
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -2265,6 +2443,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         clearCart,
         toggleWishlist,
         placeOrder,
+        createDraftOrder,
+        confirmDraftOrderPayment,
+        fetchOrderById,
         updateOrderStatus,
         updatePaymentStatus,
         editOrder,

@@ -105,12 +105,15 @@ export interface Order {
   codBalanceDue?: number;
   refundDueIfAny?: number;
   orderStatus: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled';
+  status?: 'Pending Payment' | 'Confirmed' | 'Packed' | 'Shipped' | 'Delivered' | 'Cancelled';
   trackingNumber?: string;
   courierName?: string;
   fshipOrderId?: string;
   pickupRegistered?: boolean;
   transactionRef?: string;
   razorpayPaymentId?: string;
+  razorpay_payment_id?: string;
+  paidAt?: string;
   gstBillingAddress?: string;
   pickupAddress?: string;
   rtoAddress?: string;
