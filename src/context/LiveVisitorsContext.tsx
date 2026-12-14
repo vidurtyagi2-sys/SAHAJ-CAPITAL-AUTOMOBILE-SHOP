@@ -115,8 +115,10 @@ export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
 
   const latestPageRef = useRef<VisitorPageKey>(activePage);
   const latestRegionRef = useRef<string>(currentRegion);
+  const pausedRef = useRef<boolean>(paused);
   latestPageRef.current = activePage;
   latestRegionRef.current = currentRegion;
+  pausedRef.current = paused;
 
   // 1. Single real-time Firestore listener bounded to 200 most recent sessions (paused during Razorpay checkout)
   useEffect(() => {
@@ -164,12 +166,13 @@ export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
     };
   }, [paused]);
 
-  // 2a. Clean leave removal on actual tab close / provider unmount (never fires on temporary checkout pause)
+  // 2a. Clean leave removal on actual tab close / provider unmount (skipped during active Razorpay/bank/UPI redirects)
   useEffect(() => {
     const sid = sessionIdRef.current;
     const visitorRef = doc(db, 'liveVisitors', sid);
 
     const handlePageHide = () => {
+      if (pausedRef.current) return;
       if (docCreatedRef.current) {
         docCreatedRef.current = false;
         void deleteDoc(visitorRef).catch(() => undefined);

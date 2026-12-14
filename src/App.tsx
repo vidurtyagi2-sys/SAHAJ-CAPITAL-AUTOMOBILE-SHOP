@@ -66,7 +66,12 @@ function StorefrontApp() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isRazorpayActive, setIsRazorpayActive] = useState(false);
   const [recoveredOrder, setRecoveredOrder] = useState<Order | null>(null);
-  const recoveryCheckedRef = useRef(false);
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  const placeOrderRef = useRef(placeOrder);
+  placeOrderRef.current = placeOrder;
+  const isRazorpayActiveRef = useRef(isRazorpayActive);
+  isRazorpayActiveRef.current = isRazorpayActive;
   const [isTrackOrderOpen, setIsTrackOrderOpen] = useState(false);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
   const [isCustomerAuthOpen, setIsCustomerAuthOpen] = useState(false);
@@ -76,61 +81,93 @@ function StorefrontApp() {
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  // Silent app-load check for mobile UPI redirects after a browser reload (never shows any UTR or manual recovery popup)
+  // Silent check on app load AND focus/pageshow/visibility return for UPI, Card 3DS OTP, and Net Banking redirects
   useEffect(() => {
-    if (recoveryCheckedRef.current) return;
-    recoveryCheckedRef.current = true;
-
-    setRazorpayCheckoutPaused(false);
-
-    const urlPaymentId = extractRazorpayPaymentIdFromUrl();
-    const pending = loadPendingRazorpayCheckout();
-
-    if (urlPaymentId) {
-      stripRazorpayParamsFromUrl();
-    }
-
-    const capturedPaymentId = urlPaymentId || pending?.razorpayPaymentId || '';
-
-    if (capturedPaymentId) {
-      const completedId = getCompletedOrderIdForPayment(capturedPaymentId);
-      const alreadySaved = buildRecoveredOrderLookup(
-        orders,
-        capturedPaymentId,
-        completedId || pending?.savedOrderId || pending?.orderId
-      );
-
-      if (alreadySaved) {
-        clearPendingRazorpayCheckout();
-        setRecoveredOrder(alreadySaved);
-        setIsCheckoutOpen(true);
-        return;
+    const checkReturnedPayment = (isInitialLoad: boolean) => {
+      if (isInitialLoad) {
+        setRazorpayCheckoutPaused(false);
       }
 
-      if (pending && pending.cart.length > 0) {
-        const isPartial = pending.paymentMethod === 'Partial COD';
-        const savedOrder = placeOrder(
-          pending.customer,
-          pending.paymentMethod,
-          isPartial ? `RZP-ADV: ${capturedPaymentId}` : `RZP: ${capturedPaymentId}`,
-          pending.shippingFee,
-          pending.discount,
+      const urlPaymentId = extractRazorpayPaymentIdFromUrl();
+      const pending = loadPendingRazorpayCheckout();
+
+      if (urlPaymentId) {
+        stripRazorpayParamsFromUrl();
+      }
+
+      const capturedPaymentId =
+        urlPaymentId ||
+        (pending?.status === 'payment_captured' ? pending.razorpayPaymentId || '' : '');
+
+      if (capturedPaymentId) {
+        const completedId = getCompletedOrderIdForPayment(capturedPaymentId);
+        const alreadySaved = buildRecoveredOrderLookup(
+          ordersRef.current,
           capturedPaymentId,
-          pending.cart,
-          pending.orderId
+          completedId || pending?.savedOrderId || pending?.pendingOrderId || pending?.orderId
         );
-        clearPendingRazorpayCheckout();
-        setRecoveredOrder(savedOrder);
-        setIsCheckoutOpen(true);
-        return;
-      }
-    }
 
-    // If the mobile browser reloaded with a stale pending checkout session and no payment ID, clear it silently
-    if (pending) {
-      clearPendingRazorpayCheckout();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        if (alreadySaved) {
+          clearPendingRazorpayCheckout();
+          setIsRazorpayActive(false);
+          setRazorpayCheckoutPaused(false);
+          setRecoveredOrder(alreadySaved);
+          setIsCheckoutOpen(true);
+          return;
+        }
+
+        if (pending && pending.cart.length > 0) {
+          const isPartial = pending.paymentMethod === 'Partial COD';
+          const savedOrder = placeOrderRef.current(
+            pending.customer,
+            pending.paymentMethod,
+            isPartial ? `RZP-ADV: ${capturedPaymentId}` : `RZP: ${capturedPaymentId}`,
+            pending.shippingFee,
+            pending.discount,
+            capturedPaymentId,
+            pending.cart,
+            pending.pendingOrderId || pending.orderId
+          );
+          clearPendingRazorpayCheckout();
+          setIsRazorpayActive(false);
+          setRazorpayCheckoutPaused(false);
+          setRecoveredOrder(savedOrder);
+          setIsCheckoutOpen(true);
+          return;
+        }
+      }
+
+      // On cold reload (not during an active checkout), silently clear stale abandoned pending records without any popup
+      if (isInitialLoad && pending && !isRazorpayActiveRef.current) {
+        const ageMs = Date.now() - (Number(pending.timestamp || pending.createdAt) || 0);
+        if (ageMs > 10_000) {
+          clearPendingRazorpayCheckout();
+        }
+      }
+    };
+
+    checkReturnedPayment(true);
+
+    const handleReturnCheck = () => {
+      checkReturnedPayment(false);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkReturnedPayment(false);
+      }
+    };
+
+    window.addEventListener('focus', handleReturnCheck);
+    window.addEventListener('pageshow', handleReturnCheck);
+    window.addEventListener('hashchange', handleReturnCheck);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.removeEventListener('focus', handleReturnCheck);
+      window.removeEventListener('pageshow', handleReturnCheck);
+      window.removeEventListener('hashchange', handleReturnCheck);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   const handleNavigatePage = (page: StorePageView, sectionId?: string) => {

@@ -6,7 +6,9 @@ const MAX_PENDING_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
 
 export interface PendingRazorpayCheckout {
   attemptId: string;
+  pendingOrderId: string;
   orderId: string;
+  timestamp: number;
   createdAt: number;
   customer: ShippingAddress;
   cart: CartItem[];
@@ -21,45 +23,129 @@ export interface PendingRazorpayCheckout {
   savedOrderId?: string;
 }
 
+// Primary in-memory store so Incognito / storage-restricted browsers never lose checkout state across UPI/Card/NetBanking redirects
+let inMemoryPendingCheckout: PendingRazorpayCheckout | null = null;
+const inMemoryCompletedPayments = new Map<string, string>();
+
+/**
+ * Explicitly clears window.onbeforeunload without registering any beforeunload listener,
+ * ensuring UPI app switches, Card 3DS OTP pages, and Net Banking redirects never trigger
+ * a browser "Leave site?" warning or break bfcache.
+ */
+export function clearBeforeUnloadHandlers(): void {
+  try {
+    if (typeof window !== 'undefined' && window.onbeforeunload !== null) {
+      window.onbeforeunload = null;
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function safeWriteStorage(key: string, value: string): void {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    // Incognito / strict storage fallback: in-memory state remains authoritative
+  }
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Incognito / strict storage fallback: in-memory state remains authoritative
+  }
+}
+
+function safeReadStorage(key: string): string | null {
+  try {
+    const fromSession = sessionStorage.getItem(key);
+    if (fromSession) return fromSession;
+  } catch {
+    // ignore
+  }
+  try {
+    const fromLocal = localStorage.getItem(key);
+    if (fromLocal) return fromLocal;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
 export function generateCheckoutOrderId(): string {
   return `SCA-ORD-${Math.floor(100000 + Math.random() * 900000)}`;
 }
 
 export function savePendingRazorpayCheckout(
-  data: Omit<PendingRazorpayCheckout, 'attemptId' | 'createdAt' | 'status' | 'orderId'> & {
+  data: Omit<
+    PendingRazorpayCheckout,
+    'attemptId' | 'pendingOrderId' | 'orderId' | 'timestamp' | 'createdAt' | 'status'
+  > & {
+    pendingOrderId?: string;
     orderId?: string;
   }
 ): PendingRazorpayCheckout {
-  const orderId = (data.orderId || '').trim() || generateCheckoutOrderId();
+  const resolvedOrderId =
+    (data.pendingOrderId || data.orderId || '').trim() || generateCheckoutOrderId();
+  const now = Date.now();
   const record: PendingRazorpayCheckout = {
     ...data,
-    orderId,
-    attemptId: `ATT-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`,
-    createdAt: Date.now(),
+    pendingOrderId: resolvedOrderId,
+    orderId: resolvedOrderId,
+    attemptId: `ATT-${now}-${Math.floor(1000 + Math.random() * 9000)}`,
+    timestamp: now,
+    createdAt: now,
     status: 'awaiting_payment',
   };
-  try {
-    localStorage.setItem(PENDING_RAZORPAY_KEY, JSON.stringify(record));
-  } catch (err) {
-    console.warn('[CheckoutRecovery] Unable to persist pending Razorpay checkout:', err);
-  }
+  inMemoryPendingCheckout = record;
+  safeWriteStorage(PENDING_RAZORPAY_KEY, JSON.stringify(record));
   return record;
 }
 
 export function loadPendingRazorpayCheckout(): PendingRazorpayCheckout | null {
+  if (inMemoryPendingCheckout) {
+    const ts = Number(inMemoryPendingCheckout.timestamp || inMemoryPendingCheckout.createdAt) || 0;
+    if (Date.now() - ts <= MAX_PENDING_AGE_MS) {
+      return inMemoryPendingCheckout;
+    }
+    inMemoryPendingCheckout = null;
+  }
+
   try {
-    const raw = localStorage.getItem(PENDING_RAZORPAY_KEY);
+    const raw = safeReadStorage(PENDING_RAZORPAY_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PendingRazorpayCheckout;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cart) || !parsed.customer) {
-      localStorage.removeItem(PENDING_RAZORPAY_KEY);
+      safeRemoveStorage(PENDING_RAZORPAY_KEY);
       return null;
     }
-    if (Date.now() - (Number(parsed.createdAt) || 0) > MAX_PENDING_AGE_MS) {
-      localStorage.removeItem(PENDING_RAZORPAY_KEY);
+    const ts = Number(parsed.timestamp || parsed.createdAt) || 0;
+    if (Date.now() - ts > MAX_PENDING_AGE_MS) {
+      safeRemoveStorage(PENDING_RAZORPAY_KEY);
       return null;
     }
-    return parsed;
+    const resolvedOrderId = (parsed.pendingOrderId || parsed.orderId || '').trim() || generateCheckoutOrderId();
+    const normalized: PendingRazorpayCheckout = {
+      ...parsed,
+      pendingOrderId: resolvedOrderId,
+      orderId: resolvedOrderId,
+      timestamp: ts || Date.now(),
+      createdAt: ts || Date.now(),
+    };
+    inMemoryPendingCheckout = normalized;
+    return normalized;
   } catch {
     return null;
   }
@@ -77,45 +163,41 @@ export function markPendingRazorpayCaptured(
     razorpayPaymentId: razorpayPaymentId.trim(),
     ...(savedOrderId ? { savedOrderId } : {}),
   };
-  try {
-    localStorage.setItem(PENDING_RAZORPAY_KEY, JSON.stringify(updated));
-  } catch {
-    // ignore storage errors
-  }
+  inMemoryPendingCheckout = updated;
+  safeWriteStorage(PENDING_RAZORPAY_KEY, JSON.stringify(updated));
   return updated;
 }
 
 export function clearPendingRazorpayCheckout(): void {
-  try {
-    localStorage.removeItem(PENDING_RAZORPAY_KEY);
-  } catch {
-    // ignore
-  }
+  inMemoryPendingCheckout = null;
+  safeRemoveStorage(PENDING_RAZORPAY_KEY);
 }
 
 export function recordCompletedRazorpayPayment(paymentId: string, orderId: string): void {
   const cleanPid = paymentId.trim();
   if (!cleanPid || !orderId) return;
+  inMemoryCompletedPayments.set(cleanPid, orderId);
   try {
-    const raw = localStorage.getItem(COMPLETED_PAYMENT_MAP_KEY);
+    const raw = safeReadStorage(COMPLETED_PAYMENT_MAP_KEY);
     const map: Record<string, string> = raw ? (JSON.parse(raw) as Record<string, string>) : {};
     map[cleanPid] = orderId;
-    // Keep last 40 completed payment mappings
     const keys = Object.keys(map);
     if (keys.length > 40) {
       keys.slice(0, keys.length - 40).forEach((k) => delete map[k]);
     }
-    localStorage.setItem(COMPLETED_PAYMENT_MAP_KEY, JSON.stringify(map));
+    safeWriteStorage(COMPLETED_PAYMENT_MAP_KEY, JSON.stringify(map));
   } catch {
-    // ignore
+    // ignore storage errors in Incognito
   }
 }
 
 export function getCompletedOrderIdForPayment(paymentId: string): string | null {
   const cleanPid = paymentId.trim();
   if (!cleanPid) return null;
+  const memHit = inMemoryCompletedPayments.get(cleanPid);
+  if (memHit) return memHit;
   try {
-    const raw = localStorage.getItem(COMPLETED_PAYMENT_MAP_KEY);
+    const raw = safeReadStorage(COMPLETED_PAYMENT_MAP_KEY);
     if (!raw) return null;
     const map = JSON.parse(raw) as Record<string, string>;
     return typeof map[cleanPid] === 'string' ? map[cleanPid] : null;
@@ -125,22 +207,29 @@ export function getCompletedOrderIdForPayment(paymentId: string): string | null 
 }
 
 /**
- * Extracts a Razorpay payment ID if the mobile browser redirected back with
+ * Extracts a Razorpay payment ID if the browser returned via redirect with
  * query parameters or hash parameters (e.g. ?razorpay_payment_id=pay_xxx).
  */
 export function extractRazorpayPaymentIdFromUrl(): string | null {
   try {
     const searchParams = new URLSearchParams(window.location.search);
     const fromSearch =
-      searchParams.get('razorpay_payment_id') || searchParams.get('rzp_payment_id');
+      searchParams.get('razorpay_payment_id') ||
+      searchParams.get('rzp_payment_id') ||
+      searchParams.get('payment_id');
     if (fromSearch && fromSearch.trim().length >= 4) {
       return fromSearch.trim();
     }
 
-    if (window.location.hash && window.location.hash.includes('razorpay_payment_id=')) {
+    if (
+      window.location.hash &&
+      (window.location.hash.includes('razorpay_payment_id=') ||
+        window.location.hash.includes('rzp_payment_id='))
+    ) {
       const hashPart = window.location.hash.split('?')[1] || window.location.hash.slice(1);
       const hashParams = new URLSearchParams(hashPart);
-      const fromHash = hashParams.get('razorpay_payment_id');
+      const fromHash =
+        hashParams.get('razorpay_payment_id') || hashParams.get('rzp_payment_id');
       if (fromHash && fromHash.trim().length >= 4) {
         return fromHash.trim();
       }
@@ -158,14 +247,18 @@ export function stripRazorpayParamsFromUrl(): void {
   try {
     const url = new URL(window.location.href);
     let changed = false;
-    ['razorpay_payment_id', 'razorpay_order_id', 'razorpay_signature', 'rzp_payment_id'].forEach(
-      (param) => {
-        if (url.searchParams.has(param)) {
-          url.searchParams.delete(param);
-          changed = true;
-        }
+    [
+      'razorpay_payment_id',
+      'razorpay_order_id',
+      'razorpay_signature',
+      'rzp_payment_id',
+      'payment_id',
+    ].forEach((param) => {
+      if (url.searchParams.has(param)) {
+        url.searchParams.delete(param);
+        changed = true;
       }
-    );
+    });
     if (changed) {
       window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
     }
@@ -188,13 +281,17 @@ export function unlockMobileScrollAfterRazorpay(): void {
 }
 
 /**
- * Toggles the lightweight checkout mode CSS class on document.body so heavy CSS marquees
- * and ambient animations pause while Razorpay / UPI app redirect is active.
+ * Toggles lightweight checkout mode while Razorpay / UPI / Card 3DS / Net Banking is active:
+ * - Clears window.onbeforeunload so redirects never show a "Leave site?" prompt
+ * - Pauses heavy CSS marquees and ambient animations to minimize Chrome RAM
+ * - Cleanly restores mobile scrolling once payment closes
  */
 export function setRazorpayCheckoutPaused(paused: boolean): void {
   try {
     document.body.classList.toggle('rzp-checkout-active', paused);
-    if (!paused) {
+    if (paused) {
+      clearBeforeUnloadHandlers();
+    } else {
       unlockMobileScrollAfterRazorpay();
     }
   } catch {
@@ -202,7 +299,11 @@ export function setRazorpayCheckoutPaused(paused: boolean): void {
   }
 }
 
-export function buildRecoveredOrderLookup(orders: Order[], paymentId?: string, savedOrderId?: string): Order | null {
+export function buildRecoveredOrderLookup(
+  orders: Order[],
+  paymentId?: string,
+  savedOrderId?: string
+): Order | null {
   if (savedOrderId) {
     const byId = orders.find((o) => o.id === savedOrderId);
     if (byId) return byId;

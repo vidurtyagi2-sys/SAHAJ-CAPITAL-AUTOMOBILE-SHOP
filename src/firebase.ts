@@ -100,8 +100,8 @@ testConnection();
 // Defensive Payload Sanitizers (strictly synchronized with firebase-blueprint.json)
 // ============================================================================
 function clampStr(val: unknown, maxLen: number, fallback = ''): string {
-  const s = typeof val === 'string' ? val.trim() : fallback;
-  return s.slice(0, maxLen);
+  const raw = typeof val === 'string' ? val.trim() : '';
+  return (raw || fallback).slice(0, maxLen);
 }
 
 function sanitizeDocId(raw: string, prefix: string): string {
