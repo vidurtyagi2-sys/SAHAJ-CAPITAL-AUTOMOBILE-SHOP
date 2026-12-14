@@ -39,12 +39,19 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
       </div>
 
       <div>
-        <h3 className="text-2xl font-black text-slate-900">Parts Booking Confirmed!</h3>
+        <h3 className="text-2xl font-black text-slate-900">Order Placed Successfully</h3>
         <p className="text-sm text-slate-600 mt-1">
-          Dhanyawad! Sahaj Capital Automobile team is preparing your package.
+          Thank you for shopping with Sahaj Capital Automobile. Your order has been confirmed and saved.
         </p>
-        <div className="inline-block mt-3 px-3 py-1 bg-red-50 border border-red-200 rounded-lg text-red-700 font-mono text-sm font-bold">
-          Order Booking ID: {order.id}
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <div className="inline-block px-3 py-1 bg-red-50 border border-red-200 rounded-lg text-red-700 font-mono text-xs sm:text-sm font-bold">
+            Order ID: {order.id}
+          </div>
+          {order.razorpayPaymentId && (
+            <div className="inline-block px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 font-mono text-xs sm:text-sm font-bold">
+              Payment ID: {order.razorpayPaymentId}
+            </div>
+          )}
         </div>
       </div>
 
@@ -69,15 +76,60 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         </div>
         {order.razorpayPaymentId && (
           <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
-            <span className="text-slate-500 shrink-0">Razorpay Payment ID:</span>
+            <span className="text-slate-500 shrink-0">Payment ID:</span>
             <span className="text-slate-900 font-mono font-bold text-right">{order.razorpayPaymentId}</span>
+          </div>
+        )}
+
+        {/* Itemized Order Summary */}
+        {Array.isArray(order.items) && order.items.length > 0 && (
+          <div className="pt-1 pb-2 border-b border-slate-200 space-y-1.5">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Order Summary ({order.items.reduce((sum, item) => sum + item.quantity, 0)} item
+              {order.items.reduce((sum, item) => sum + item.quantity, 0) === 1 ? '' : 's'})
+            </p>
+            <div className="space-y-1.5">
+              {order.items.map((item, idx) => (
+                <div key={`${item.id}-${idx}`} className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-slate-900 font-semibold leading-snug truncate">
+                      {item.name}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Qty: {item.quantity} × ₹{item.price.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                  <span className="text-slate-900 font-bold tabular-nums shrink-0">
+                    ₹{(item.price * item.quantity).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
         {/* Order Total & Partial COD Breakdown */}
         <div className="pt-1 pb-2 border-b border-slate-200 space-y-1.5">
-          <div className="flex justify-between">
-            <span className="text-slate-600 font-medium">Order Total:</span>
+          <div className="flex justify-between text-slate-600">
+            <span>Subtotal:</span>
+            <span className="font-semibold text-slate-900 tabular-nums">
+              ₹{order.subtotal.toLocaleString('en-IN')}
+            </span>
+          </div>
+          {order.discount > 0 && (
+            <div className="flex justify-between text-emerald-700 font-semibold">
+              <span>Prepaid Discount:</span>
+              <span className="tabular-nums">-₹{order.discount.toLocaleString('en-IN')}</span>
+            </div>
+          )}
+          <div className="flex justify-between text-slate-600">
+            <span>Shipping:</span>
+            <span className="font-semibold text-slate-900 tabular-nums">
+              {order.shippingFee === 0 ? 'FREE' : `₹${order.shippingFee.toLocaleString('en-IN')}`}
+            </span>
+          </div>
+          <div className="flex justify-between pt-1 border-t border-slate-200/80">
+            <span className="text-slate-800 font-bold">Order Total:</span>
             <span className="text-slate-900 font-black text-sm tabular-nums">
               ₹{order.total.toLocaleString('en-IN')}
             </span>

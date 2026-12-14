@@ -6,6 +6,7 @@ const MAX_PENDING_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
 
 export interface PendingRazorpayCheckout {
   attemptId: string;
+  orderId: string;
   createdAt: number;
   customer: ShippingAddress;
   cart: CartItem[];
@@ -20,11 +21,19 @@ export interface PendingRazorpayCheckout {
   savedOrderId?: string;
 }
 
+export function generateCheckoutOrderId(): string {
+  return `SCA-ORD-${Math.floor(100000 + Math.random() * 900000)}`;
+}
+
 export function savePendingRazorpayCheckout(
-  data: Omit<PendingRazorpayCheckout, 'attemptId' | 'createdAt' | 'status'>
+  data: Omit<PendingRazorpayCheckout, 'attemptId' | 'createdAt' | 'status' | 'orderId'> & {
+    orderId?: string;
+  }
 ): PendingRazorpayCheckout {
+  const orderId = (data.orderId || '').trim() || generateCheckoutOrderId();
   const record: PendingRazorpayCheckout = {
     ...data,
+    orderId,
     attemptId: `ATT-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`,
     createdAt: Date.now(),
     status: 'awaiting_payment',
@@ -173,6 +182,21 @@ export function unlockMobileScrollAfterRazorpay(): void {
     document.body.style.overflow = '';
     document.body.style.position = '';
     document.documentElement.style.overflow = '';
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Toggles the lightweight checkout mode CSS class on document.body so heavy CSS marquees
+ * and ambient animations pause while Razorpay / UPI app redirect is active.
+ */
+export function setRazorpayCheckoutPaused(paused: boolean): void {
+  try {
+    document.body.classList.toggle('rzp-checkout-active', paused);
+    if (!paused) {
+      unlockMobileScrollAfterRazorpay();
+    }
   } catch {
     // ignore
   }

@@ -120,13 +120,23 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     pickup_pincode: BUSINESS_DETAILS.pickupPincode,
   };
 
+  const EMAILJS_TIMEOUT_MS = 5000;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
   try {
-    const response = await emailjs.send(
+    const sendPromise = emailjs.send(
       EMAILJS_SERVICE_ID,
       EMAILJS_TEMPLATE_ID,
       templateParams,
       { publicKey: EMAILJS_PUBLIC_KEY }
     );
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error(`EmailJS request timed out after ${EMAILJS_TIMEOUT_MS}ms`));
+      }, EMAILJS_TIMEOUT_MS);
+    });
+
+    const response = await Promise.race([sendPromise, timeoutPromise]);
     console.log('[EmailJS] Order confirmation email sent successfully:', {
       serviceId: EMAILJS_SERVICE_ID,
       templateId: EMAILJS_TEMPLATE_ID,
@@ -158,7 +168,11 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
       templateId: EMAILJS_TEMPLATE_ID,
       orderId: order.id,
       toEmail,
-      error,
+      error: error instanceof Error ? error.message : error,
     });
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 }

@@ -36,7 +36,11 @@ const HOME_BANNERS: BannerSlide[] = [
   },
 ];
 
-export const HomeBannerSlider: React.FC = () => {
+interface HomeBannerSliderProps {
+  paused?: boolean;
+}
+
+export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({ paused = false }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
@@ -44,12 +48,12 @@ export const HomeBannerSlider: React.FC = () => {
   const totalSlides = HOME_BANNERS.length;
 
   useEffect(() => {
-    if (isPaused) return;
+    if (isPaused || paused) return;
     const timer = setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % totalSlides);
     }, 3800);
     return () => clearInterval(timer);
-  }, [isPaused, totalSlides]);
+  }, [isPaused, paused, totalSlides]);
 
   const handlePrev = (e: React.MouseEvent) => {
     e.stopPropagation();

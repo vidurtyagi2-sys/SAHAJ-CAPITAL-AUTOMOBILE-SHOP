@@ -28,16 +28,14 @@ import { SparePart, Order } from './types';
 import { PolicyTab } from './data/policiesData';
 import { ShoppingBag, ArrowUp, ArrowLeft } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
-import { PendingPaymentRecoveryModal } from './components/PendingPaymentRecoveryModal';
 import {
-  PendingRazorpayCheckout,
   buildRecoveredOrderLookup,
   clearPendingRazorpayCheckout,
   extractRazorpayPaymentIdFromUrl,
   getCompletedOrderIdForPayment,
   loadPendingRazorpayCheckout,
+  setRazorpayCheckoutPaused,
   stripRazorpayParamsFromUrl,
-  unlockMobileScrollAfterRazorpay,
 } from './utils/pendingRazorpayOrder';
 
 export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog';
@@ -57,7 +55,6 @@ function StorefrontApp() {
     cart,
     orders,
     placeOrder,
-    addToCart,
     settings,
     currentUser,
     firebaseState,
@@ -67,8 +64,8 @@ function StorefrontApp() {
   const [selectedProduct, setSelectedProduct] = useState<SparePart | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isRazorpayActive, setIsRazorpayActive] = useState(false);
   const [recoveredOrder, setRecoveredOrder] = useState<Order | null>(null);
-  const [pendingRecovery, setPendingRecovery] = useState<PendingRazorpayCheckout | null>(null);
   const recoveryCheckedRef = useRef(false);
   const [isTrackOrderOpen, setIsTrackOrderOpen] = useState(false);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
@@ -79,12 +76,12 @@ function StorefrontApp() {
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  // App-load recovery check for mobile UPI (Paytm/PhonePe/GPay) redirects or mid-checkout browser reloads
+  // Silent app-load check for mobile UPI redirects after a browser reload (never shows any UTR or manual recovery popup)
   useEffect(() => {
     if (recoveryCheckedRef.current) return;
     recoveryCheckedRef.current = true;
 
-    unlockMobileScrollAfterRazorpay();
+    setRazorpayCheckoutPaused(false);
 
     const urlPaymentId = extractRazorpayPaymentIdFromUrl();
     const pending = loadPendingRazorpayCheckout();
@@ -100,7 +97,7 @@ function StorefrontApp() {
       const alreadySaved = buildRecoveredOrderLookup(
         orders,
         capturedPaymentId,
-        completedId || pending?.savedOrderId
+        completedId || pending?.savedOrderId || pending?.orderId
       );
 
       if (alreadySaved) {
@@ -119,7 +116,8 @@ function StorefrontApp() {
           pending.shippingFee,
           pending.discount,
           capturedPaymentId,
-          pending.cart
+          pending.cart,
+          pending.orderId
         );
         clearPendingRazorpayCheckout();
         setRecoveredOrder(savedOrder);
@@ -128,45 +126,12 @@ function StorefrontApp() {
       }
     }
 
-    // If the mobile browser reloaded while the customer was in Paytm/UPI before returning a payment ID
-    if (pending && pending.status === 'awaiting_payment' && pending.cart.length > 0) {
-      setPendingRecovery(pending);
+    // If the mobile browser reloaded with a stale pending checkout session and no payment ID, clear it silently
+    if (pending) {
+      clearPendingRazorpayCheckout();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const handleConfirmRecoveredPayment = (referenceId: string) => {
-    if (!pendingRecovery) return;
-    const isPartial = pendingRecovery.paymentMethod === 'Partial COD';
-    const savedOrder = placeOrder(
-      pendingRecovery.customer,
-      pendingRecovery.paymentMethod,
-      isPartial ? `RZP-ADV: ${referenceId}` : `RZP: ${referenceId}`,
-      pendingRecovery.shippingFee,
-      pendingRecovery.discount,
-      referenceId,
-      pendingRecovery.cart
-    );
-    clearPendingRazorpayCheckout();
-    setPendingRecovery(null);
-    setRecoveredOrder(savedOrder);
-    setIsCheckoutOpen(true);
-  };
-
-  const handleRetryRecoveredCheckout = () => {
-    if (pendingRecovery && cart.length === 0 && pendingRecovery.cart.length > 0) {
-      pendingRecovery.cart.forEach((item) => addToCart(item.part, item.quantity));
-    }
-    clearPendingRazorpayCheckout();
-    setPendingRecovery(null);
-    setRecoveredOrder(null);
-    setIsCheckoutOpen(true);
-  };
-
-  const handleDismissRecovery = () => {
-    clearPendingRazorpayCheckout();
-    setPendingRecovery(null);
-  };
 
   const handleNavigatePage = (page: StorePageView, sectionId?: string) => {
     if (adminMode) setAdminMode(false);
@@ -183,7 +148,7 @@ function StorefrontApp() {
   const visitorPage = adminMode && firebaseState.isAdmin ? 'admin' : activePage;
 
   return (
-    <LiveVisitorsProvider activePage={visitorPage}>
+    <LiveVisitorsProvider activePage={visitorPage} paused={isRazorpayActive}>
       {adminMode && firebaseState.isAdmin ? (
         <>
           <AdminPanel
@@ -218,7 +183,7 @@ function StorefrontApp() {
       <main className="flex-1">
         {activePage === 'home' ? (
           <>
-            <HomeBannerSlider />
+            <HomeBannerSlider paused={isRazorpayActive} />
             <BikeBrandMarquee />
             <HeroSection />
             <CatalogSection onSelectProduct={(p) => setSelectedProduct(p)} />
@@ -314,6 +279,7 @@ function StorefrontApp() {
         onClose={() => {
           setIsCheckoutOpen(false);
           setRecoveredOrder(null);
+          setIsRazorpayActive(false);
         }}
         onOrderSuccess={() => {
           // keep open on success screen
@@ -322,14 +288,7 @@ function StorefrontApp() {
         onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
         recoveredOrder={recoveredOrder}
         onClearRecoveredOrder={() => setRecoveredOrder(null)}
-      />
-
-      {/* Mobile UPI / Razorpay Reload Recovery Prompt */}
-      <PendingPaymentRecoveryModal
-        pending={pendingRecovery}
-        onConfirmPaid={handleConfirmRecoveredPayment}
-        onRetryCheckout={handleRetryRecoveredCheckout}
-        onDismiss={handleDismissRecovery}
+        onRazorpayActiveChange={setIsRazorpayActive}
       />
 
       {/* Track Shipment Modal */}

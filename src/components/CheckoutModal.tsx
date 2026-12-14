@@ -15,8 +15,10 @@ import { CheckoutPaymentStep } from './checkout/CheckoutPaymentStep';
 import { CheckoutSuccessView } from './checkout/CheckoutSuccessView';
 import {
   clearPendingRazorpayCheckout,
+  generateCheckoutOrderId,
   markPendingRazorpayCaptured,
   savePendingRazorpayCheckout,
+  setRazorpayCheckoutPaused,
   unlockMobileScrollAfterRazorpay,
 } from '../utils/pendingRazorpayOrder';
 
@@ -55,6 +57,7 @@ interface CheckoutModalProps {
   onOpenCustomerAuth?: () => void;
   recoveredOrder?: Order | null;
   onClearRecoveredOrder?: () => void;
+  onRazorpayActiveChange?: (active: boolean) => void;
 }
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
@@ -65,6 +68,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onOpenCustomerAuth,
   recoveredOrder = null,
   onClearRecoveredOrder,
+  onRazorpayActiveChange,
 }) => {
   const {
     cart,
@@ -125,6 +129,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const paymentHandledRef = useRef(false);
+
+  const setPaymentBusy = (active: boolean) => {
+    setIsProcessing(active);
+    setRazorpayCheckoutPaused(active);
+    onRazorpayActiveChange?.(active);
+  };
+
+  useEffect(() => {
+    return () => {
+      setRazorpayCheckoutPaused(false);
+      onRazorpayActiveChange?.(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const performPincodeLookup = async (pinToCheck: string, forceOverwriteCity = true) => {
     const pin = pinToCheck.replace(/\D/g, '').slice(0, 6);
@@ -197,20 +215,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (!isOpen) {
       pincodeAbortRef.current?.abort();
       lastFetchedPinRef.current = '';
-      setIsProcessing(false);
+      setPaymentBusy(false);
       setStep('details');
       setCreatedOrder(null);
-      unlockMobileScrollAfterRazorpay();
       return;
     }
 
-    // If opened to display a recovered post-UPI-redirect order, go straight to Order Successful screen
+    // If opened to display a recovered post-UPI-redirect order, go straight to Order Placed Successfully screen
     if (recoveredOrder) {
-      setIsProcessing(false);
+      setPaymentBusy(false);
       setPaymentError(null);
       setCreatedOrder(recoveredOrder);
       setStep('success');
-      unlockMobileScrollAfterRazorpay();
       return;
     }
 
@@ -261,8 +277,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           window.getComputedStyle(rzpContainer).display !== 'none' &&
           window.getComputedStyle(rzpContainer).visibility !== 'hidden';
         if (!isRzpVisible) {
-          unlockMobileScrollAfterRazorpay();
-          setIsProcessing(false);
+          setPaymentBusy(false);
         }
       }, 2500);
     };
@@ -271,6 +286,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       document.removeEventListener('visibilitychange', handleVisibility);
       if (timerId !== null) window.clearTimeout(timerId);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, isProcessing]);
 
   // Automatically fetch City & State whenever a valid 6-digit PIN code is entered in Shipping & Delivery Details
@@ -390,8 +406,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   const handleCloseModal = () => {
-    unlockMobileScrollAfterRazorpay();
-    setIsProcessing(false);
+    setPaymentBusy(false);
     if (recoveredOrder) {
       onClearRecoveredOrder?.();
     }
@@ -403,13 +418,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     transactionRef?: string,
     razorpayPaymentId?: string,
     snapshot?: {
+      orderId?: string;
       customer: ShippingAddress;
       cart: typeof cart;
       shippingFee: number;
       discount: number;
     }
   ) => {
-    unlockMobileScrollAfterRazorpay();
+    setPaymentBusy(false);
     const effectiveCustomer: ShippingAddress = snapshot?.customer || {
       ...customer,
       phone: normalizePhoneToE164(customer.phone) || customer.phone.trim(),
@@ -428,10 +444,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       effectiveShipping,
       appliedDiscount,
       razorpayPaymentId,
-      snapshot?.cart
+      snapshot?.cart,
+      snapshot?.orderId
     );
 
-    setIsProcessing(false);
     setPaymentError(null);
     setCreatedOrder(newOrder);
     setStep('success');
@@ -498,12 +514,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
 
     paymentHandledRef.current = false;
-    setIsProcessing(true);
+    // Immediately pause heavy background marquees, visitor polling, and banner timers to keep Chrome RAM minimal during UPI switch
+    setPaymentBusy(true);
 
     const loaded = await loadRazorpayCheckoutScript();
     const RazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
     if (!loaded || !RazorpayCtor) {
-      setIsProcessing(false);
+      setPaymentBusy(false);
       setPaymentError(
         'Could not load Razorpay Checkout. Please check your internet connection and try again.'
       );
@@ -513,8 +530,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     const contactNumber =
       normalizePhoneToE164(customer.phone) || customer.phone.replace(/\D/g, '').slice(-10);
 
-    // Build an immutable order snapshot and save to localStorage BEFORE opening Razorpay
-    // so if a mobile UPI app redirect (Paytm/PhonePe/GPay) reloads the browser, zero order data is lost.
+    // Pre-generate Order ID and persist the immutable pending order payload in localStorage BEFORE opening Razorpay
+    const pendingOrderId = generateCheckoutOrderId();
     const normalizedCustomerSnapshot: ShippingAddress = {
       ...customer,
       phone: contactNumber || customer.phone.trim(),
@@ -527,6 +544,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       : 'Online (Razorpay)';
 
     savePendingRazorpayCheckout({
+      orderId: pendingOrderId,
       customer: normalizedCustomerSnapshot,
       cart: cartSnapshot,
       paymentMethod: resolvedMethod,
@@ -544,8 +562,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         currency: 'INR',
         name: 'SAHAJ CAPITAL AUTOMOBILE',
         description: isPartialCod
-          ? 'Partial COD ₹150 Token Advance - Two-Wheeler Genuine Spare Parts'
-          : 'Two-Wheeler Genuine Spare Parts Order',
+          ? `Partial COD ₹150 Token Advance · ${pendingOrderId}`
+          : `Genuine Spare Parts Order · ${pendingOrderId}`,
+        notes: {
+          order_id: pendingOrderId,
+          customer_phone: contactNumber,
+        },
         prefill: {
           name: customer.fullName.trim(),
           email: customer.email.trim(),
@@ -583,7 +605,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             if (paymentHandledRef.current) return;
             const paymentId = (response?.razorpay_payment_id || '').trim();
             if (!paymentId) {
-              setIsProcessing(false);
+              setPaymentBusy(false);
               setPaymentError(
                 'Payment verification failed because no Razorpay payment ID was returned. Please try again.'
               );
@@ -591,13 +613,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             }
             paymentHandledRef.current = true;
             // Mark payment captured immediately in localStorage before finalizing state & Firestore write
-            markPendingRazorpayCaptured(paymentId);
+            markPendingRazorpayCaptured(paymentId, pendingOrderId);
 
             finalizePlacedOrder(
               resolvedMethod,
               isPartialCod ? `RZP-ADV: ${paymentId}` : `RZP: ${paymentId}`,
               paymentId,
               {
+                orderId: pendingOrderId,
                 customer: normalizedCustomerSnapshot,
                 cart: cartSnapshot,
                 shippingFee: shippingFeeSnapshot,
@@ -606,19 +629,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             );
           } catch (err) {
             console.error('[RazorpayHandler] Error finalizing order:', err);
-            unlockMobileScrollAfterRazorpay();
-            setIsProcessing(false);
+            setPaymentBusy(false);
             setPaymentError(
-              'Payment succeeded, but there was a brief browser hiccup. Refresh the page to automatically finish saving your order, or contact support at 95489 84717.'
+              'Payment succeeded, but there was a brief browser hiccup. Please check My Account or contact support at 95489 84717.'
             );
           }
         },
         modal: {
           ondismiss: () => {
-            unlockMobileScrollAfterRazorpay();
-            if (paymentHandledRef.current) return;
+            if (paymentHandledRef.current) {
+              setPaymentBusy(false);
+              return;
+            }
             clearPendingRazorpayCheckout();
-            setIsProcessing(false);
+            setPaymentBusy(false);
             setPaymentError(
               isPartialCod
                 ? '₹150 token advance payment was cancelled. No COD order was placed — please complete the ₹150 token payment or choose Full Prepaid Online.'
@@ -629,11 +653,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       });
 
       rzp.on('payment.failed', (failureResponse: RazorpayPaymentFailedResponse) => {
-        unlockMobileScrollAfterRazorpay();
-        if (paymentHandledRef.current) return;
+        if (paymentHandledRef.current) {
+          setPaymentBusy(false);
+          return;
+        }
         paymentHandledRef.current = true;
         clearPendingRazorpayCheckout();
-        setIsProcessing(false);
+        setPaymentBusy(false);
         const reason = failureResponse?.error?.description?.trim();
         setPaymentError(
           reason
@@ -644,9 +670,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       rzp.open();
     } catch {
-      unlockMobileScrollAfterRazorpay();
       clearPendingRazorpayCheckout();
-      setIsProcessing(false);
+      setPaymentBusy(false);
       setPaymentError(
         'Unable to open Razorpay Checkout. Please retry or contact us on WhatsApp at 95489 84717.'
       );
@@ -665,7 +690,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 {step === 'auth' && 'Customer Login for Booking'}
                 {step === 'details' && 'Step 1: Shipping & Delivery Details'}
                 {step === 'payment' && 'Step 2: Payment & Booking Confirmation'}
-                {step === 'success' && 'Booking Confirmed Successfully!'}
+                {step === 'success' && 'Order Placed Successfully'}
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                 {step === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}

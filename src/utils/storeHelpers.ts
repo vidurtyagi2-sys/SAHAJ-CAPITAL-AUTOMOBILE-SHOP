@@ -485,6 +485,7 @@ export function buildNewOrderRecord(params: {
   shippingFeeOverride?: number;
   discountOverride?: number;
   razorpayPaymentId?: string;
+  orderIdOverride?: string;
 }): Order {
   const {
     cart,
@@ -496,6 +497,7 @@ export function buildNewOrderRecord(params: {
     shippingFeeOverride,
     discountOverride,
     razorpayPaymentId,
+    orderIdOverride,
   } = params;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
@@ -583,8 +585,11 @@ export function buildNewOrderRecord(params: {
     ? rawRtoBase
     : `${rawRtoBase}, Pincode: ${pickupPincode}`;
 
+  const resolvedOrderId =
+    (orderIdOverride || '').trim() || `SCA-ORD-${Math.floor(100000 + Math.random() * 900000)}`;
+
   return {
-    id: `SCA-ORD-${Math.floor(1000 + Math.random() * 9000)}`,
+    id: resolvedOrderId,
     date: new Date().toISOString(),
     customerId: currentUser?.id || `cust-${Date.now()}`,
     customer,

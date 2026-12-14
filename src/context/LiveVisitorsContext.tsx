@@ -80,11 +80,13 @@ function sanitizeRegion(raw?: string): string {
 
 interface LiveVisitorsProviderProps {
   activePage: VisitorPageKey;
+  paused?: boolean;
   children: React.ReactNode;
 }
 
 export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
   activePage,
+  paused = false,
   children,
 }) => {
   const { deliveryPincode, currentUser } = useStore();
@@ -116,8 +118,10 @@ export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
   latestPageRef.current = activePage;
   latestRegionRef.current = currentRegion;
 
-  // 1. Single real-time Firestore listener bounded to 200 most recent sessions
+  // 1. Single real-time Firestore listener bounded to 200 most recent sessions (paused during Razorpay checkout)
   useEffect(() => {
+    if (paused) return;
+
     const liveQuery = query(
       collection(db, 'liveVisitors'),
       orderBy('lastSeenAt', 'desc'),
@@ -158,10 +162,34 @@ export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
       unsubscribe();
       clearInterval(freshnessTimer);
     };
+  }, [paused]);
+
+  // 2a. Clean leave removal on actual tab close / provider unmount (never fires on temporary checkout pause)
+  useEffect(() => {
+    const sid = sessionIdRef.current;
+    const visitorRef = doc(db, 'liveVisitors', sid);
+
+    const handlePageHide = () => {
+      if (docCreatedRef.current) {
+        docCreatedRef.current = false;
+        void deleteDoc(visitorRef).catch(() => undefined);
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      if (docCreatedRef.current) {
+        docCreatedRef.current = false;
+        void deleteDoc(visitorRef).catch(() => undefined);
+      }
+    };
   }, []);
 
-  // 2. Heartbeat writer (initial register + 75s visibility-gated ping + clean leave removal)
+  // 2b. Heartbeat writer (initial register + 75s visibility-gated ping, suspended during Razorpay checkout)
   useEffect(() => {
+    if (paused) return;
+
     const sid = sessionIdRef.current;
     const visitorRef = doc(db, 'liveVisitors', sid);
     let cancelled = false;
@@ -223,31 +251,18 @@ export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
       }
     };
 
-    const handlePageHide = () => {
-      if (docCreatedRef.current) {
-        docCreatedRef.current = false;
-        void deleteDoc(visitorRef).catch(() => undefined);
-      }
-    };
-
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pagehide', handlePageHide);
 
     return () => {
       cancelled = true;
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pagehide', handlePageHide);
-      if (docCreatedRef.current) {
-        docCreatedRef.current = false;
-        void deleteDoc(visitorRef).catch(() => undefined);
-      }
     };
-  }, []);
+  }, [paused]);
 
-  // 3. Update presence metadata when page or coarse Indian state changes (only after initial create)
+  // 3. Update presence metadata when page or coarse Indian state changes (only after initial create & not paused)
   useEffect(() => {
-    if (!docCreatedRef.current) return;
+    if (paused || !docCreatedRef.current) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const visitorRef = doc(db, 'liveVisitors', sessionIdRef.current);
     void updateDoc(visitorRef, {
@@ -255,7 +270,7 @@ export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
       region: currentRegion,
       lastSeenAt: serverTimestamp(),
     }).catch(() => undefined);
-  }, [activePage, currentRegion]);
+  }, [activePage, currentRegion, paused]);
 
   const value = useMemo<LiveVisitorsContextValue>(() => {
     const cutoff = nowTick - ACTIVE_WINDOW_MS;

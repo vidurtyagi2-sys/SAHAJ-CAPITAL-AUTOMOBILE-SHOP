@@ -232,7 +232,8 @@ interface StoreContextType {
     shippingFeeOverride?: number,
     discountOverride?: number,
     razorpayPaymentId?: string,
-    cartOverride?: CartItem[]
+    cartOverride?: CartItem[],
+    orderIdOverride?: string
   ) => Order;
   updateOrderStatus: (
     orderId: string,
@@ -1505,9 +1506,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     shippingFeeOverride?: number,
     discountOverride?: number,
     razorpayPaymentId?: string,
-    cartOverride?: CartItem[]
+    cartOverride?: CartItem[],
+    orderIdOverride?: string
   ): Order => {
     const cleanPaymentId = razorpayPaymentId?.trim() || '';
+    const cleanOrderIdOverride = orderIdOverride?.trim() || undefined;
 
     // Idempotency guard: if this Razorpay payment ID already produced an order, return it immediately
     if (cleanPaymentId) {
@@ -1534,6 +1537,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       shippingFeeOverride,
       discountOverride,
       razorpayPaymentId: cleanPaymentId || undefined,
+      orderIdOverride: cleanOrderIdOverride,
     });
 
     // Batch stock deduction in a single state update to prevent UI re-render storms on mobile
@@ -1575,27 +1579,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Immediately write the order to Firestore 'orders' collection (non-throwing with offline retry queue)
     void persistOrderToFirestore(newOrder, true);
 
-    // Defer EmailJS & Make.com SMS webhook asynchronously in the background so they never block the UI
-    window.setTimeout(() => {
-      try {
-        void Promise.resolve()
-          .then(() => triggerOrderSmsWebhook(newOrder))
-          .catch((err) => {
-            console.warn('[OrderWebhook] Background SMS dispatch failed:', err);
-          });
-      } catch (err) {
-        console.warn('[OrderWebhook] Background SMS setup error:', err);
-      }
-      try {
-        void Promise.resolve()
-          .then(() => sendOrderConfirmationEmail(newOrder))
-          .catch((err) => {
-            console.warn('[OrderEmail] Background EmailJS dispatch failed:', err);
-          });
-      } catch (err) {
-        console.warn('[OrderEmail] Background EmailJS setup error:', err);
-      }
-    }, 120);
+    // Defer EmailJS & Make.com SMS webhook until AFTER the Order Successful screen has painted (5s timeout inside each)
+    const scheduleBackgroundNotifications = () => {
+      window.setTimeout(() => {
+        try {
+          void Promise.resolve()
+            .then(() => triggerOrderSmsWebhook(newOrder))
+            .catch((err) => {
+              console.warn('[OrderWebhook] Background SMS dispatch failed:', err);
+            });
+        } catch (err) {
+          console.warn('[OrderWebhook] Background SMS setup error:', err);
+        }
+        try {
+          void Promise.resolve()
+            .then(() => sendOrderConfirmationEmail(newOrder))
+            .catch((err) => {
+              console.warn('[OrderEmail] Background EmailJS dispatch failed:', err);
+            });
+        } catch (err) {
+          console.warn('[OrderEmail] Background EmailJS setup error:', err);
+        }
+      }, 250);
+    };
+
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(scheduleBackgroundNotifications);
+    } else {
+      scheduleBackgroundNotifications();
+    }
 
     return newOrder;
   };

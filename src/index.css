@@ -130,5 +130,15 @@
   }
 }
 
-
-
+/* Pause heavy CSS marquee & ambient compositor animations while Razorpay / UPI app switch is active */
+body.rzp-checkout-active .animate-bike-brand-marquee,
+body.rzp-checkout-active .animate-oem-brand-marquee,
+body.rzp-checkout-active .animate-announcement-marquee,
+body.rzp-checkout-active .animate-courier-partners-marquee,
+body.rzp-checkout-active .animate-payment-badges-marquee,
+body.rzp-checkout-active .animate-pulse,
+body.rzp-checkout-active .animate-ping,
+body.rzp-checkout-active .animate-bounce {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
