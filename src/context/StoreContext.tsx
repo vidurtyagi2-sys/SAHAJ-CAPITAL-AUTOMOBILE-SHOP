@@ -89,6 +89,11 @@ import {
 import { triggerOrderSmsWebhook } from '../utils/orderWebhook';
 import { sendOrderConfirmationEmail } from '../utils/orderEmail';
 import {
+  clearPendingRazorpayCheckout,
+  getCompletedOrderIdForPayment,
+  recordCompletedRazorpayPayment,
+} from '../utils/pendingRazorpayOrder';
+import {
   loadInitialTeamMembers,
   saveLocalTeamMembers,
   loadInitialBlogPosts,
@@ -226,7 +231,8 @@ interface StoreContextType {
     transactionRef?: string,
     shippingFeeOverride?: number,
     discountOverride?: number,
-    razorpayPaymentId?: string
+    razorpayPaymentId?: string,
+    cartOverride?: CartItem[]
   ) => Order;
   updateOrderStatus: (
     orderId: string,
@@ -868,6 +874,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void persistSettingsToFirestore(settings, effectiveCategories);
   }, [isFirebaseAdmin, settingsSynced, recoveredCategoriesCount, effectiveCategories]);
 
+  // Auto-flush any locally queued paid Razorpay orders to Firestore on load / reconnect
+  useEffect(() => {
+    if (!firebaseAuthReady) return;
+    const pendingOrders = Object.values(readPendingLocalOrders());
+    if (pendingOrders.length === 0) return;
+    const flushable = pendingOrders.filter((ord) => {
+      const hasPid = typeof ord.razorpayPaymentId === 'string' && ord.razorpayPaymentId.trim().length >= 4;
+      const isRzp = ord.paymentMethod === 'Online (Razorpay)' || ord.paymentMethod === 'Partial COD';
+      return (hasPid && isRzp) || Boolean(firebaseUser && firebaseUser.emailVerified);
+    });
+    if (flushable.length === 0) return;
+    flushable.forEach((ord) => {
+      void persistOrderToFirestore(ord, true);
+    });
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+
   const syncFirebaseUserToCustomer = (user: User) => {
     const email = (user.email || '').trim().toLowerCase();
     const fallbackName =
@@ -1463,10 +1485,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     transactionRef?: string,
     shippingFeeOverride?: number,
     discountOverride?: number,
-    razorpayPaymentId?: string
+    razorpayPaymentId?: string,
+    cartOverride?: CartItem[]
   ): Order => {
+    const cleanPaymentId = razorpayPaymentId?.trim() || '';
+
+    // Idempotency guard: if this Razorpay payment ID already produced an order, return it immediately
+    if (cleanPaymentId) {
+      const mappedOrderId = getCompletedOrderIdForPayment(cleanPaymentId);
+      const existingOrder =
+        ordersRef.current.find((o) => (o.razorpayPaymentId || '').trim() === cleanPaymentId) ||
+        (mappedOrderId ? ordersRef.current.find((o) => o.id === mappedOrderId) : undefined);
+      if (existingOrder) {
+        clearPendingRazorpayCheckout();
+        clearCart();
+        return existingOrder;
+      }
+    }
+
+    const effectiveCart = Array.isArray(cartOverride) && cartOverride.length > 0 ? cartOverride : cart;
+
     const newOrder = buildNewOrderRecord({
-      cart,
+      cart: effectiveCart,
       customer,
       currentUser,
       settings,
@@ -1474,17 +1514,69 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       transactionRef,
       shippingFeeOverride,
       discountOverride,
-      razorpayPaymentId,
+      razorpayPaymentId: cleanPaymentId || undefined,
     });
 
-    cart.forEach((item) => updateStock(item.part.id, -item.quantity, false));
-    setOrders((prev) => [newOrder, ...prev]);
-    void persistOrderToFirestore(newOrder, true);
+    // Batch stock deduction in a single state update to prevent UI re-render storms on mobile
+    if (effectiveCart.length > 0) {
+      const qtyByPartId = new Map<string, number>();
+      effectiveCart.forEach((item) => {
+        qtyByPartId.set(item.part.id, (qtyByPartId.get(item.part.id) || 0) + item.quantity);
+      });
+      setProducts((prev) =>
+        prev.map((part) => {
+          const deduct = qtyByPartId.get(part.id);
+          if (!deduct) return part;
+          const updatedPart = { ...part, stock: Math.max(0, part.stock - deduct) };
+          if (isFirebaseAdmin) {
+            void persistProductToFirestore(updatedPart);
+          }
+          return updatedPart;
+        })
+      );
+    }
+
+    // Immediately update orders state and persist synchronously to localStorage
+    setOrders((prev) => {
+      const next = [newOrder, ...prev.filter((o) => o.id !== newOrder.id)];
+      try {
+        localStorage.setItem('sahaj_moto_orders', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+
+    if (cleanPaymentId) {
+      recordCompletedRazorpayPayment(cleanPaymentId, newOrder.id);
+    }
+    clearPendingRazorpayCheckout();
     clearCart();
 
-    // Automatically trigger Make.com SMS webhook & EmailJS confirmation email in the background
-    void triggerOrderSmsWebhook(newOrder);
-    void sendOrderConfirmationEmail(newOrder);
+    // Immediately write the order to Firestore 'orders' collection (non-throwing with offline retry queue)
+    void persistOrderToFirestore(newOrder, true);
+
+    // Defer EmailJS & Make.com SMS webhook asynchronously in the background so they never block the UI
+    window.setTimeout(() => {
+      try {
+        void Promise.resolve()
+          .then(() => triggerOrderSmsWebhook(newOrder))
+          .catch((err) => {
+            console.warn('[OrderWebhook] Background SMS dispatch failed:', err);
+          });
+      } catch (err) {
+        console.warn('[OrderWebhook] Background SMS setup error:', err);
+      }
+      try {
+        void Promise.resolve()
+          .then(() => sendOrderConfirmationEmail(newOrder))
+          .catch((err) => {
+            console.warn('[OrderEmail] Background EmailJS dispatch failed:', err);
+          });
+      } catch (err) {
+        console.warn('[OrderEmail] Background EmailJS setup error:', err);
+      }
+    }, 120);
 
     return newOrder;
   };

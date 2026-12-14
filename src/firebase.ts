@@ -172,14 +172,16 @@ export function sanitizeOrderForFirestore(
   const id = sanitizeDocId(order.id, 'SCA-ORD');
   const safeUid = sanitizeDocId(customerUid, 'user');
 
+  const rawPhone = clampStr(order.customer?.phone, 30, '0000000000');
+  const rawPin = clampStr(order.customer?.pincode, 12, '201009');
   const customer: Record<string, string> = {
     fullName: clampStr(order.customer?.fullName, 120, 'Customer'),
-    phone: clampStr(order.customer?.phone, 30, '0000000000'),
+    phone: rawPhone.length >= 6 ? rawPhone : '0000000000',
     email: clampStr(order.customer?.email, 120),
     street: clampStr(order.customer?.street, 300, 'India'),
     city: clampStr(order.customer?.city, 100, 'Ghaziabad'),
     state: clampStr(order.customer?.state, 100, 'Uttar Pradesh'),
-    pincode: clampStr(order.customer?.pincode, 12, '201009'),
+    pincode: rawPin.length >= 4 ? rawPin : '201009',
   };
   if (order.customer?.bikeModel) {
     customer.bikeModel = clampStr(order.customer.bikeModel, 120);

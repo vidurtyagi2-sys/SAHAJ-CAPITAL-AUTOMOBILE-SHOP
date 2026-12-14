@@ -414,16 +414,18 @@ service cloud.firestore {
       allow list: if isBootstrappedAdmin()
         || (isVerifiedSignedIn() && resource.data.customerUid == request.auth.uid);
 
-      allow create: if isVerifiedSignedIn()
-        && isValidId(orderId)
+      allow create: if isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().id == orderId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
+          (isVerifiedSignedIn() && isAdmin())
           || (
-            incoming().customerUid == request.auth.uid
+            (
+              (isVerifiedSignedIn() && incoming().customerUid == request.auth.uid)
+              || incoming().customerUid.matches('^guest-[a-zA-Z0-9_\\-]+$')
+            )
             && incoming().orderStatus in ['pending', 'confirmed']
             && incoming().paymentMethod in ['Online (Razorpay)', 'Partial COD']
             && 'razorpayPaymentId' in incoming()

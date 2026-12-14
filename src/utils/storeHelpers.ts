@@ -748,7 +748,15 @@ export async function persistOrderDoc(
 ): Promise<{ synced: boolean; queuedLocally: boolean }> {
   const { firebaseUser, isFirebaseAdmin, orderMetaMap, forceCreate = false } = options;
 
-  if (!firebaseUser || !firebaseUser.emailVerified) {
+  const isVerifiedAuth = Boolean(firebaseUser && firebaseUser.emailVerified);
+  const hasRazorpayPid =
+    typeof order.razorpayPaymentId === 'string' && order.razorpayPaymentId.trim().length >= 4;
+  const isPaidRazorpayOrder =
+    hasRazorpayPid &&
+    (order.paymentMethod === 'Online (Razorpay)' || order.paymentMethod === 'Partial COD');
+
+  // Always allow immediate Firestore create for paid Razorpay / Partial COD orders (including mobile/guest UPI)
+  if (!isVerifiedAuth && !(forceCreate && isPaidRazorpayOrder)) {
     const pendingOrders = readPendingLocalOrders();
     pendingOrders[order.id] = order;
     writePendingLocalOrders(pendingOrders);
@@ -758,7 +766,7 @@ export async function persistOrderDoc(
   const path = `orders/${order.id}`;
   try {
     const existingMeta = orderMetaMap.get(order.id);
-    if (!forceCreate && existingMeta && isFirebaseAdmin) {
+    if (!forceCreate && existingMeta && isFirebaseAdmin && isVerifiedAuth) {
       const updatePayload = sanitizeOrderForFirestore(
         order,
         existingMeta.customerUid,
@@ -772,7 +780,13 @@ export async function persistOrderDoc(
       delete updatePayload.customerId;
       await updateDoc(doc(db, 'orders', order.id), updatePayload);
     } else {
-      const ownerUid = existingMeta?.customerUid || firebaseUser.uid;
+      const rawGuestSeed = String(order.customerId || order.id || Date.now())
+        .replace(/^guest-?/i, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '');
+      const fallbackGuestUid = `guest-${(rawGuestSeed || 'order').slice(0, 64)}`;
+      const ownerUid = isVerifiedAuth
+        ? existingMeta?.customerUid || firebaseUser!.uid
+        : fallbackGuestUid;
       const createPayload = sanitizeOrderForFirestore(order, ownerUid, 'create');
       await setDoc(doc(db, 'orders', order.id), createPayload);
     }
@@ -784,8 +798,12 @@ export async function persistOrderDoc(
     }
     return { synced: true, queuedLocally: false };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-    return { synced: false, queuedLocally: false };
+    // Never throw inside order persistence so the payment confirmation UI never freezes or crashes
+    console.warn(`[Firestore] Unable to sync ${path} immediately; queued locally for retry:`, error);
+    const pendingOrders = readPendingLocalOrders();
+    pendingOrders[order.id] = order;
+    writePendingLocalOrders(pendingOrders);
+    return { synced: false, queuedLocally: true };
   }
 }
 
