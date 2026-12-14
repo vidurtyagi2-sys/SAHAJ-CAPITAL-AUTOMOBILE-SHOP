@@ -15,6 +15,7 @@ export interface PartFormPayload {
   brand: string;
   compatibleBikes: string[];
   isUniversal: boolean;
+  isTestProduct?: boolean;
   price: number;
   mrp: number;
   stock: number;
@@ -58,6 +59,7 @@ const buildInitialFormState = (part: SparePart | null): PartFormPayload => {
       brand: part.brand,
       compatibleBikes: Array.isArray(part.compatibleBikes) ? part.compatibleBikes : [],
       isUniversal: Boolean(part.isUniversal),
+      isTestProduct: Boolean(part.isTestProduct),
       price: part.price,
       mrp: part.mrp,
       stock: part.stock,
@@ -82,6 +84,7 @@ const buildInitialFormState = (part: SparePart | null): PartFormPayload => {
     brand: 'Sahaj OEM Genuine',
     compatibleBikes: [],
     isUniversal: false,
+    isTestProduct: false,
     price: 999,
     mrp: 1299,
     stock: 15,
@@ -262,6 +265,32 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
               />
             </div>
           </div>
+
+          {/* ₹1 Live Payment Test Product Toggle */}
+          <label className="flex items-start gap-3 p-3 rounded-xl bg-violet-950/35 border border-violet-500/40 cursor-pointer hover:bg-violet-950/50 transition-colors">
+            <input
+              type="checkbox"
+              checked={Boolean(newPart.isTestProduct)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setNewPart((prev) => ({
+                  ...prev,
+                  isTestProduct: checked,
+                  price: checked ? 1 : prev.price,
+                  mrp: checked ? 1 : prev.mrp,
+                }));
+              }}
+              className="mt-0.5 w-4 h-4 rounded text-violet-500 bg-slate-900 border-violet-500/60 focus:ring-violet-500 cursor-pointer"
+            />
+            <div className="min-w-0">
+              <span className="font-bold text-violet-200 block">
+                ₹1 Test Product (Free Shipping · Bypass Minimum Order)
+              </span>
+              <span className="text-[11px] text-violet-300/80 block">
+                When enabled, automatically bypasses minimum order amount and sets delivery charge to ₹0 during checkout so you can test Razorpay, EmailJS, and SMS webhook for ₹1.
+              </span>
+            </div>
+          </label>
 
           {/* PARTS PHOTOS SYSTEM: IMAGE ADDRESS (URL) + LIVE PREVIEW */}
           <PartPhotoUrlEditor images={newPart.images} onChange={handleImagesChange} />

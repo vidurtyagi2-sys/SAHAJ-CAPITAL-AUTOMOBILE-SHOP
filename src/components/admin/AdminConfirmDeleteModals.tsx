@@ -45,7 +45,7 @@ export const AdminConfirmDeleteModals: React.FC<AdminConfirmDeleteModalsProps> =
                   Delete Spare Part (स्पेयर पार्ट हटाएं)
                 </h3>
                 <p className="text-xs text-rose-300">
-                  यह पार्ट कैटलॉग से स्थायी रूप से हटा दिया जाएगा
+                  Permanently deletes from both Admin UI &amp; Firestore database (स्थायी रूप से हटेगा)
                 </p>
               </div>
             </div>
@@ -169,7 +169,7 @@ export const AdminConfirmDeleteModals: React.FC<AdminConfirmDeleteModalsProps> =
                   Delete Order Record (आर्डर हटाएं)
                 </h3>
                 <p className="text-xs text-rose-300">
-                  यह आर्डर और बिक्री रिकॉर्ड हमेशा के लिए हटा दिया जाएगा
+                  Permanently deletes this order from both Admin UI &amp; Firestore without affecting other orders
                 </p>
               </div>
             </div>

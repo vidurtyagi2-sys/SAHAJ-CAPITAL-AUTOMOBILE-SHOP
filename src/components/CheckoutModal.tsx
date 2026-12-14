@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { ShippingAddress, Order } from '../types';
 import { BrandLogo } from './BrandLogo';
-import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
+import { estimateDeliveryByPincode, isTestOrderCart } from '../utils/shippingEstimator';
 import { lookupIndianPincode } from '../utils/pincodeLookup';
 import {
   normalizePhoneToE164,
@@ -215,7 +215,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
 
     setPaymentError(null);
-    setPaymentMethod(resolveEnabledMethod(preferredPaymentType));
+    setPaymentMethod(isTestOrderCart(cart) ? 'razorpay' : resolveEnabledMethod(preferredPaymentType));
     if (currentUser) {
       const initialPin = (deliveryPincode || currentUser.pincode || customer.pincode || '')
         .replace(/\D/g, '')
@@ -305,16 +305,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   if (!isOpen) return null;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
+  const isTestCart = isTestOrderCart(cart);
   const pincodeEstimate = estimateDeliveryByPincode(customer.pincode, cart);
   const shippingFee =
-    subtotal === 0
+    subtotal === 0 || isTestCart
       ? 0
       : pincodeEstimate.valid
         ? pincodeEstimate.maxDeliveryCharge
         : settings.standardShippingFee;
 
-  // Instant Prepaid Discount (Admin-configurable, default 10% OFF; strictly ₹0 for Partial COD)
-  const prepaidDiscountActive = settings.prepaidDiscountEnabled !== false;
+  // Instant Prepaid Discount (Admin-configurable, default 10% OFF; strictly ₹0 for Partial COD & ₹1 Test Product)
+  const prepaidDiscountActive = !isTestCart && settings.prepaidDiscountEnabled !== false;
   const prepaidPercent = Math.max(
     0,
     Math.min(50, typeof settings.prepaidDiscountPercent === 'number' ? settings.prepaidDiscountPercent : 10)

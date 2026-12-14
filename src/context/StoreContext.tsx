@@ -607,12 +607,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!orderMap.has(localOrd.id)) orderMap.set(localOrd.id, localOrd);
         });
 
-        if (orderMap.size > 0) {
+        if (orderMap.size > 0 || (isBootstrapped && orderMetaRef.current.size > 0)) {
           orderMetaRef.current = nextMeta;
           const nextOrders = Array.from(orderMap.values()).sort(
             (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
           );
           setOrders(nextOrders);
+          try {
+            localStorage.setItem('sahaj_moto_orders', JSON.stringify(nextOrders));
+          } catch {
+            // ignore
+          }
           markSyncedNow();
         }
       },
@@ -1334,9 +1339,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteProduct = (id: string) => {
-    setProducts((prev) => prev.filter((p) => p.id !== id));
+    setProducts((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      try {
+        localStorage.setItem('sahaj_moto_products', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
     removeFromCart(id);
     if (isFirebaseAdmin) {
+      const pending = readPendingLocalProducts();
+      if (pending.upserts[id]) {
+        delete pending.upserts[id];
+        writePendingLocalProducts(pending);
+        refreshPendingCounter();
+      }
       void deleteProductFromFirestore(id);
     } else {
       const pending = readPendingLocalProducts();
@@ -1615,7 +1634,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteOrder = (orderId: string) => {
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    setOrders((prev) => {
+      const next = prev.filter((o) => o.id !== orderId);
+      try {
+        localStorage.setItem('sahaj_moto_orders', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
     const pendingOrders = readPendingLocalOrders();
     if (pendingOrders[orderId]) {
       delete pendingOrders[orderId];

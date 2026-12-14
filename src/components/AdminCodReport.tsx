@@ -12,6 +12,7 @@ import {
   Check,
   Tag,
   PackageCheck,
+  Trash2,
 } from 'lucide-react';
 import { exportCodReportToExcel } from '../utils/excelExport';
 
@@ -21,6 +22,7 @@ interface AdminCodReportProps {
   onGenerateLabel: (order: Order) => void;
   onTrackOrder: (order: Order) => void;
   onViewInvoice: (order: Order) => void;
+  onDeleteOrderRequest?: (order: Order) => void;
 }
 
 function getCodBreakdown(order: Order) {
@@ -42,6 +44,7 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
   onGenerateLabel,
   onTrackOrder,
   onViewInvoice,
+  onDeleteOrderRequest,
 }) => {
   const [codFilter, setCodFilter] = useState<'all' | 'pending' | 'collected' | 'shipped' | 'delivered'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -375,6 +378,16 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
                           >
                             <Printer className="w-3.5 h-3.5" />
                           </button>
+                          {onDeleteOrderRequest && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteOrderRequest(order)}
+                              className="p-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white border border-rose-800"
+                              title="Delete Order (UI & Firestore)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

@@ -11,6 +11,7 @@ export interface SparePart {
   brand: string;
   compatibleBikes: string[];
   isUniversal?: boolean;
+  isTestProduct?: boolean;
   price: number;
   mrp: number;
   stock: number;

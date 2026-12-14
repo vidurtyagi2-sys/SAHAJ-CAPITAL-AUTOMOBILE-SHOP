@@ -38,6 +38,10 @@
           "type": "boolean",
           "description": "Optional flag indicating this spare part is a universal fit across two-wheelers."
         },
+        "isTestProduct": {
+          "type": "boolean",
+          "description": "Optional flag indicating a ₹1 live payment test product that bypasses minimum order amount and uses ₹0 free shipping."
+        },
         "price": {
           "type": "number"
         },

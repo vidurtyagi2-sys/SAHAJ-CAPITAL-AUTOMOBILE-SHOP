@@ -154,6 +154,7 @@ export function loadInitialProducts(): SparePart[] {
           ...(p as SparePart),
           compatibleBikes: Array.isArray(p.compatibleBikes) ? p.compatibleBikes : [],
           isUniversal: Boolean(p.isUniversal),
+          isTestProduct: Boolean(p.isTestProduct),
         }));
       }
     }
@@ -356,6 +357,7 @@ export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>
     brand: String(d.brand || 'Sahaj OEM Genuine'),
     compatibleBikes: Array.isArray(d.compatibleBikes) ? (d.compatibleBikes as string[]) : [],
     isUniversal: Boolean(d.isUniversal),
+    isTestProduct: Boolean(d.isTestProduct),
     price: Number(d.price) || 0,
     mrp: Number(d.mrp) || 0,
     stock: Number(d.stock) || 0,
@@ -497,9 +499,11 @@ export function buildNewOrderRecord(params: {
   } = params;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
+  const hasTestProduct = cart.some((item) => Boolean(item.part?.isTestProduct));
   const pinEstimate = estimateDeliveryByPincode(customer.pincode, cart);
-  const shippingFee =
-    typeof shippingFeeOverride === 'number' && shippingFeeOverride >= 0
+  const shippingFee = hasTestProduct
+    ? 0
+    : typeof shippingFeeOverride === 'number' && shippingFeeOverride >= 0
       ? shippingFeeOverride
       : pinEstimate.valid
         ? pinEstimate.maxDeliveryCharge
@@ -513,13 +517,14 @@ export function buildNewOrderRecord(params: {
     Math.min(50, typeof settings.prepaidDiscountPercent === 'number' ? settings.prepaidDiscountPercent : 10)
   );
   const autoPrepaidDiscount =
-    isPrepaid && prepaidDiscountActive && prepaidPercent > 0
+    !hasTestProduct && isPrepaid && prepaidDiscountActive && prepaidPercent > 0
       ? Math.round((subtotal * prepaidPercent) / 100)
       : 0;
 
-  // Full Prepaid orders receive instant prepaid discount; Partial COD & COD receive ₹0 prepaid discount
-  const discount =
-    typeof discountOverride === 'number' && discountOverride >= 0
+  // Full Prepaid orders receive instant prepaid discount; Partial COD, COD & ₹1 Test Product receive ₹0 discount
+  const discount = hasTestProduct
+    ? 0
+    : typeof discountOverride === 'number' && discountOverride >= 0
       ? isPrepaid
         ? Math.min(subtotal, Math.round(discountOverride))
         : 0
@@ -732,7 +737,7 @@ export async function deleteProductDoc(
     productCreatedAtMap.delete(productId);
     return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    console.warn(`[Firestore] Failed to delete ${path}:`, error);
     return false;
   }
 }
@@ -819,7 +824,7 @@ export async function deleteOrderDoc(
     orderMetaMap.delete(orderId);
     return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    console.warn(`[Firestore] Failed to delete ${path}:`, error);
     return false;
   }
 }

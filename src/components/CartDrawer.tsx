@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
-import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
+import { estimateDeliveryByPincode, isTestOrderCart } from '../utils/shippingEstimator';
 import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../utils/imageUrl';
 import {
   X,
@@ -59,18 +59,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   if (!isOpen) return null;
 
   const subtotal = cart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
+  const isTestCart = isTestOrderCart(cart);
   const deliveryEstimate = estimateDeliveryByPincode(deliveryPincode, cart);
 
-  // Use pincode-calculated maximum delivery charge as soon as valid 6-digit PIN is entered
+  // Use ₹0 free shipping for ₹1 test products; otherwise pincode-calculated delivery charge
   const shippingFee =
-    subtotal === 0
+    subtotal === 0 || isTestCart
       ? 0
       : deliveryEstimate.valid
         ? deliveryEstimate.maxDeliveryCharge
         : settings.standardShippingFee;
 
-  // Prepaid 10% Instant Discount (Admin-configurable; strictly ₹0 for COD)
-  const prepaidDiscountActive = settings.prepaidDiscountEnabled !== false;
+  // Prepaid 10% Instant Discount (Admin-configurable; strictly ₹0 for COD and ₹1 test products)
+  const prepaidDiscountActive = !isTestCart && settings.prepaidDiscountEnabled !== false;
   const prepaidPercent = Math.max(
     0,
     Math.min(50, typeof settings.prepaidDiscountPercent === 'number' ? settings.prepaidDiscountPercent : 10)
@@ -481,12 +482,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               <div className="flex justify-between text-slate-600">
                 <span>
-                  {deliveryEstimate.valid
-                    ? `Max Delivery Charge (PIN ${deliveryEstimate.pincode})`
-                    : 'Approx Delivery Charge (Base)'}
+                  {isTestCart
+                    ? 'Test Product Delivery Charge (Free Shipping)'
+                    : deliveryEstimate.valid
+                      ? `Max Delivery Charge (PIN ${deliveryEstimate.pincode})`
+                      : 'Approx Delivery Charge (Base)'}
                 </span>
-                <span className="tabular-nums font-bold text-slate-900">
-                  ₹{shippingFee.toLocaleString('en-IN')}
+                <span className={`tabular-nums font-bold ${isTestCart ? 'text-emerald-600' : 'text-slate-900'}`}>
+                  {isTestCart ? '₹0 (FREE)' : `₹${shippingFee.toLocaleString('en-IN')}`}
                 </span>
               </div>
 

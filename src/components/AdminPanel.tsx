@@ -187,6 +187,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     );
   });
 
+  const activeTestProduct = products.find((p) => Boolean(p.isTestProduct)) || null;
+
+  const handleToggleTestProduct = () => {
+    if (activeTestProduct) {
+      setPartToDelete(activeTestProduct);
+      return;
+    }
+
+    const created = addProduct({
+      name: '₹1 Live Payment Test Item (Free Shipping)',
+      partNumber: 'SCA-TEST-1INR',
+      category: categories[0] || 'Brakes',
+      brand: 'Sahaj Test Mode',
+      compatibleBikes: [],
+      isUniversal: true,
+      isTestProduct: true,
+      price: 1,
+      mrp: 1,
+      stock: 999,
+      imageUrl: '',
+      images: [],
+      description:
+        'Internal ₹1 live payment test product with ₹0 free shipping to test Razorpay checkout, Order Successful screen, EmailJS confirmation, and Make.com SMS webhook.',
+      specs: {
+        material: 'Live Checkout Test Item',
+        warranty: 'Test Mode Only',
+        origin: 'India',
+        placement: 'Payment & Webhook Verification',
+        boxContents: '₹1 Test Checkout (No Physical Dispatch)',
+      },
+      isGenuineOem: true,
+    });
+
+    showToast(
+      `✓ Created ₹1 Test Product (${created.partNumber})`,
+      'Live on storefront & synced to Firestore with ₹0 Free Shipping. Add it to cart to test real ₹1 Razorpay payment, EmailJS & SMS.',
+      created.name,
+      7000
+    );
+  };
+
   const handleQuickConfirmOrder = (order: Order) => {
     updateOrderStatus(order.id, 'confirmed');
     showToast(
@@ -350,6 +391,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onDeletePartRequest={setPartToDelete}
             onUpdateStock={updateStock}
             onQuickSaveProduct={handleQuickSaveProduct}
+            activeTestProduct={activeTestProduct}
+            onToggleTestProduct={handleToggleTestProduct}
           />
         )}
 
@@ -380,6 +423,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onOpenLabelModal={setLabelOrder}
             onOpenTrackingModal={setTrackingOrder}
             onCopyOrderAwb={handleCopyOrderAwb}
+            activeTestProduct={Boolean(activeTestProduct)}
+            onToggleTestProduct={handleToggleTestProduct}
           />
         )}
 
@@ -400,6 +445,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onGenerateLabel={setLabelOrder}
             onTrackOrder={setTrackingOrder}
             onViewInvoice={onViewInvoice}
+            onDeleteOrderRequest={setOrderToDelete}
           />
         )}
 
@@ -669,7 +715,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           setPartToDelete(null);
           showToast(
             `✓ पार्ट "${partName}" सफलतापूर्वक हटा दिया गया!`,
-            'कैटलॉग और लोकल स्टोरेज से हटा दिया गया है।'
+            'Admin UI, Storefront और Firestore दोनों से स्थायी रूप से हटा दिया गया है।'
           );
         }}
         showBulkDeleteConfirm={showBulkDeleteConfirm}
@@ -683,7 +729,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           setShowBulkDeleteConfirm(false);
           showToast(
             `✓ ${count} स्पेयर पार्ट्स सफलतापूर्वक हटा दिए गए!`,
-            'कैटलॉग पूरी तरह अपडेट हो चुका है।'
+            'कैटलॉग और Firestore दोनों से पूरी तरह अपडेट हो चुका है।'
           );
         }}
         orderToDelete={orderToDelete}
@@ -695,7 +741,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           setOrderToDelete(null);
           showToast(
             `✓ आर्डर #${deletedId} सफलतापूर्वक हटा दिया गया!`,
-            'डेटाबेस और रिकॉर्ड से हटा दिया गया है।'
+            'Admin Panel और Firestore दोनों से स्थायी रूप से हटा दिया गया है।'
           );
         }}
       />

@@ -64,12 +64,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
           </div>
         )}
 
-        {/* Highlighted Discount badge */}
-        {discountPercent > 0 && (
+        {/* Highlighted Test Product or Discount badge */}
+        {product.isTestProduct ? (
+          <div className="absolute top-3 left-3 bg-violet-600 text-white text-[10.5px] font-black px-2.5 py-1 rounded-lg shadow-md shadow-violet-600/30 tracking-tight">
+            TEST ₹1 · FREE SHIPPING
+          </div>
+        ) : discountPercent > 0 ? (
           <div className="absolute top-3 left-3 bg-red-600 text-white text-[11px] font-black px-2.5 py-1 rounded-lg shadow-md shadow-red-600/30 tracking-tight">
             {discountPercent}% OFF
           </div>
-        )}
+        ) : null}
 
         {/* Top-right Fitment / Universal badge */}
         {selectedBike ? (

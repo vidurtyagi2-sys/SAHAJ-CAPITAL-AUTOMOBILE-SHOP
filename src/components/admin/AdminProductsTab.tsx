@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   Link2,
   Edit3,
+  FlaskConical,
 } from 'lucide-react';
 
 interface RowDraft {
@@ -43,6 +44,8 @@ interface AdminProductsTabProps {
   onDeletePartRequest: (part: SparePart) => void;
   onUpdateStock: (id: string, delta: number) => void;
   onQuickSaveProduct: (id: string, updates: Partial<SparePart>, partName: string) => void;
+  activeTestProduct: SparePart | null;
+  onToggleTestProduct: () => void;
 }
 
 export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
@@ -65,6 +68,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   onOpenEditModal,
   onDeletePartRequest,
   onQuickSaveProduct,
+  activeTestProduct,
+  onToggleTestProduct,
 }) => {
   const [rowDrafts, setRowDrafts] = useState<Record<string, RowDraft>>({});
   const [rowSaveStates, setRowSaveStates] = useState<Record<string, SaveVisualState>>({});
@@ -231,6 +236,72 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         </div>
       </div>
 
+      {/* Dedicated ₹1 Test Product (Free Shipping) Toggle Banner */}
+      <div
+        className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+          activeTestProduct
+            ? 'bg-violet-950/40 border-violet-500/60'
+            : 'bg-[#141822] border-slate-800'
+        }`}
+      >
+        <div className="flex items-start gap-3 min-w-0">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+              activeTestProduct
+                ? 'bg-violet-500/20 text-violet-300 border-violet-500/40'
+                : 'bg-slate-900 text-violet-400 border-slate-700'
+            }`}
+          >
+            <FlaskConical className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs sm:text-sm font-extrabold text-white">
+                ₹1 Live Payment Test Product (Free Shipping)
+              </span>
+              {activeTestProduct ? (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase">
+                  ACTIVE · ₹1 · ₹0 SHIPPING
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] font-bold uppercase">
+                  OFF
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              {activeTestProduct
+                ? `Live on storefront as "${activeTestProduct.name}" (${activeTestProduct.partNumber}). Automatically bypasses minimum order & sets delivery charge to ₹0 so you can test Razorpay, EmailJS, and SMS webhook for ₹1.`
+                : 'Create a ₹1 test item with ₹0 free shipping to test real Razorpay checkout, Order Successful screen, EmailJS, and SMS webhook without affecting real catalog items.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTestProduct}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shadow-sm ${
+              activeTestProduct
+                ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/20'
+                : 'bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/25'
+            }`}
+          >
+            {activeTestProduct ? (
+              <>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete ₹1 Test Product</span>
+              </>
+            ) : (
+              <>
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>Create ₹1 Test Product (Free Shipping)</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
       {/* Inline Edit Hint */}
       <div className="px-3.5 py-2 bg-slate-900/80 border border-slate-800 rounded-xl text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
         <span>
@@ -348,9 +419,16 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                           )}
                         </button>
                         <div className="min-w-0">
-                          <p className="font-semibold text-white truncate max-w-[200px] sm:max-w-xs">
-                            {product.name}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-semibold text-white truncate max-w-[200px] sm:max-w-xs">
+                              {product.name}
+                            </p>
+                            {product.isTestProduct && (
+                              <span className="px-1.5 py-0.5 rounded bg-violet-600/30 border border-violet-400/50 text-violet-200 text-[9px] font-black uppercase whitespace-nowrap">
+                                TEST ₹1 · FREE SHIP
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[11px] font-mono text-slate-400">{product.brand}</span>
                         </div>
                       </div>

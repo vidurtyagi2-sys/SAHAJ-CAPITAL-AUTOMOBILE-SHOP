@@ -141,6 +141,7 @@ export function sanitizeProductForFirestore(
     brand: clampStr(part.brand, 80, 'Sahaj OEM Genuine'),
     compatibleBikes: bikes,
     isUniversal: Boolean(part.isUniversal),
+    isTestProduct: Boolean(part.isTestProduct),
     price: Math.max(0, Math.min(10000000, Number(part.price) || 0)),
     mrp: Math.max(0, Math.min(10000000, Number(part.mrp) || 0)),
     stock: Math.max(0, Math.min(1000000, Math.floor(Number(part.stock) || 0))),

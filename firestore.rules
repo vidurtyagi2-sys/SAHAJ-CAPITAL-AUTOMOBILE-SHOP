@@ -57,7 +57,7 @@ service cloud.firestore {
           'specs', 'isGenuineOem', 'rating', 'reviewCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'partNumber', 'category', 'brand', 'compatibleBikes', 'isUniversal',
+          'id', 'name', 'partNumber', 'category', 'brand', 'compatibleBikes', 'isUniversal', 'isTestProduct',
           'price', 'mrp', 'stock', 'imageUrl', 'images', 'description',
           'specs', 'isGenuineOem', 'rating', 'reviewCount', 'createdAt', 'updatedAt'
         ])
@@ -69,6 +69,7 @@ service cloud.firestore {
         && data.compatibleBikes is list && data.compatibleBikes.size() <= 50
         && (data.compatibleBikes.size() == 0 || (data.compatibleBikes[0] is string && data.compatibleBikes[0].size() <= 120))
         && (!('isUniversal' in data) || data.isUniversal is bool)
+        && (!('isTestProduct' in data) || data.isTestProduct is bool)
         && data.price is number && data.price >= 0 && data.price <= 10000000
         && data.mrp is number && data.mrp >= 0 && data.mrp <= 10000000
         && data.stock is number && data.stock >= 0 && data.stock <= 1000000
@@ -392,7 +393,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin()
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'partNumber', 'category', 'brand', 'compatibleBikes', 'isUniversal',
+          'name', 'partNumber', 'category', 'brand', 'compatibleBikes', 'isUniversal', 'isTestProduct',
           'price', 'mrp', 'stock', 'imageUrl', 'images', 'description',
           'specs', 'isGenuineOem', 'rating', 'reviewCount', 'updatedAt'
         ]);
