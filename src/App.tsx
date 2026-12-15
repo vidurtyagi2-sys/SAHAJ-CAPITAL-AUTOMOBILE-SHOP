@@ -125,6 +125,7 @@ function StorefrontApp() {
   );
   const isApplyingPopStateRef = useRef(false);
   const inFlightRecoveryOrderIdRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
@@ -184,6 +185,13 @@ function StorefrontApp() {
   // Disable window.onbeforeunload automatically on mobile viewports (< 768px)
   useEffect(() => {
     disableBeforeUnloadOnMobile();
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
 
   // Step C: Mobile Tab Reload Recovery & Post-Redirect Payment Reconciliation
@@ -360,7 +368,7 @@ function StorefrontApp() {
         clearPendingRazorpayCheckout();
         clearCartRef.current();
 
-        if (!cancelled) {
+        if (isMountedRef.current) {
           setPaymentFailedNotice(null);
           setActiveRecoveryBannerOrder(null);
           setIsRazorpayActive(false);
@@ -372,7 +380,7 @@ function StorefrontApp() {
       }
 
       if (urlPaymentFailed) {
-        if (!cancelled) {
+        if (isMountedRef.current) {
           setIsRazorpayActive(false);
           setRazorpayCheckoutPaused(false);
           setPaymentFailedNotice(
