@@ -29,8 +29,31 @@ export interface OrderWebhookPayload {
 const dispatchedOrderNumbers = new Set<string>();
 
 /**
+ * Extracts up to 10 Indian mobile digits from any raw input or pasted string
+ * (handles "+91 9876543210", "+919876543210", "919876543210", "09876543210", "+91 ", etc.)
+ * while allowing users to type numbers starting with "91" without stripping them.
+ */
+export function extractIndianMobileDigits(rawPhone: string): string {
+  const trimmed = String(rawPhone || '').trim();
+  if (!trimmed) return '';
+
+  if (trimmed.startsWith('+91')) {
+    return trimmed.slice(3).replace(/\D/g, '').slice(0, 10);
+  }
+
+  let digits = trimmed.replace(/\D/g, '');
+  if (digits.length > 10 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length > 10 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  return digits.slice(0, 10);
+}
+
+/**
  * Normalizes a customer phone number into E.164 format with country code (e.g. "+919876543210").
  * Automatically prepends "+91" for standard 10-digit Indian mobile numbers.
+ * Strictly requires 10 digits after +91 so incomplete numbers never break SMS delivery.
  * Returns null if the input does not represent a valid phone number.
  */
 export function normalizePhoneToE164(rawPhone: string): string | null {
@@ -42,8 +65,10 @@ export function normalizePhoneToE164(rawPhone: string): string | null {
 
   if (cleaned.startsWith('+')) {
     const digitsAfterPlus = cleaned.slice(1).replace(/\D/g, '');
-    if (digitsAfterPlus.startsWith('91') && digitsAfterPlus.length === 12) {
-      normalized = `+${digitsAfterPlus}`;
+    if (digitsAfterPlus.startsWith('91')) {
+      if (digitsAfterPlus.length === 12) {
+        normalized = `+${digitsAfterPlus}`;
+      }
     } else if (/^[1-9]\d{7,14}$/.test(digitsAfterPlus)) {
       normalized = `+${digitsAfterPlus}`;
     }
@@ -67,12 +92,8 @@ export function normalizePhoneToE164(rawPhone: string): string | null {
  * Formats a stored phone number with "+91 " prefix for clean display/editing in checkout.
  */
 export function formatPhoneForCheckoutInput(rawPhone: string): string {
-  const e164 = normalizePhoneToE164(rawPhone);
-  if (!e164) return rawPhone;
-  if (e164.startsWith('+91') && e164.length === 13) {
-    return `+91 ${e164.slice(3)}`;
-  }
-  return e164;
+  const digits = extractIndianMobileDigits(rawPhone);
+  return digits ? `+91 ${digits}` : '+91 ';
 }
 
 /**

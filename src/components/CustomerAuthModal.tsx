@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './BrandLogo';
+import { extractIndianMobileDigits } from '../utils/orderWebhook';
 import {
   X,
   Mail,
@@ -86,17 +87,17 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
   const handleGuestMobileCheckout = (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    const cleanPhone = guestPhone.replace(/\D/g, '');
+    const cleanPhone = extractIndianMobileDigits(guestPhone);
     if (!guestName.trim() || guestName.trim().length < 2) {
       setFeedback({ type: 'error', message: 'Please enter your full name (कम से कम 2 अक्षर).' });
       return;
     }
-    if (cleanPhone.length < 10) {
+    if (cleanPhone.length !== 10) {
       setFeedback({ type: 'error', message: 'Please enter a valid 10-digit Indian mobile number.' });
       return;
     }
 
-    const formatted = `+91 ${cleanPhone.slice(-10)}`;
+    const formatted = `+91 ${cleanPhone}`;
     loginCustomer({
       name: guestName.trim(),
       phone: formatted,
@@ -522,17 +523,29 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
 
             <div>
               <label className="block text-slate-700 font-bold mb-1">Mobile / WhatsApp Number *</label>
-              <div className="relative">
-                <Phone className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+              <div className="flex items-stretch w-full bg-white border border-slate-300 rounded-xl overflow-hidden focus-within:border-emerald-600 focus-within:ring-1 focus-within:ring-emerald-600">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center gap-1.5 px-3 bg-slate-100 border-r border-slate-300 text-slate-800 font-mono font-bold text-xs select-none shrink-0"
+                >
+                  <Phone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>+91</span>
+                </span>
                 <input
                   type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
                   value={guestPhone}
-                  onChange={(e) => setGuestPhone(e.target.value)}
+                  onChange={(e) => setGuestPhone(extractIndianMobileDigits(e.target.value))}
                   placeholder="10-digit mobile number"
+                  maxLength={14}
                   required
-                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                  className="w-full bg-white text-slate-900 px-3 py-2.5 text-xs font-mono focus:outline-none"
                 />
               </div>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                +91 fixed hai — sirf apna 10-digit mobile number dalein
+              </p>
             </div>
 
             <button

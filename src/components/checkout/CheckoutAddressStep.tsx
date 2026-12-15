@@ -1,6 +1,7 @@
 import React from 'react';
 import { CartItem, CustomerUser, Order, ShippingAddress } from '../../types';
 import { estimateDeliveryByPincode } from '../../utils/shippingEstimator';
+import { extractIndianMobileDigits } from '../../utils/orderWebhook';
 import { Truck, CreditCard, Sparkles, Banknote, ArrowRight, MessageCircle, Info, Loader2 } from 'lucide-react';
 
 export interface LocalPincodeCheckResult {
@@ -107,21 +108,35 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            Mobile Number with +91 (फ़ोन नंबर) *
+            Mobile Number (फ़ोन नंबर) *
           </label>
-          <input
-            type="tel"
-            value={customer.phone}
-            onChange={(e) => {
-              const sanitized = e.target.value.replace(/[^\d+\s-]/g, '');
-              setCustomer({ ...customer, phone: sanitized });
-            }}
-            placeholder="+91 10-digit mobile number"
-            maxLength={16}
-            className={`w-full bg-white border ${formErrors.phone ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-mono`}
-          />
+          <div
+            className={`flex items-stretch w-full bg-white border ${
+              formErrors.phone ? 'border-rose-500' : 'border-slate-300'
+            } rounded-lg overflow-hidden focus-within:border-red-600 focus-within:ring-1 focus-within:ring-red-600`}
+          >
+            <span
+              aria-hidden="true"
+              className="inline-flex items-center px-3 bg-slate-100 border-r border-slate-300 text-slate-800 font-mono font-bold text-sm select-none shrink-0"
+            >
+              +91
+            </span>
+            <input
+              type="tel"
+              inputMode="numeric"
+              autoComplete="tel-national"
+              value={extractIndianMobileDigits(customer.phone)}
+              onChange={(e) => {
+                const digits = extractIndianMobileDigits(e.target.value);
+                setCustomer({ ...customer, phone: digits ? `+91 ${digits}` : '+91 ' });
+              }}
+              placeholder="10-digit mobile number"
+              maxLength={14}
+              className="w-full bg-white text-slate-900 px-3 py-2 text-sm focus:outline-none font-mono"
+            />
+          </div>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            Country code +91 ke saath 10-digit mobile number dalein
+            +91 fixed hai — sirf apna 10-digit mobile number dalein (SMS update ke liye)
           </p>
           {formErrors.phone && <p className="text-[11px] text-rose-600 mt-1">{formErrors.phone}</p>}
         </div>

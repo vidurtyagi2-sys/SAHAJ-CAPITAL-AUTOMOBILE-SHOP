@@ -5,6 +5,7 @@ import { BrandLogo } from './BrandLogo';
 import { estimateDeliveryByPincode, isTestOrderCart } from '../utils/shippingEstimator';
 import { lookupIndianPincode } from '../utils/pincodeLookup';
 import {
+  extractIndianMobileDigits,
   normalizePhoneToE164,
   formatPhoneForCheckoutInput,
 } from '../utils/orderWebhook';
@@ -517,8 +518,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const validateDetails = (): boolean => {
     const errors: Record<string, string> = {};
     if (!customer.fullName.trim()) errors.fullName = 'Please enter your full name';
-    if (!normalizePhoneToE164(customer.phone)) {
-      errors.phone = 'Please enter a valid 10-digit mobile number with +91';
+    const phoneDigits = extractIndianMobileDigits(customer.phone);
+    if (phoneDigits.length !== 10 || !normalizePhoneToE164(`+91${phoneDigits}`)) {
+      errors.phone = 'Please enter a valid 10-digit Indian mobile number';
     }
     if (!customer.street.trim()) errors.street = 'Delivery address is required';
     if (!customer.city.trim()) errors.city = 'City name is required';
@@ -890,8 +892,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     clearBeforeUnloadHandlers();
     setPaymentBusy(true);
 
+    const phoneDigits = extractIndianMobileDigits(customer.phone);
     const contactNumber =
-      normalizePhoneToE164(customer.phone) || customer.phone.replace(/\D/g, '').slice(-10);
+      normalizePhoneToE164(customer.phone) || (phoneDigits.length === 10 ? `+91${phoneDigits}` : '');
     const pendingOrderId = resumedDraftOrderIdRef.current || generateCheckoutOrderId();
     const normalizedCustomerSnapshot: ShippingAddress = {
       ...customer,

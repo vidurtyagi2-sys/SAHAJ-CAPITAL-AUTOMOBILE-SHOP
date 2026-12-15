@@ -222,7 +222,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     </p>
 
                     <div className="grid grid-cols-2 gap-2">
-                      {/* Option 1: Full Prepaid Order */}
+                      {/* Option 1: Prepaid Order */}
                       <button
                         type="button"
                         onClick={() => setPreferredPaymentType('prepaid')}
@@ -233,12 +233,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1 mb-1">
-                          <span className="inline-flex items-center gap-1 text-xs font-black text-slate-900">
+                          <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-black text-slate-900 leading-tight">
                             <CreditCard className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            Full Prepaid
+                            Prepaid Order
                           </span>
                           {prepaidDiscountActive && prepaidPercent > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black tracking-wide uppercase">
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black tracking-wide uppercase shrink-0">
                               {prepaidPercent}% OFF
                             </span>
                           )}
@@ -258,7 +258,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </div>
                       </button>
 
-                      {/* Option 2: Partial COD (₹150 Token Advance) */}
+                      {/* Option 2: Cash on Delivery (₹150 Token Advance) */}
                       <button
                         type="button"
                         onClick={() => setPreferredPaymentType('cod')}
@@ -269,16 +269,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1 mb-1">
-                          <span className="inline-flex items-center gap-1 text-xs font-black">
+                          <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-black leading-tight">
                             <Banknote
                               className={`w-3.5 h-3.5 shrink-0 ${
                                 preferredPaymentType === 'cod' ? 'text-amber-400' : 'text-slate-600'
                               }`}
                             />
-                            Partial COD
+                            Cash on Delivery
                           </span>
                           <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
                               preferredPaymentType === 'cod'
                                 ? 'bg-amber-400/20 text-amber-300'
                                 : 'bg-amber-50 text-amber-800'
@@ -496,7 +496,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               <div className="flex justify-between text-base font-extrabold text-slate-900 pt-2 border-t border-slate-200">
                 <span>
-                  {preferredPaymentType === 'prepaid' ? 'Prepaid Total' : 'Partial COD Total'}
+                  {preferredPaymentType === 'prepaid' ? 'Prepaid Order Total' : 'Cash on Delivery Total'}
                 </span>
                 <span className="text-red-600 tabular-nums text-lg">₹{finalTotal.toLocaleString('en-IN')}</span>
               </div>
@@ -527,7 +527,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   ? activePrepaidDiscount > 0
                     ? `Book Prepaid Order (Save ₹${activePrepaidDiscount})`
                     : 'Book Prepaid Order'
-                  : 'Book Partial COD (₹150 Advance)'}
+                  : 'Book Cash on Delivery (₹150 Advance)'}
               </span>
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -536,8 +536,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
               <span>
                 {prepaidDiscountActive && prepaidPercent > 0
-                  ? `Prepaid par Instant ${prepaidPercent}% OFF · Partial COD (₹150 Adv)`
-                  : 'Safe Razorpay Checkout · Full Prepaid & Partial COD'}
+                  ? `Prepaid Order par Instant ${prepaidPercent}% OFF · Cash on Delivery (₹150 Adv)`
+                  : 'Safe Razorpay Checkout · Prepaid Order & Cash on Delivery'}
               </span>
             </div>
           </div>

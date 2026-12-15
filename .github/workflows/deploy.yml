@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: ['main']
+  schedule:
+    # Auto-rebuild & refresh sitemap.xml from live Firestore twice daily (11:30 AM & 11:30 PM IST)
+    - cron: '0 6,18 * * *'
   workflow_dispatch:
 
 permissions:
