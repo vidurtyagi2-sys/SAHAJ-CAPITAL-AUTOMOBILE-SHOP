@@ -130,7 +130,7 @@
   }
 }
 
-/* Pause heavy CSS marquee & ambient compositor animations while Checkout / Razorpay / UPI app switch is active */
+/* Pause heavy CSS marquee, backdrop-blur, video & canvas GPU layers while Checkout / Razorpay / UPI app switch is active */
 body.rzp-checkout-active .animate-bike-brand-marquee,
 body.rzp-checkout-active .animate-oem-brand-marquee,
 body.rzp-checkout-active .animate-announcement-marquee,
@@ -141,6 +141,16 @@ body.rzp-checkout-active .animate-ping,
 body.rzp-checkout-active .animate-bounce {
   animation-play-state: paused !important;
   will-change: auto !important;
+}
+
+body.rzp-checkout-active * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.rzp-checkout-active canvas,
+body.rzp-checkout-active video {
+  visibility: hidden !important;
 }
 
 /* Storefront content & image copy protection (excludes AdminPanel and form inputs) */

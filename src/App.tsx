@@ -55,6 +55,7 @@ import {
   setRazorpayCheckoutPaused,
   stripRazorpayParamsFromUrl,
 } from './utils/pendingRazorpayOrder';
+import { API_BASE } from './utils/apiBase';
 
 export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog';
 
@@ -114,15 +115,41 @@ function StorefrontApp() {
   const [isCustomerPortalOpen, setIsCustomerPortalOpen] = useState(false);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
   const [policiesModalTab, setPoliciesModalTab] = useState<PolicyTab | null>(null);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const isApplyingPopStateRef = useRef(false);
+  const inFlightRecoveryOrderIdRef = useRef<string | null>(null);
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
+  const isMobileRazorpayLiteMode = isRazorpayActive && isMobileViewport;
+
+  useEffect(() => {
+    const updateViewport = () => {
+      setIsMobileViewport(window.innerWidth < 768);
+    };
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
 
   // Pause heavy storefront animations, marquees, banner slides, videos & live visitor listeners whenever checkout/Razorpay is open
   useEffect(() => {
     setRazorpayCheckoutPaused(isCheckoutMediaPaused);
   }, [isCheckoutMediaPaused]);
+
+  // Immediately close all extra modals when Razorpay payment popup opens to minimize mobile browser memory usage
+  useEffect(() => {
+    if (!isRazorpayActive) return;
+    setIsCartOpen(false);
+    setSelectedProduct(null);
+    setIsTrackOrderOpen(false);
+    setIsCustomerAuthOpen(false);
+    setIsCustomerPortalOpen(false);
+    setPoliciesModalTab(null);
+    setInvoiceOrder(null);
+    setIsAdminLoginOpen(false);
+  }, [isRazorpayActive]);
 
   const isEditableOrAllowedTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
@@ -217,6 +244,81 @@ function StorefrontApp() {
             setIsCheckoutOpen(true);
           }
           return;
+        }
+      }
+
+      // 1.5. Automatic Mobile Recovery via Backend Razorpay Orders API:
+      // If `pending_razorpay_order` has a Razorpay `order_id` (e.g., Android Chrome reloaded or crashed during UPI app switch),
+      // query `POST /api/razorpay/recover-order` to check if any payment is captured, finalize immediately, and show receipt.
+      const pendingRzpOrderId = (pending?.razorpayOrderId || pending?.order_id || '').trim();
+      if (
+        pending &&
+        pendingRzpOrderId &&
+        /^order_[a-zA-Z0-9]{6,40}$/.test(pendingRzpOrderId) &&
+        !isRazorpayActiveRef.current &&
+        !isCheckoutOpenRef.current &&
+        inFlightRecoveryOrderIdRef.current !== pendingRzpOrderId
+      ) {
+        inFlightRecoveryOrderIdRef.current = pendingRzpOrderId;
+        try {
+          const recoverRes = await fetch(`${API_BASE}/api/razorpay/recover-order`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              order_id: pendingRzpOrderId,
+              pendingOrder: pending,
+            }),
+          });
+
+          if (recoverRes.ok) {
+            const recoverData = (await recoverRes.json().catch(() => ({}))) as {
+              recovered?: boolean;
+              paymentId?: string;
+              orderId?: string;
+            };
+
+            if (recoverData?.recovered && recoverData.paymentId) {
+              const recoveredPaymentId = recoverData.paymentId.trim();
+              const resolvedOrderId =
+                (recoverData.orderId || activeOrderId || pending.pendingOrderId || pending.orderId || '').trim();
+              const isPartial = pending.paymentMethod === 'Partial COD';
+
+              const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
+                orderId: resolvedOrderId,
+                razorpayPaymentId: recoveredPaymentId,
+                customer: pending.customer,
+                paymentMethod: pending.paymentMethod,
+                shippingFeeOverride: pending.shippingFee,
+                discountOverride: pending.discount,
+                cartOverride: pending.cart,
+                transactionRef: isPartial
+                  ? `RZP-ADV: ${recoveredPaymentId}`
+                  : `RZP: ${recoveredPaymentId}`,
+              });
+
+              clearActiveOrderId();
+              clearPendingRazorpayCheckout();
+              clearCartRef.current();
+
+              if (!cancelled) {
+                setActiveRecoveryBannerOrder(null);
+                setIsRazorpayActive(false);
+                setRazorpayCheckoutPaused(false);
+                setRecoveredOrder(savedOrder);
+                setIsCheckoutOpen(true);
+              }
+              return;
+            }
+          }
+        } catch (recoverErr) {
+          console.warn('[CheckoutRecovery] Could not reach /api/razorpay/recover-order:', recoverErr);
+        } finally {
+          if (inFlightRecoveryOrderIdRef.current === pendingRzpOrderId) {
+            inFlightRecoveryOrderIdRef.current = null;
+          }
         }
       }
 
@@ -614,13 +716,23 @@ function StorefrontApp() {
         </div>
       )}
 
-      {/* Main Content: Clean Storefront Home OR Dedicated Page View */}
+      {/* Main Content: Unmount heavy storefront media/DOM on mobile while Razorpay UPI checkout is active to prevent Android Chrome OOM ("Aw, Snap!") */}
       <main className="flex-1">
-        {activePage === 'home' ? (
+        {isMobileRazorpayLiteMode ? (
+          <div className="min-h-[60vh] flex flex-col items-center justify-center px-6 py-16 text-center bg-white">
+            <div className="w-12 h-12 rounded-full border-4 border-red-200 border-t-red-600 animate-spin mb-4" />
+            <h2 className="text-base font-extrabold text-slate-900">
+              Payment in Progress
+            </h2>
+            <p className="mt-1.5 text-xs text-slate-600 max-w-xs leading-relaxed">
+              Please complete your payment in Razorpay or your UPI app. Your order confirmation will appear automatically as soon as you return.
+            </p>
+          </div>
+        ) : activePage === 'home' ? (
           <>
             <HomeBannerSlider paused={isCheckoutMediaPaused} />
             <BikeBrandMarquee paused={isCheckoutMediaPaused} />
-            <HeroSection />
+            <HeroSection paused={isCheckoutMediaPaused} />
             <CatalogSection
               onSelectProduct={(p) => {
                 setSelectedProduct(p);
@@ -686,16 +798,18 @@ function StorefrontApp() {
         )}
       </main>
 
-      {/* Footer (Admin Panel placed at the very bottom & direct policies) */}
-      <Footer
-        onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
-        onOpenPolicies={(tab) => {
-          setPoliciesModalTab(tab);
-          pushCleanPath(policyTabToPath(tab));
-        }}
-        onNavigatePage={handleNavigatePage}
-        paused={isCheckoutMediaPaused}
-      />
+      {/* Footer (Unmounted during mobile Razorpay UPI app switch to free video & DOM memory) */}
+      {!isMobileRazorpayLiteMode && (
+        <Footer
+          onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
+          onOpenPolicies={(tab) => {
+            setPoliciesModalTab(tab);
+            pushCleanPath(policyTabToPath(tab));
+          }}
+          onNavigatePage={handleNavigatePage}
+          paused={isCheckoutMediaPaused}
+        />
+      )}
 
       {/* Official Shipping & Return/Refund Policies Modal */}
       <PoliciesModal
@@ -802,50 +916,54 @@ function StorefrontApp() {
         onClose={() => setInvoiceOrder(null)}
       />
 
-      {/* Floating Scroll-to-Top Arrow Button (Left Side, Black Round) */}
-      <button
-        type="button"
-        onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-        aria-label="Scroll to top"
-        title="Back to Top"
-        className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-30 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black hover:bg-neutral-800 text-white border border-white/15 flex items-center justify-center shadow-xl shadow-black/30 hover:scale-105 active:scale-95 transition-all cursor-pointer"
-      >
-        <ArrowUp className="w-5 h-5 stroke-[2.5]" />
-      </button>
-
-      {/* Floating Action Buttons: WhatsApp & Quick Cart */}
-      <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 flex flex-col items-end gap-2.5 sm:gap-3">
-        {/* WhatsApp Fast Inquire */}
-        <a
-          href={`https://wa.me/${settings.whatsapp}?text=Namaste%20Sahaj%20Capital%20Automobile,%20mujhe%20bike%20spare%20parts%20chahiye`}
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Chat on WhatsApp"
-          className="w-13 h-13 flex items-center justify-center hover:scale-110 active:scale-95 transition-transform drop-shadow-lg"
-          title="WhatsApp Support"
-        >
-          <img
-            src={resolvePublicAssetUrl('assets/aistudio/whatsapp_bd62bb68.png')}
-            alt="WhatsApp Support"
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            className="w-12 h-12 object-contain"
-          />
-        </a>
-
-        {/* Floating Cart Trigger on Mobile */}
-        {totalCartCount > 0 && (
+      {/* Floating Scroll-to-Top & Action Buttons (Hidden on mobile while Razorpay checkout is active) */}
+      {!isMobileRazorpayLiteMode && (
+        <>
           <button
-            onClick={() => setIsCartOpen(true)}
-            aria-label="Open Cart"
-            className="md:hidden flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-full font-bold shadow-2xl shadow-red-950/40"
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Scroll to top"
+            title="Back to Top"
+            className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-30 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black hover:bg-neutral-800 text-white border border-white/15 flex items-center justify-center shadow-xl shadow-black/30 hover:scale-105 active:scale-95 transition-all cursor-pointer"
           >
-            <ShoppingBag className="w-4 h-4 text-white" />
-            <span className="text-xs">Cart ({totalCartCount})</span>
+            <ArrowUp className="w-5 h-5 stroke-[2.5]" />
           </button>
-        )}
-      </div>
+
+          {/* Floating Action Buttons: WhatsApp & Quick Cart */}
+          <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 flex flex-col items-end gap-2.5 sm:gap-3">
+            {/* WhatsApp Fast Inquire */}
+            <a
+              href={`https://wa.me/${settings.whatsapp}?text=Namaste%20Sahaj%20Capital%20Automobile,%20mujhe%20bike%20spare%20parts%20chahiye`}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Chat on WhatsApp"
+              className="w-13 h-13 flex items-center justify-center hover:scale-110 active:scale-95 transition-transform drop-shadow-lg"
+              title="WhatsApp Support"
+            >
+              <img
+                src={resolvePublicAssetUrl('assets/aistudio/whatsapp_bd62bb68.png')}
+                alt="WhatsApp Support"
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                className="w-12 h-12 object-contain"
+              />
+            </a>
+
+            {/* Floating Cart Trigger on Mobile */}
+            {totalCartCount > 0 && (
+              <button
+                onClick={() => setIsCartOpen(true)}
+                aria-label="Open Cart"
+                className="md:hidden flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 rounded-full font-bold shadow-2xl shadow-red-950/40"
+              >
+                <ShoppingBag className="w-4 h-4 text-white" />
+                <span className="text-xs">Cart ({totalCartCount})</span>
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </div>
       )}
     </LiveVisitorsProvider>

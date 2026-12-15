@@ -857,6 +857,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       pendingOrderId: string;
       razorpayOrderId: string;
       razorpayOrderCurrency: string;
+      orderNotes: Record<string, string>;
       normalizedCustomerSnapshot: ShippingAddress;
       cartSnapshot: typeof cart;
       appliedDiscountSnapshot: number;
@@ -872,6 +873,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       pendingOrderId,
       razorpayOrderId,
       razorpayOrderCurrency,
+      orderNotes,
       normalizedCustomerSnapshot,
       cartSnapshot,
       appliedDiscountSnapshot,
@@ -879,7 +881,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       resolvedMethod,
     } = params;
 
-    // Keep full checkout payload in React ref AND module memory (plus best-effort storage) so Incognito mobile UPI return never loses it
+    // Keep full checkout payload in React ref AND module memory (plus localStorage pending_razorpay_order) so mobile UPI app-switch reload never loses it
     activeCheckoutSnapshotRef.current = {
       orderId: pendingOrderId,
       method: resolvedMethod,
@@ -893,6 +895,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     savePendingRazorpayCheckout({
       pendingOrderId,
       orderId: pendingOrderId,
+      razorpayOrderId,
+      order_id: razorpayOrderId,
       customer: normalizedCustomerSnapshot,
       cart: cartSnapshot,
       paymentMethod: resolvedMethod,
@@ -918,11 +922,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           enabled: true,
           max_count: 4,
         },
-        notes: {
-          order_id: pendingOrderId,
-          order_doc_id: pendingOrderId,
-          customer_phone: contactNumber,
-        },
+        notes: orderNotes,
         prefill: {
           name: normalizedCustomerSnapshot.fullName.trim(),
           email: normalizedCustomerSnapshot.email.trim(),
@@ -1133,14 +1133,33 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       console.warn('[Checkout] Draft pre-save notice (continuing to Razorpay):', draftErr);
     });
 
+    const itemsSummary = cartSnapshot
+      .map((item) => `${item.quantity}x ${item.part.name}`)
+      .join(', ')
+      .slice(0, 240);
+
+    const razorpayOrderNotes: Record<string, string> = {
+      order_id: pendingOrderId,
+      order_doc_id: pendingOrderId,
+      customer_name: normalizedCustomerSnapshot.fullName.trim().slice(0, 100),
+      customer_phone: contactNumber,
+      customer_email: normalizedCustomerSnapshot.email.trim().slice(0, 100),
+      customer_address: normalizedCustomerSnapshot.street.trim().slice(0, 200),
+      customer_city: normalizedCustomerSnapshot.city.trim().slice(0, 60),
+      customer_state: normalizedCustomerSnapshot.state.trim().slice(0, 60),
+      customer_pincode: normalizedCustomerSnapshot.pincode.trim().slice(0, 12),
+      payment_method: resolvedMethod,
+      items_summary: itemsSummary || 'Motorcycle Spare Parts',
+      subtotal: String(Math.round(subtotal)),
+      discount: String(Math.round(appliedDiscountSnapshot)),
+      shipping_fee: String(Math.round(shippingFeeSnapshot)),
+      total: String(Math.round(grandTotal)),
+    };
+
     const razorpayOrderPromise = createBackendRazorpayOrder({
       amountInPaise,
       receipt: pendingOrderId.slice(0, 40),
-      notes: {
-        order_id: pendingOrderId,
-        order_doc_id: pendingOrderId,
-        customer_phone: contactNumber,
-      },
+      notes: razorpayOrderNotes,
     });
 
     const [, razorpayOrderRes] = await Promise.all([draftPromise, razorpayOrderPromise]);
@@ -1160,6 +1179,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       pendingOrderId,
       razorpayOrderId: razorpayOrderRes.id,
       razorpayOrderCurrency: razorpayOrderRes.currency,
+      orderNotes: razorpayOrderNotes,
       normalizedCustomerSnapshot,
       cartSnapshot,
       appliedDiscountSnapshot,

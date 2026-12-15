@@ -40,7 +40,11 @@ const FEATURE_CARDS = [
   },
 ];
 
-export const HeroSection: React.FC = () => {
+interface HeroSectionProps {
+  paused?: boolean;
+}
+
+export const HeroSection: React.FC<HeroSectionProps> = ({ paused = false }) => {
   const { selectedBike, setSelectedBike } = useStore();
   const { liveCount, activeRegions } = useLiveVisitors();
   const defaultBrand = BIKE_BRANDS[0]?.brand || 'Hero';
@@ -57,11 +61,12 @@ export const HeroSection: React.FC = () => {
 
   // Scroll-triggered count-up metrics state
   const metricsRef = useRef<HTMLDivElement | null>(null);
-  const [partsCount, setPartsCount] = useState<number>(0);
-  const [dispatchHours, setDispatchHours] = useState<number>(0);
-  const [fitmentPercent, setFitmentPercent] = useState<number>(0);
+  const [partsCount, setPartsCount] = useState<number>(15000);
+  const [dispatchHours, setDispatchHours] = useState<number>(48);
+  const [fitmentPercent, setFitmentPercent] = useState<number>(100);
 
   useEffect(() => {
+    if (paused) return;
     const node = metricsRef.current;
     if (!node) return;
 
@@ -112,7 +117,7 @@ export const HeroSection: React.FC = () => {
       observer.disconnect();
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [paused]);
 
   const brandObject = BIKE_BRANDS.find(b => b.brand === chosenBrand) || BIKE_BRANDS[0];
 

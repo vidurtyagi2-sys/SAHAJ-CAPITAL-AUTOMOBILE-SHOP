@@ -7,7 +7,8 @@ import {
   safeDualSet,
 } from './safeStorage';
 
-const PENDING_RAZORPAY_KEY = 'sahaj_pending_razorpay_checkout_v1';
+export const PENDING_RAZORPAY_ORDER_KEY = 'pending_razorpay_order';
+const LEGACY_PENDING_RAZORPAY_KEY = 'sahaj_pending_razorpay_checkout_v1';
 const COMPLETED_PAYMENT_MAP_KEY = 'sahaj_completed_rzp_orders_v1';
 const MAX_PENDING_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
 
@@ -15,6 +16,8 @@ export interface PendingRazorpayCheckout {
   attemptId: string;
   pendingOrderId: string;
   orderId: string;
+  razorpayOrderId?: string;
+  order_id?: string;
   timestamp: number;
   createdAt: number;
   customer: ShippingAddress;
@@ -132,22 +135,29 @@ export function savePendingRazorpayCheckout(
   > & {
     pendingOrderId?: string;
     orderId?: string;
+    razorpayOrderId?: string;
+    order_id?: string;
   }
 ): PendingRazorpayCheckout {
   const resolvedOrderId =
     (data.pendingOrderId || data.orderId || '').trim() || generateCheckoutOrderId();
+  const resolvedRazorpayOrderId = (data.razorpayOrderId || data.order_id || '').trim() || undefined;
   const now = Date.now();
   const record: PendingRazorpayCheckout = {
     ...data,
     pendingOrderId: resolvedOrderId,
     orderId: resolvedOrderId,
+    ...(resolvedRazorpayOrderId
+      ? { razorpayOrderId: resolvedRazorpayOrderId, order_id: resolvedRazorpayOrderId }
+      : {}),
     attemptId: `ATT-${now}-${Math.floor(1000 + Math.random() * 9000)}`,
     timestamp: now,
     createdAt: now,
     status: 'awaiting_payment',
   };
   inMemoryPendingCheckout = record;
-  safeDualSet(PENDING_RAZORPAY_KEY, JSON.stringify(record));
+  safeDualSet(PENDING_RAZORPAY_ORDER_KEY, JSON.stringify(record));
+  safeDualRemove(LEGACY_PENDING_RAZORPAY_KEY);
   return record;
 }
 
@@ -161,23 +171,30 @@ export function loadPendingRazorpayCheckout(): PendingRazorpayCheckout | null {
   }
 
   try {
-    const raw = safeDualGet(PENDING_RAZORPAY_KEY);
+    const raw =
+      safeDualGet(PENDING_RAZORPAY_ORDER_KEY) || safeDualGet(LEGACY_PENDING_RAZORPAY_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PendingRazorpayCheckout;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cart) || !parsed.customer) {
-      safeDualRemove(PENDING_RAZORPAY_KEY);
+      safeDualRemove(PENDING_RAZORPAY_ORDER_KEY);
+      safeDualRemove(LEGACY_PENDING_RAZORPAY_KEY);
       return null;
     }
     const ts = Number(parsed.timestamp || parsed.createdAt) || 0;
     if (Date.now() - ts > MAX_PENDING_AGE_MS) {
-      safeDualRemove(PENDING_RAZORPAY_KEY);
+      safeDualRemove(PENDING_RAZORPAY_ORDER_KEY);
+      safeDualRemove(LEGACY_PENDING_RAZORPAY_KEY);
       return null;
     }
     const resolvedOrderId = (parsed.pendingOrderId || parsed.orderId || '').trim() || generateCheckoutOrderId();
+    const resolvedRazorpayOrderId = (parsed.razorpayOrderId || parsed.order_id || '').trim() || undefined;
     const normalized: PendingRazorpayCheckout = {
       ...parsed,
       pendingOrderId: resolvedOrderId,
       orderId: resolvedOrderId,
+      ...(resolvedRazorpayOrderId
+        ? { razorpayOrderId: resolvedRazorpayOrderId, order_id: resolvedRazorpayOrderId }
+        : {}),
       timestamp: ts || Date.now(),
       createdAt: ts || Date.now(),
     };
@@ -201,13 +218,14 @@ export function markPendingRazorpayCaptured(
     ...(savedOrderId ? { savedOrderId } : {}),
   };
   inMemoryPendingCheckout = updated;
-  safeDualSet(PENDING_RAZORPAY_KEY, JSON.stringify(updated));
+  safeDualSet(PENDING_RAZORPAY_ORDER_KEY, JSON.stringify(updated));
   return updated;
 }
 
 export function clearPendingRazorpayCheckout(): void {
   inMemoryPendingCheckout = null;
-  safeDualRemove(PENDING_RAZORPAY_KEY);
+  safeDualRemove(PENDING_RAZORPAY_ORDER_KEY);
+  safeDualRemove(LEGACY_PENDING_RAZORPAY_KEY);
 }
 
 export function recordCompletedRazorpayPayment(paymentId: string, orderId: string): void {

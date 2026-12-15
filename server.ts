@@ -45,7 +45,420 @@ const ADMIN_ROUTE_PREFIXES = [
   '/api/fship/cancel',
 ];
 
-const RAZORPAY_ORDERS_API_URL = 'https://api.razorpay.com/v1/orders';
+const RAZORPAY_API_BASE = 'https://api.razorpay.com/v1';
+const RAZORPAY_ORDERS_API_URL = `${RAZORPAY_API_BASE}/orders`;
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  firestoreDatabaseId: string;
+  apiKey?: string;
+}
+
+function loadFirebaseAppletConfig(): FirebaseAppletConfig | null {
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<FirebaseAppletConfig>;
+    if (!raw.projectId) return null;
+    return {
+      projectId: raw.projectId,
+      firestoreDatabaseId: raw.firestoreDatabaseId || '(default)',
+      apiKey: raw.apiKey,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const FIREBASE_SERVER_CONFIG = loadFirebaseAppletConfig();
+
+type FirestoreRestValue =
+  | { stringValue: string }
+  | { integerValue: string }
+  | { doubleValue: number }
+  | { booleanValue: boolean }
+  | { nullValue: null }
+  | { arrayValue: { values: FirestoreRestValue[] } }
+  | { mapValue: { fields: Record<string, FirestoreRestValue> } };
+
+function toFirestoreRestValue(val: unknown): FirestoreRestValue {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { integerValue: '0' };
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (typeof val === 'string') return { stringValue: val };
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map((item) => toFirestoreRestValue(item)) } };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, FirestoreRestValue> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreRestValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function toFirestoreFieldsMap(obj: Record<string, unknown>): Record<string, FirestoreRestValue> {
+  const fields: Record<string, FirestoreRestValue> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      fields[k] = toFirestoreRestValue(v);
+    }
+  }
+  return fields;
+}
+
+interface ServerRecoveredOrderInput {
+  orderId: string;
+  paymentId: string;
+  razorpayOrderId: string;
+  amountRupees: number;
+  isPartialCod: boolean;
+  customer: {
+    fullName: string;
+    phone: string;
+    email: string;
+    street: string;
+    city: string;
+    state: string;
+    pincode: string;
+    bikeModel?: string;
+  };
+  items: Array<{
+    partId: string;
+    name: string;
+    partNumber: string;
+    price: number;
+    quantity: number;
+    imageUrl: string;
+  }>;
+  subtotal: number;
+  discount: number;
+  shippingFee: number;
+  total: number;
+  sourceNote: string;
+}
+
+async function persistConfirmedOrderToFirestoreRest(
+  input: ServerRecoveredOrderInput
+): Promise<{ synced: boolean; docId: string; mode: 'updated' | 'created' | 'fallback_created' | 'skipped' }> {
+  if (!FIREBASE_SERVER_CONFIG) {
+    return { synced: false, docId: input.orderId, mode: 'skipped' };
+  }
+
+  const { projectId, firestoreDatabaseId } = FIREBASE_SERVER_CONFIG;
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+  const docBasePath = `projects/${projectId}/databases/${firestoreDatabaseId}/documents/orders`;
+
+  const safeOrderId = input.orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120) || `SCA-RZP-${Date.now()}`;
+  const paymentMethod = input.isPartialCod ? 'Partial COD' : 'Online (Razorpay)';
+  const paymentMode = input.isPartialCod ? 'Partial COD' : 'Full Prepaid';
+  const paymentStatus = input.isPartialCod ? 'Partial Paid' : 'paid';
+  const transactionRef = input.isPartialCod ? `RZP-ADV: ${input.paymentId}` : `RZP: ${input.paymentId}`;
+  const nowIso = new Date().toISOString();
+  const statusHistory = [
+    {
+      status: 'confirmed',
+      label: input.isPartialCod
+        ? `Partial COD Confirmed (₹150 Token Paid · ${input.paymentId})`
+        : `Payment Confirmed (${input.paymentId})`,
+      timestamp: nowIso,
+      note: input.sourceNote,
+    },
+  ];
+
+  const runCommit = async (writes: unknown[]): Promise<{ ok: boolean; status: number }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const resp = await fetch(commitUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ writes }),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      return { ok: resp.ok, status: resp.status };
+    } catch {
+      return { ok: false, status: 0 };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  // Step 1: Attempt Tier-3 state-locked update on existing Pending Payment guest draft
+  const updateFields = toFirestoreFieldsMap({
+    status: 'Confirmed',
+    orderStatus: 'confirmed',
+    paymentStatus,
+    razorpay_payment_id: input.paymentId,
+    razorpayPaymentId: input.paymentId,
+    transactionRef,
+    statusHistory,
+  });
+
+  const updateRes = await runCommit([
+    {
+      update: {
+        name: `${docBasePath}/${safeOrderId}`,
+        fields: updateFields,
+      },
+      updateMask: {
+        fieldPaths: [
+          'status',
+          'orderStatus',
+          'paymentStatus',
+          'razorpay_payment_id',
+          'razorpayPaymentId',
+          'transactionRef',
+          'statusHistory',
+        ],
+      },
+      updateTransforms: [
+        { fieldPath: 'paidAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+      currentDocument: { exists: true },
+    },
+  ]);
+
+  if (updateRes.ok) {
+    return { synced: true, docId: safeOrderId, mode: 'updated' };
+  }
+
+  // Helper to build a complete, rules-compliant confirmed order document for create
+  const buildCreateWrite = (docId: string, notesText: string) => {
+    const safeTotal = Math.max(0, Math.min(10000000, Math.round(input.total)));
+    const safeSubtotal = Math.max(0, Math.min(10000000, Math.round(input.subtotal)));
+    const safeDiscount = Math.max(0, Math.min(10000000, Math.round(input.discount)));
+    const safeShipping = Math.max(0, Math.min(100000, Math.round(input.shippingFee)));
+    const advancePaid = input.isPartialCod ? 150 : safeTotal;
+    const codBalanceDue = input.isPartialCod ? Math.max(0, safeTotal - 150) : 0;
+    const refundDueIfAny = input.isPartialCod ? Math.max(0, 150 - safeTotal) : 0;
+
+    const customerMap: Record<string, unknown> = {
+      fullName: (input.customer.fullName || 'Razorpay Customer').trim().slice(0, 120),
+      phone: (input.customer.phone || '+91 9548984717').trim().slice(0, 30),
+      email: (input.customer.email || '').trim().slice(0, 120),
+      street: (input.customer.street || 'Confirmed via Razorpay (Contact Customer)').trim().slice(0, 300),
+      city: (input.customer.city || 'India').trim().slice(0, 100),
+      state: (input.customer.state || 'India').trim().slice(0, 100),
+      pincode: (input.customer.pincode || '201016').trim().slice(0, 12),
+    };
+    if (input.customer.bikeModel && input.customer.bikeModel.trim()) {
+      customerMap.bikeModel = input.customer.bikeModel.trim().slice(0, 120);
+    }
+
+    const safeItems =
+      input.items.length > 0
+        ? input.items.slice(0, 50)
+        : [
+            {
+              partId: 'rzp-recovered',
+              name: 'Spare Parts Order (Razorpay Auto-Recovered)',
+              partNumber: input.razorpayOrderId.slice(0, 40),
+              price: safeTotal,
+              quantity: 1,
+              imageUrl: '',
+            },
+          ];
+
+    const fullFields = toFirestoreFieldsMap({
+      id: docId,
+      customerUid: 'guest-webhook',
+      date: nowIso,
+      customer: customerMap,
+      items: safeItems,
+      subtotal: safeSubtotal,
+      discount: safeDiscount,
+      shippingFee: safeShipping,
+      total: safeTotal,
+      paymentMethod,
+      paymentMode,
+      paymentStatus,
+      advancePaid,
+      codBalanceDue,
+      refundDueIfAny,
+      orderStatus: 'confirmed',
+      status: 'Confirmed',
+      transactionRef,
+      razorpayPaymentId: input.paymentId,
+      razorpay_payment_id: input.paymentId,
+      gstBillingAddress:
+        '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009',
+      pickupAddress:
+        'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016, Pincode: 201016',
+      rtoAddress:
+        'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016, Pincode: 201016',
+      notes: notesText.slice(0, 500),
+      statusHistory,
+    });
+
+    return {
+      update: {
+        name: `${docBasePath}/${docId}`,
+        fields: fullFields,
+      },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'paidAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+      currentDocument: { exists: false },
+    };
+  };
+
+  // Step 2: If draft doc did not exist (404), create the confirmed order directly
+  if (updateRes.status === 404) {
+    const createRes = await runCommit([
+      buildCreateWrite(safeOrderId, `${input.sourceNote} | Razorpay Order: ${input.razorpayOrderId}`),
+    ]);
+    if (createRes.ok || createRes.status === 409) {
+      return { synced: true, docId: safeOrderId, mode: 'created' };
+    }
+  }
+
+  // Step 3: If original doc could not be patched without user auth (e.g. Google-signed-in draft),
+  // create an idempotent confirmed webhook backup doc so admin never loses a paid order
+  const fallbackDocId = `${safeOrderId.slice(0, 110)}-RZP`;
+  const fallbackRes = await runCommit([
+    buildCreateWrite(
+      fallbackDocId,
+      `Auto-confirmed via ${input.sourceNote} for ${safeOrderId} | Razorpay Order: ${input.razorpayOrderId}`
+    ),
+  ]);
+  if (fallbackRes.ok || fallbackRes.status === 409) {
+    return { synced: true, docId: fallbackDocId, mode: 'fallback_created' };
+  }
+
+  return { synced: false, docId: safeOrderId, mode: 'skipped' };
+}
+
+interface RazorpayPaymentEntity {
+  id?: string;
+  order_id?: string;
+  amount?: number;
+  currency?: string;
+  status?: string;
+  method?: string;
+  email?: string;
+  contact?: string;
+  notes?: Record<string, unknown>;
+}
+
+async function fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId: string): Promise<{
+  ok: boolean;
+  error?: string;
+  capturedPayment?: RazorpayPaymentEntity;
+  orderNotes?: Record<string, string>;
+  orderReceipt?: string;
+  orderAmountPaise?: number;
+}> {
+  const keyId = cleanSecret(process.env.RAZORPAY_KEY_ID);
+  const keySecret = cleanSecret(process.env.RAZORPAY_KEY_SECRET);
+  if (!keyId || !keySecret) {
+    return {
+      ok: false,
+      error: 'Razorpay server credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.',
+    };
+  }
+
+  const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
+
+  const fetchRzpJson = async <T,>(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; data: T | null }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const resp = await fetch(url, {
+        ...init,
+        headers: {
+          Accept: 'application/json',
+          Authorization: authHeader,
+          ...(init?.headers || {}),
+        },
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      const parsed = (await resp.json().catch(() => null)) as T | null;
+      return { ok: resp.ok, status: resp.status, data: parsed };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const [paymentsRes, orderRes] = await Promise.all([
+    fetchRzpJson<{ items?: RazorpayPaymentEntity[]; error?: { description?: string } }>(
+      `${RAZORPAY_ORDERS_API_URL}/${encodeURIComponent(razorpayOrderId)}/payments`,
+      { method: 'GET' }
+    ),
+    fetchRzpJson<{
+      id?: string;
+      amount?: number;
+      receipt?: string;
+      notes?: Record<string, unknown>;
+    }>(`${RAZORPAY_ORDERS_API_URL}/${encodeURIComponent(razorpayOrderId)}`, { method: 'GET' }),
+  ]);
+
+  if (!paymentsRes.ok || !paymentsRes.data) {
+    return {
+      ok: false,
+      error:
+        paymentsRes.data?.error?.description ||
+        `Razorpay order payments lookup failed (HTTP ${paymentsRes.status}).`,
+    };
+  }
+
+  const orderNotes: Record<string, string> = {};
+  if (orderRes.ok && orderRes.data?.notes && typeof orderRes.data.notes === 'object') {
+    for (const [k, v] of Object.entries(orderRes.data.notes)) {
+      if (v !== undefined && v !== null) {
+        orderNotes[k] = String(v).trim();
+      }
+    }
+  }
+
+  const items = Array.isArray(paymentsRes.data.items) ? paymentsRes.data.items : [];
+  let captured = items.find((p) => p?.status === 'captured' && typeof p.id === 'string');
+
+  // If a payment is authorized (not yet auto-captured), capture it immediately via Razorpay Capture API
+  if (!captured) {
+    const authorized = items.find(
+      (p) => p?.status === 'authorized' && typeof p.id === 'string' && typeof p.amount === 'number' && p.amount > 0
+    );
+    if (authorized?.id && authorized.amount) {
+      const captureRes = await fetchRzpJson<RazorpayPaymentEntity>(
+        `${RAZORPAY_API_BASE}/payments/${encodeURIComponent(authorized.id)}/capture`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount: authorized.amount,
+            currency: authorized.currency || 'INR',
+          }),
+        }
+      );
+      if (captureRes.ok && captureRes.data?.status === 'captured') {
+        captured = captureRes.data;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    capturedPayment: captured,
+    orderNotes,
+    orderReceipt: orderRes.data?.receipt,
+    orderAmountPaise: orderRes.data?.amount,
+  };
+}
 
 // Allowlisted Courier API hosts only (prevents SSRF)
 const FSHIP_HOSTS = {
@@ -249,6 +662,136 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+const ALLOWED_WEBHOOK_HOSTS = new Set([
+  'hook.eu1.make.com',
+  'hook.eu2.make.com',
+  'hook.us1.make.com',
+  'hook.us2.make.com',
+  'hook.make.com',
+  'hook.integromat.com',
+]);
+const dispatchedWebhookOrders = new Map<string, number>();
+
+function getValidatedWebhookUrlGlobal(): string | null {
+  const raw = (process.env.MAKE_WEBHOOK_URL || process.env.ORDER_WEBHOOK_URL || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '');
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return null;
+    if (!ALLOWED_WEBHOOK_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    if (!/^\/[a-zA-Z0-9_-]{8,128}$/.test(parsed.pathname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function normalizeServerPhoneToE164Global(rawPhone: string): string | null {
+  const cleaned = String(rawPhone || '').trim().replace(/[^\d+]/g, '');
+  if (!cleaned) return null;
+
+  let normalized = '';
+  if (cleaned.startsWith('+')) {
+    const digitsAfterPlus = cleaned.slice(1).replace(/\D/g, '');
+    if (digitsAfterPlus.startsWith('91') && digitsAfterPlus.length === 12) {
+      normalized = `+${digitsAfterPlus}`;
+    } else if (/^[1-9]\d{7,14}$/.test(digitsAfterPlus)) {
+      normalized = `+${digitsAfterPlus}`;
+    }
+  } else {
+    const digitsOnly = cleaned.replace(/\D/g, '');
+    if (digitsOnly.length === 10) {
+      normalized = `+91${digitsOnly}`;
+    } else if (digitsOnly.length === 11 && digitsOnly.startsWith('0')) {
+      normalized = `+91${digitsOnly.slice(1)}`;
+    } else if (digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
+      normalized = `+${digitsOnly}`;
+    } else if (/^[1-9]\d{10,14}$/.test(digitsOnly)) {
+      normalized = `+${digitsOnly}`;
+    }
+  }
+
+  return /^\+[1-9]\d{7,14}$/.test(normalized) ? normalized : null;
+}
+
+async function dispatchServerOrderSms(params: {
+  webhookUrl: string;
+  orderNumber: string;
+  phone: string;
+  customerName: string;
+  orderAmount: string;
+  itemName: string;
+  gstBillingAddress?: string;
+  pickupAddress?: string;
+  rtoAddress?: string;
+  paymentMode?: string;
+  advancePaid?: string;
+  codBalanceDue?: string;
+  refundDueIfAny?: string;
+}): Promise<{ ok: boolean; duplicate?: boolean; error?: string }> {
+  const now = Date.now();
+  const existingDispatch = dispatchedWebhookOrders.get(params.orderNumber);
+  if (existingDispatch && now - existingDispatch < 24 * 60 * 60 * 1000) {
+    return { ok: true, duplicate: true };
+  }
+  if (dispatchedWebhookOrders.size > 1000) {
+    for (const [key, ts] of dispatchedWebhookOrders.entries()) {
+      if (now - ts >= 24 * 60 * 60 * 1000) dispatchedWebhookOrders.delete(key);
+    }
+  }
+  dispatchedWebhookOrders.set(params.orderNumber, now);
+
+  const defaultGstAddress =
+    '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009';
+  const defaultWarehouseAddress =
+    'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016';
+
+  const payload = {
+    phone: params.phone,
+    customerPhone: params.phone,
+    customerName: params.customerName.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120),
+    orderNumber: params.orderNumber,
+    orderAmount: params.orderAmount,
+    itemName: params.itemName.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 300),
+    gstBillingAddress: params.gstBillingAddress || defaultGstAddress,
+    pickupAddress: params.pickupAddress || `${defaultWarehouseAddress}, Pincode: 201016`,
+    rtoAddress: params.rtoAddress || `${defaultWarehouseAddress}, Pincode: 201016`,
+    pickupPincode: '201016',
+    storePhone: '+91 95489 84717',
+    ...(params.paymentMode ? { paymentMode: params.paymentMode } : {}),
+    ...(params.advancePaid ? { advancePaid: params.advancePaid } : {}),
+    ...(params.codBalanceDue ? { codBalanceDue: params.codBalanceDue } : {}),
+    ...(params.refundDueIfAny ? { refundDueIfAny: params.refundDueIfAny } : {}),
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const upstream = await fetch(params.webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    if (!upstream.ok) {
+      dispatchedWebhookOrders.delete(params.orderNumber);
+      return { ok: false, error: 'Webhook endpoint rejected the notification.' };
+    }
+    return { ok: true };
+  } catch {
+    dispatchedWebhookOrders.delete(params.orderNumber);
+    return { ok: false, error: 'Unable to reach order notification webhook.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -283,6 +826,192 @@ async function startServer() {
   app.use(cors(corsOptionsDelegate));
   app.options('*', cors(corsOptionsDelegate));
 
+  // Track already-processed Razorpay webhook payment IDs to guarantee idempotency
+  const processedWebhookPayments = new Set<string>();
+
+  // --------------------------------------------------------------------------
+  // Razorpay Webhook Route (MUST be mounted BEFORE express.json() for raw body HMAC verification)
+  // --------------------------------------------------------------------------
+  app.post(
+    '/api/razorpay/webhook',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    async (req: Request, res: Response) => {
+      const webhookSecret = cleanSecret(process.env.RAZORPAY_WEBHOOK_SECRET);
+      if (!webhookSecret) {
+        res.status(503).json({
+          ok: false,
+          configured: false,
+          error: 'RAZORPAY_WEBHOOK_SECRET is not configured on the server.',
+        });
+        return;
+      }
+
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ''), 'utf8');
+      const signature =
+        typeof req.headers['x-razorpay-signature'] === 'string'
+          ? req.headers['x-razorpay-signature'].trim()
+          : '';
+
+      if (!signature || !/^[a-fA-F0-9]{64}$/.test(signature)) {
+        res.status(400).json({ ok: false, error: 'Missing or invalid x-razorpay-signature header.' });
+        return;
+      }
+
+      const expectedSig = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+      if (!safeEqualHex(expectedSig.toLowerCase(), signature.toLowerCase())) {
+        res.status(400).json({ ok: false, error: 'Invalid webhook signature.' });
+        return;
+      }
+
+      let eventPayload: {
+        event?: string;
+        payload?: {
+          payment?: { entity?: RazorpayPaymentEntity };
+          order?: { entity?: { id?: string; amount?: number; receipt?: string; notes?: Record<string, unknown> } };
+        };
+      } = {};
+
+      try {
+        eventPayload = JSON.parse(rawBody.toString('utf8')) as typeof eventPayload;
+      } catch {
+        res.status(400).json({ ok: false, error: 'Malformed webhook JSON payload.' });
+        return;
+      }
+
+      const eventType = String(eventPayload.event || '').trim();
+      const supportedEvents = new Set(['payment.captured', 'order.paid', 'payment.authorized']);
+      if (!supportedEvents.has(eventType)) {
+        res.json({ ok: true, ignored: true, event: eventType });
+        return;
+      }
+
+      const paymentEntity = eventPayload.payload?.payment?.entity;
+      const orderEntity = eventPayload.payload?.order?.entity;
+      let paymentId = typeof paymentEntity?.id === 'string' ? paymentEntity.id.trim() : '';
+      const razorpayOrderId = (
+        (typeof paymentEntity?.order_id === 'string' ? paymentEntity.order_id : '') ||
+        (typeof orderEntity?.id === 'string' ? orderEntity.id : '')
+      ).trim();
+
+      if (!razorpayOrderId || !/^order_[a-zA-Z0-9]{6,40}$/.test(razorpayOrderId)) {
+        res.json({ ok: true, ignored: true, reason: 'No valid Razorpay order_id on webhook event.' });
+        return;
+      }
+
+      // If payment.authorized arrived before capture, capture & fetch order notes authoritatively
+      let capturedPayment: RazorpayPaymentEntity | undefined =
+        paymentEntity?.status === 'captured' ? paymentEntity : undefined;
+      let authoritativeOrderNotes: Record<string, string> = {};
+      let orderReceipt = typeof orderEntity?.receipt === 'string' ? orderEntity.receipt : '';
+
+      if (eventType === 'payment.authorized' || !capturedPayment || !orderEntity?.notes) {
+        const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId);
+        if (lookup.ok) {
+          if (lookup.capturedPayment) capturedPayment = lookup.capturedPayment;
+          if (lookup.orderNotes) authoritativeOrderNotes = lookup.orderNotes;
+          if (lookup.orderReceipt) orderReceipt = lookup.orderReceipt;
+        }
+      }
+
+      if (!capturedPayment?.id) {
+        res.json({ ok: true, captured: false, event: eventType });
+        return;
+      }
+      paymentId = capturedPayment.id;
+
+      if (processedWebhookPayments.has(paymentId)) {
+        res.json({ ok: true, duplicate: true, paymentId });
+        return;
+      }
+      if (processedWebhookPayments.size > 2000) {
+        processedWebhookPayments.clear();
+      }
+      processedWebhookPayments.add(paymentId);
+
+      const mergedNotes: Record<string, string> = { ...authoritativeOrderNotes };
+      for (const src of [orderEntity?.notes, capturedPayment.notes, paymentEntity?.notes]) {
+        if (src && typeof src === 'object') {
+          for (const [k, v] of Object.entries(src)) {
+            if (v !== undefined && v !== null && String(v).trim()) {
+              mergedNotes[k] = String(v).trim();
+            }
+          }
+        }
+      }
+
+      const storeOrderId =
+        (mergedNotes.order_doc_id || mergedNotes.order_id || orderReceipt || '').trim() ||
+        `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`;
+      const isPartialCod =
+        mergedNotes.payment_method === 'Partial COD' || mergedNotes.payment_mode === 'Partial COD';
+      const paidAmountRupees = Math.round((Number(capturedPayment.amount) || 0) / 100);
+      const parsedTotal = Number(mergedNotes.total) || paidAmountRupees;
+      const parsedSubtotal = Number(mergedNotes.subtotal) || parsedTotal;
+      const parsedDiscount = Number(mergedNotes.discount) || 0;
+      const parsedShipping = Number(mergedNotes.shipping_fee) || 0;
+      const itemsSummary = mergedNotes.items_summary || 'Motorcycle Spare Parts';
+
+      const syncRes = await persistConfirmedOrderToFirestoreRest({
+        orderId: storeOrderId,
+        paymentId,
+        razorpayOrderId,
+        amountRupees: paidAmountRupees,
+        isPartialCod,
+        customer: {
+          fullName: mergedNotes.customer_name || 'Razorpay Customer',
+          phone: mergedNotes.customer_phone || capturedPayment.contact || '+91 9548984717',
+          email: mergedNotes.customer_email || capturedPayment.email || '',
+          street: mergedNotes.customer_address || 'Confirmed via Razorpay Webhook',
+          city: mergedNotes.customer_city || 'India',
+          state: mergedNotes.customer_state || 'India',
+          pincode: mergedNotes.customer_pincode || '201016',
+        },
+        items: [
+          {
+            partId: 'rzp-webhook-item',
+            name: itemsSummary.slice(0, 180),
+            partNumber: razorpayOrderId.slice(0, 40),
+            price: parsedTotal,
+            quantity: 1,
+            imageUrl: '',
+          },
+        ],
+        subtotal: parsedSubtotal,
+        discount: parsedDiscount,
+        shippingFee: parsedShipping,
+        total: parsedTotal,
+        sourceNote: `Razorpay Webhook (${eventType})`,
+      });
+
+      // Fire background SMS alert via configured Make.com webhook (if set)
+      const webhookUrl = getValidatedWebhookUrlGlobal();
+      const customerPhoneE164 = normalizeServerPhoneToE164Global(
+        mergedNotes.customer_phone || capturedPayment.contact || ''
+      );
+      if (webhookUrl && customerPhoneE164) {
+        void dispatchServerOrderSms({
+          webhookUrl,
+          orderNumber: storeOrderId,
+          phone: customerPhoneE164,
+          customerName: mergedNotes.customer_name || 'Customer',
+          orderAmount: String(Math.round(parsedTotal)),
+          itemName: itemsSummary,
+          paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
+          advancePaid: String(isPartialCod ? 150 : Math.round(parsedTotal)),
+          codBalanceDue: String(isPartialCod ? Math.max(0, Math.round(parsedTotal) - 150) : 0),
+        });
+      }
+
+      res.json({
+        ok: true,
+        processed: true,
+        orderId: syncRes.docId,
+        paymentId,
+        firestoreSynced: syncRes.synced,
+      });
+    }
+  );
+
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -290,7 +1019,7 @@ async function startServer() {
   });
 
   // --------------------------------------------------------------------------
-  // Razorpay Orders API & HMAC-SHA256 Payment Verification Routes
+  // Razorpay Orders API, Recovery & HMAC-SHA256 Payment Verification Routes
   // --------------------------------------------------------------------------
   const razorpayOrderRateLimit = new Map<string, { count: number; resetAt: number }>();
 
@@ -330,10 +1059,10 @@ async function startServer() {
 
     const sanitizedNotes: Record<string, string> = {};
     if (req.body?.notes && typeof req.body.notes === 'object' && !Array.isArray(req.body.notes)) {
-      const entries = Object.entries(req.body.notes as Record<string, unknown>).slice(0, 10);
+      const entries = Object.entries(req.body.notes as Record<string, unknown>).slice(0, 15);
       for (const [k, v] of entries) {
         const cleanKey = String(k).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
-        const cleanVal = String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
+        const cleanVal = String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 250);
         if (cleanKey && cleanVal) {
           sanitizedNotes[cleanKey] = cleanVal;
         }
@@ -433,6 +1162,168 @@ async function startServer() {
     }
 
     res.json({ verified: true });
+  });
+
+  app.post('/api/razorpay/recover-order', async (req: Request, res: Response) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const bucket = razorpayOrderRateLimit.get(`recover:${ip}`);
+    if (!bucket || bucket.resetAt < now) {
+      razorpayOrderRateLimit.set(`recover:${ip}`, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    } else if (bucket.count >= 30) {
+      res.status(429).json({ recovered: false, error: 'Too many recovery requests.' });
+      return;
+    } else {
+      bucket.count += 1;
+    }
+
+    const razorpayOrderId = (
+      (typeof req.body?.order_id === 'string' ? req.body.order_id : '') ||
+      (typeof req.body?.razorpayOrderId === 'string' ? req.body.razorpayOrderId : '')
+    ).trim();
+
+    if (!/^order_[a-zA-Z0-9]{6,40}$/.test(razorpayOrderId)) {
+      res.status(400).json({ recovered: false, error: 'Valid Razorpay order_id is required.' });
+      return;
+    }
+
+    const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId);
+    if (!lookup.ok) {
+      res.status(502).json({
+        recovered: false,
+        error: lookup.error || 'Could not query Razorpay order payment status.',
+      });
+      return;
+    }
+
+    if (!lookup.capturedPayment?.id) {
+      res.json({
+        recovered: false,
+        captured: false,
+        razorpayOrderId,
+        status: 'not_captured',
+      });
+      return;
+    }
+
+    const paymentId = lookup.capturedPayment.id;
+    const paidAmountRupees = Math.round((Number(lookup.capturedPayment.amount) || 0) / 100);
+    const pending =
+      req.body?.pendingOrder && typeof req.body.pendingOrder === 'object'
+        ? (req.body.pendingOrder as Record<string, unknown>)
+        : {};
+    const pendingCustomer =
+      pending.customer && typeof pending.customer === 'object'
+        ? (pending.customer as Record<string, unknown>)
+        : {};
+    const notes = lookup.orderNotes || {};
+
+    const storeOrderId = (
+      (typeof pending.pendingOrderId === 'string' ? pending.pendingOrderId : '') ||
+      (typeof pending.orderId === 'string' ? pending.orderId : '') ||
+      notes.order_doc_id ||
+      notes.order_id ||
+      lookup.orderReceipt ||
+      `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`
+    ).trim();
+
+    const isPartialCod =
+      pending.paymentMethod === 'Partial COD' ||
+      notes.payment_method === 'Partial COD' ||
+      notes.payment_mode === 'Partial COD';
+
+    const rawCart = Array.isArray(pending.cart) ? (pending.cart as Array<Record<string, unknown>>) : [];
+    const mappedItems = rawCart
+      .slice(0, 50)
+      .map((entry) => {
+        const part =
+          entry?.part && typeof entry.part === 'object' ? (entry.part as Record<string, unknown>) : entry;
+        return {
+          partId: String(part?.id || part?.partId || 'part').slice(0, 80),
+          name: String(part?.name || 'Spare Part').slice(0, 180),
+          partNumber: String(part?.partNumber || '').slice(0, 80),
+          price: Math.max(0, Number(part?.price) || 0),
+          quantity: Math.max(1, Math.floor(Number(entry?.quantity) || 1)),
+          imageUrl: String(part?.imageUrl || '').slice(0, 500),
+        };
+      })
+      .filter((item) => Boolean(item.name));
+
+    const total = Number(pending.grandTotal ?? notes.total) || paidAmountRupees;
+    const subtotal = Number(pending.subtotal ?? notes.subtotal) || total;
+    const discount = Number(pending.discount ?? notes.discount) || 0;
+    const shippingFee = Number(pending.shippingFee ?? notes.shipping_fee) || 0;
+
+    const customerName =
+      String(pendingCustomer.fullName || notes.customer_name || 'Razorpay Customer').trim();
+    const customerPhone =
+      String(pendingCustomer.phone || notes.customer_phone || lookup.capturedPayment.contact || '+91 9548984717').trim();
+
+    const syncRes = await persistConfirmedOrderToFirestoreRest({
+      orderId: storeOrderId,
+      paymentId,
+      razorpayOrderId,
+      amountRupees: paidAmountRupees,
+      isPartialCod,
+      customer: {
+        fullName: customerName,
+        phone: customerPhone,
+        email: String(pendingCustomer.email || notes.customer_email || lookup.capturedPayment.email || '').trim(),
+        street: String(pendingCustomer.street || notes.customer_address || 'Recovered Razorpay Order').trim(),
+        city: String(pendingCustomer.city || notes.customer_city || 'India').trim(),
+        state: String(pendingCustomer.state || notes.customer_state || 'India').trim(),
+        pincode: String(pendingCustomer.pincode || notes.customer_pincode || '201016').trim(),
+        bikeModel:
+          typeof pendingCustomer.bikeModel === 'string' ? pendingCustomer.bikeModel.trim() : undefined,
+      },
+      items:
+        mappedItems.length > 0
+          ? mappedItems
+          : [
+              {
+                partId: 'rzp-recovered',
+                name: (notes.items_summary || 'Motorcycle Spare Parts').slice(0, 180),
+                partNumber: razorpayOrderId.slice(0, 40),
+                price: total,
+                quantity: 1,
+                imageUrl: '',
+              },
+            ],
+      subtotal,
+      discount,
+      shippingFee,
+      total,
+      sourceNote: 'Razorpay Mobile Recovery API',
+    });
+
+    const webhookUrl = getValidatedWebhookUrlGlobal();
+    const phoneE164 = normalizeServerPhoneToE164Global(customerPhone);
+    if (webhookUrl && phoneE164) {
+      const itemSummary =
+        mappedItems.map((i) => i.name).join(', ') || notes.items_summary || 'Motorcycle Spare Parts';
+      void dispatchServerOrderSms({
+        webhookUrl,
+        orderNumber: storeOrderId,
+        phone: phoneE164,
+        customerName,
+        orderAmount: String(Math.round(total)),
+        itemName: itemSummary,
+        paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
+        advancePaid: String(isPartialCod ? 150 : Math.round(total)),
+        codBalanceDue: String(isPartialCod ? Math.max(0, Math.round(total) - 150) : 0),
+      });
+    }
+
+    res.json({
+      recovered: true,
+      captured: true,
+      paymentId,
+      razorpayOrderId,
+      orderId: storeOrderId,
+      amount: lookup.capturedPayment.amount,
+      firestoreSynced: syncRes.synced,
+      firestoreDocId: syncRes.docId,
+    });
   });
 
   // --------------------------------------------------------------------------
@@ -1582,60 +2473,7 @@ async function startServer() {
   // --------------------------------------------------------------------------
   // 6. Order Confirmation Webhook Proxy (Server-side Make.com dispatch)
   // --------------------------------------------------------------------------
-  const ALLOWED_WEBHOOK_HOSTS = new Set([
-    'hook.eu1.make.com',
-    'hook.eu2.make.com',
-    'hook.us1.make.com',
-    'hook.us2.make.com',
-    'hook.make.com',
-    'hook.integromat.com',
-  ]);
   const webhookRateLimit = new Map<string, { count: number; resetAt: number }>();
-  const dispatchedWebhookOrders = new Map<string, number>();
-
-  function getValidatedWebhookUrl(): string | null {
-    const raw = (process.env.MAKE_WEBHOOK_URL || process.env.ORDER_WEBHOOK_URL || '')
-      .trim()
-      .replace(/^['"]+|['"]+$/g, '');
-    if (!raw) return null;
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol !== 'https:') return null;
-      if (!ALLOWED_WEBHOOK_HOSTS.has(parsed.hostname.toLowerCase())) return null;
-      if (!/^\/[a-zA-Z0-9_-]{8,128}$/.test(parsed.pathname)) return null;
-      return parsed.toString();
-    } catch {
-      return null;
-    }
-  }
-
-  function normalizeServerPhoneToE164(rawPhone: string): string | null {
-    const cleaned = String(rawPhone || '').trim().replace(/[^\d+]/g, '');
-    if (!cleaned) return null;
-
-    let normalized = '';
-    if (cleaned.startsWith('+')) {
-      const digitsAfterPlus = cleaned.slice(1).replace(/\D/g, '');
-      if (digitsAfterPlus.startsWith('91') && digitsAfterPlus.length === 12) {
-        normalized = `+${digitsAfterPlus}`;
-      } else if (/^[1-9]\d{7,14}$/.test(digitsAfterPlus)) {
-        normalized = `+${digitsAfterPlus}`;
-      }
-    } else {
-      const digitsOnly = cleaned.replace(/\D/g, '');
-      if (digitsOnly.length === 10) {
-        normalized = `+91${digitsOnly}`;
-      } else if (digitsOnly.length === 11 && digitsOnly.startsWith('0')) {
-        normalized = `+91${digitsOnly.slice(1)}`;
-      } else if (digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
-        normalized = `+${digitsOnly}`;
-      } else if (/^[1-9]\d{10,14}$/.test(digitsOnly)) {
-        normalized = `+${digitsOnly}`;
-      }
-    }
-
-    return /^\+[1-9]\d{7,14}$/.test(normalized) ? normalized : null;
-  }
 
   const handleOrderNotifyWebhook = async (req: Request, res: Response) => {
     // Lightweight in-memory rate limit per IP (20 requests / 5 minutes)
@@ -1651,7 +2489,7 @@ async function startServer() {
       bucket.count += 1;
     }
 
-    const webhookUrl = getValidatedWebhookUrl();
+    const webhookUrl = getValidatedWebhookUrlGlobal();
     if (!webhookUrl) {
       res.status(503).json({
         ok: false,
@@ -1661,7 +2499,7 @@ async function startServer() {
       return;
     }
 
-    const phone = normalizeServerPhoneToE164(typeof req.body?.phone === 'string' ? req.body.phone : '');
+    const phone = normalizeServerPhoneToE164Global(typeof req.body?.phone === 'string' ? req.body.phone : '');
     if (!phone) {
       res.status(400).json({ ok: false, error: 'Valid customer phone number with country code is required.' });
       return;
@@ -1702,101 +2540,57 @@ async function startServer() {
       return;
     }
 
-    // Prevent duplicate webhook dispatches for the same orderNumber (24-hour window)
-    const existingDispatch = dispatchedWebhookOrders.get(orderNumber);
-    if (existingDispatch && now - existingDispatch < 24 * 60 * 60 * 1000) {
-      res.json({ ok: true, duplicate: true });
-      return;
-    }
-    if (dispatchedWebhookOrders.size > 1000) {
-      for (const [key, ts] of dispatchedWebhookOrders.entries()) {
-        if (now - ts >= 24 * 60 * 60 * 1000) dispatchedWebhookOrders.delete(key);
-      }
-    }
-    dispatchedWebhookOrders.set(orderNumber, now);
-
-    const defaultGstAddress =
-      '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009';
-    const defaultWarehouseAddress =
-      'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016';
-
     const gstBillingAddress =
       typeof req.body?.gstBillingAddress === 'string' && req.body.gstBillingAddress.trim()
         ? req.body.gstBillingAddress.trim().slice(0, 400)
-        : defaultGstAddress;
+        : undefined;
     const pickupAddress =
       typeof req.body?.pickupAddress === 'string' && req.body.pickupAddress.trim()
         ? req.body.pickupAddress.trim().slice(0, 400)
-        : `${defaultWarehouseAddress}, Pincode: 201016`;
+        : undefined;
     const rtoAddress =
       typeof req.body?.rtoAddress === 'string' && req.body.rtoAddress.trim()
         ? req.body.rtoAddress.trim().slice(0, 400)
-        : `${defaultWarehouseAddress}, Pincode: 201016`;
-
+        : undefined;
     const paymentMode =
       typeof req.body?.paymentMode === 'string' && req.body.paymentMode.trim()
         ? req.body.paymentMode.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60)
-        : '';
+        : undefined;
     const advancePaid =
       typeof req.body?.advancePaid === 'string' || typeof req.body?.advancePaid === 'number'
         ? String(req.body.advancePaid).trim().slice(0, 20)
-        : '';
+        : undefined;
     const codBalanceDue =
       typeof req.body?.codBalanceDue === 'string' || typeof req.body?.codBalanceDue === 'number'
         ? String(req.body.codBalanceDue).trim().slice(0, 20)
-        : '';
+        : undefined;
     const refundDueIfAny =
       typeof req.body?.refundDueIfAny === 'string' || typeof req.body?.refundDueIfAny === 'number'
         ? String(req.body.refundDueIfAny).trim().slice(0, 20)
-        : '';
+        : undefined;
 
-    // JSON payload for Make.com / Traccar SMS webhook with labeled store addresses
-    const payload = {
-      phone,
-      customerPhone: phone,
-      customerName,
+    const result = await dispatchServerOrderSms({
+      webhookUrl,
       orderNumber,
+      phone,
+      customerName,
       orderAmount,
       itemName,
       gstBillingAddress,
       pickupAddress,
       rtoAddress,
-      pickupPincode: '201016',
-      storePhone: '+91 95489 84717',
-      ...(paymentMode ? { paymentMode } : {}),
-      ...(advancePaid ? { advancePaid } : {}),
-      ...(codBalanceDue ? { codBalanceDue } : {}),
-      ...(refundDueIfAny ? { refundDueIfAny } : {}),
-    };
+      paymentMode,
+      advancePaid,
+      codBalanceDue,
+      refundDueIfAny,
+    });
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-
-    try {
-      const upstream = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(payload),
-        redirect: 'error',
-        signal: controller.signal,
-      });
-
-      if (!upstream.ok) {
-        dispatchedWebhookOrders.delete(orderNumber);
-        res.status(502).json({ ok: false, error: 'Webhook endpoint rejected the notification.' });
-        return;
-      }
-
-      res.json({ ok: true });
-    } catch {
-      dispatchedWebhookOrders.delete(orderNumber);
-      res.status(502).json({ ok: false, error: 'Unable to reach order notification webhook.' });
-    } finally {
-      clearTimeout(timer);
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.error || 'Unable to reach order notification webhook.' });
+      return;
     }
+
+    res.json(result.duplicate ? { ok: true, duplicate: true } : { ok: true });
   };
 
   app.post('/api/notify-order', handleOrderNotifyWebhook);
