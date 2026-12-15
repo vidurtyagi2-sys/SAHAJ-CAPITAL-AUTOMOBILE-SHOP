@@ -34,7 +34,7 @@ jobs:
 
       - name: Build production bundle
         env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL }}
+          VITE_API_URL: https://sahaj-capital-automobile-shop.onrender.com
         run: npm run build
 
       - name: Configure GitHub Pages

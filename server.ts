@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
+import cors, { CorsOptions, CorsOptionsDelegate } from 'cors';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -11,11 +12,38 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const ALLOWED_CORS_ORIGINS = new Set([
-  'https://sahajcapitalautomobile.com',
-  'https://www.sahajcapitalautomobile.com',
-  'http://localhost:5173',
-]);
+function isTrustedStorefrontOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === 'https:') {
+      return (
+        host === 'sahajcapitalautomobile.com' ||
+        host === 'www.sahajcapitalautomobile.com' ||
+        host.endsWith('.sahajcapitalautomobile.com') ||
+        host.endsWith('.github.io') ||
+        host === 'github.io' ||
+        host.endsWith('.run.app') ||
+        host.endsWith('.onrender.com')
+      );
+    }
+    if (parsed.protocol === 'http:') {
+      return host === 'localhost' || host === '127.0.0.1';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+const ADMIN_ROUTE_PREFIXES = [
+  '/api/admin/',
+  '/api/delhivery/shipment',
+  '/api/delhivery/label',
+  '/api/fship/create-order',
+  '/api/fship/register-pickup',
+  '/api/fship/cancel',
+];
 
 const RAZORPAY_ORDERS_API_URL = 'https://api.razorpay.com/v1/orders';
 
@@ -225,26 +253,41 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Strict allowlisted CORS middleware for split frontend (GitHub Pages) + backend (Render) hosting
-  app.use((req: Request, res: Response, next: NextFunction) => {
+  // CORS middleware: full credentialed access for storefront/GitHub Pages/preview origins,
+  // and open non-credentialed access for public checkout/health endpoints so payments never fail CORS
+  const corsOptionsDelegate: CorsOptionsDelegate<Request> = (req, callback) => {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-    if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-fship-signature');
-      res.setHeader('Access-Control-Max-Age', '86400');
-    }
+    const reqPath = req.path || '';
+    const isAdminRoute = ADMIN_ROUTE_PREFIXES.some((prefix) => reqPath.startsWith(prefix));
 
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
+    const baseOpts: CorsOptions = {
+      methods: ['GET', 'POST', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'x-fship-signature'],
+      maxAge: 86400,
+      optionsSuccessStatus: 204,
+    };
+
+    if (!origin || isTrustedStorefrontOrigin(origin)) {
+      callback(null, { ...baseOpts, origin: true, credentials: true });
       return;
     }
 
-    next();
-  });
+    if (!isAdminRoute) {
+      callback(null, { ...baseOpts, origin: '*', credentials: false });
+      return;
+    }
+
+    callback(null, { ...baseOpts, origin: false, credentials: false });
+  };
+
+  app.use(cors(corsOptionsDelegate));
+  app.options('*', cors(corsOptionsDelegate));
 
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ status: 'ok', service: 'Sahaj Capital Automobile API' });
+  });
 
   // --------------------------------------------------------------------------
   // Razorpay Orders API & HMAC-SHA256 Payment Verification Routes

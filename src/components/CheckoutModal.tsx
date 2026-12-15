@@ -187,12 +187,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Preload Razorpay checkout.js as soon as the modal opens so Pay click opens Razorpay synchronously inside the user gesture
+  // Preload Razorpay checkout.js and warm up Render backend as soon as the modal opens
   useEffect(() => {
     if (!isOpen) return;
     if (!(window as unknown as RazorpayWindow).Razorpay) {
       void loadRazorpayCheckoutScript();
     }
+    void fetch(`${API_BASE}/api/health`, { method: 'GET' }).catch(() => {
+      // silent warmup ping for Render cold start
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
@@ -685,7 +688,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   }): Promise<{ ok: true; id: string; amount: number; currency: string } | { ok: false; error: string }> => {
     const endpoint = `${API_BASE}/api/razorpay/create-order`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? window.setTimeout(() => controller.abort(), 25000) : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 45000) : null;
 
     try {
       const res = await fetch(endpoint, {
@@ -773,7 +776,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   }): Promise<{ verified: boolean; networkError?: boolean; error?: string }> => {
     const endpoint = `${API_BASE}/api/razorpay/verify-payment`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? window.setTimeout(() => controller.abort(), 25000) : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 45000) : null;
 
     try {
       const res = await fetch(endpoint, {
