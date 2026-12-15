@@ -11,15 +11,40 @@ const EMAILJS_TEMPLATE_ID =
 const EMAILJS_PUBLIC_KEY =
   (import.meta.env.VITE_EMAILJS_PUBLIC_KEY as string | undefined)?.trim() || 'VQJkhVaerIXMbcsiD';
 
+const sentEmailOrderIds = new Set<string>();
+
+export function markOrderEmailSent(orderId: string): void {
+  const clean = String(orderId || '').trim();
+  if (clean) sentEmailOrderIds.add(clean);
+}
+
 /**
- * Sends an automatic, non-blocking order confirmation email via EmailJS (`service_7e4m0on`)
- * whenever a customer places an order on Sahaj Capital Automobile.
- * Logs success or error responses cleanly in the browser console for verification.
+ * Sends automatic, non-blocking order confirmation emails via EmailJS (`service_7e4m0on`)
+ * to both the customer and shop owner whenever an order is confirmed on Sahaj Capital Automobile.
+ * Deduplicated per order ID so desktop & mobile redirect flows never double-send.
  */
 export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
-  const toEmail = String(order.customer?.email || '').trim();
-  if (!toEmail || !toEmail.includes('@')) {
-    console.warn('[EmailJS] Skipped order confirmation email: customer email is missing or invalid.', {
+  if (!order?.id) return;
+  if (sentEmailOrderIds.has(order.id)) {
+    return;
+  }
+
+  const customerEmail = String(order.customer?.email || '').trim();
+  const ownerEmail = String(BUSINESS_DETAILS.primaryEmail || '').trim();
+  const recipients: string[] = [];
+  if (customerEmail && customerEmail.includes('@')) {
+    recipients.push(customerEmail);
+  }
+  if (
+    ownerEmail &&
+    ownerEmail.includes('@') &&
+    ownerEmail.toLowerCase() !== customerEmail.toLowerCase()
+  ) {
+    recipients.push(ownerEmail);
+  }
+
+  if (recipients.length === 0) {
+    console.warn('[EmailJS] Skipped order confirmation email: no valid recipient email.', {
       orderId: order.id,
     });
     return;
@@ -33,6 +58,8 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     );
     return;
   }
+
+  sentEmailOrderIds.add(order.id);
 
   const orderedItemsText = order.items
     .map(
@@ -82,15 +109,13 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     ? order.refundDueIfAny ?? Math.max(0, 150 - order.total)
     : 0;
 
-  const templateParams = {
-    to_email: toEmail,
-    email: toEmail,
-    user_email: toEmail,
+  const baseTemplateParams = {
     to_name: customerName,
     customer_name: customerName,
     name: customerName,
     customer_phone: order.customer.phone || '',
     phone: order.customer.phone || '',
+    customer_email: customerEmail,
     order_id: order.id,
     items: orderedItemsText,
     order_items: orderedItemsText,
@@ -120,59 +145,76 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     pickup_pincode: BUSINESS_DETAILS.pickupPincode,
   };
 
-  const EMAILJS_TIMEOUT_MS = 5000;
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const EMAILJS_TIMEOUT_MS = 6000;
 
-  try {
-    const sendPromise = emailjs.send(
-      EMAILJS_SERVICE_ID,
-      EMAILJS_TEMPLATE_ID,
-      templateParams,
-      { publicKey: EMAILJS_PUBLIC_KEY }
-    );
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutId = setTimeout(() => {
-        reject(new Error(`EmailJS request timed out after ${EMAILJS_TIMEOUT_MS}ms`));
-      }, EMAILJS_TIMEOUT_MS);
-    });
+  const sendToRecipient = async (toEmail: string, isOwnerCopy: boolean) => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const sendPromise = emailjs.send(
+        EMAILJS_SERVICE_ID,
+        EMAILJS_TEMPLATE_ID,
+        {
+          ...baseTemplateParams,
+          to_email: toEmail,
+          email: toEmail,
+          user_email: toEmail,
+          ...(isOwnerCopy ? { to_name: `Sahaj Capital Automobile (New Order · ${customerName})` } : {}),
+        },
+        { publicKey: EMAILJS_PUBLIC_KEY }
+      );
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error(`EmailJS request timed out after ${EMAILJS_TIMEOUT_MS}ms`));
+        }, EMAILJS_TIMEOUT_MS);
+      });
 
-    const response = await Promise.race([sendPromise, timeoutPromise]);
-    console.log('[EmailJS] Order confirmation email sent successfully:', {
-      serviceId: EMAILJS_SERVICE_ID,
-      templateId: EMAILJS_TEMPLATE_ID,
-      orderId: order.id,
-      toEmail,
-      status: response.status,
-      text: response.text,
-    });
-  } catch (error) {
-    if (error instanceof EmailJSResponseStatus) {
-      const isMissingTemplate = error.text.toLowerCase().includes('template id not found');
-      console.warn('[EmailJS] Order confirmation email could not be delivered:', {
+      const response = await Promise.race([sendPromise, timeoutPromise]);
+      console.log('[EmailJS] Order confirmation email sent successfully:', {
         serviceId: EMAILJS_SERVICE_ID,
         templateId: EMAILJS_TEMPLATE_ID,
         orderId: order.id,
         toEmail,
-        status: error.status,
-        text: error.text,
-        ...(isMissingTemplate
-          ? {
-              hint: 'Verify the exact Template ID is saved in https://dashboard.emailjs.com/admin/templates under the same EmailJS account as service_7e4m0on (check 0 vs o).',
-            }
-          : {}),
+        isOwnerCopy,
+        status: response.status,
+        text: response.text,
       });
-      return;
+    } catch (error) {
+      if (error instanceof EmailJSResponseStatus) {
+        const isMissingTemplate = error.text.toLowerCase().includes('template id not found');
+        console.warn('[EmailJS] Order confirmation email could not be delivered:', {
+          serviceId: EMAILJS_SERVICE_ID,
+          templateId: EMAILJS_TEMPLATE_ID,
+          orderId: order.id,
+          toEmail,
+          isOwnerCopy,
+          status: error.status,
+          text: error.text,
+          ...(isMissingTemplate
+            ? {
+                hint: 'Verify the exact Template ID is saved in https://dashboard.emailjs.com/admin/templates under the same EmailJS account as service_7e4m0on (check 0 vs o).',
+              }
+            : {}),
+        });
+        return;
+      }
+      console.warn('[EmailJS] Order confirmation email failed unexpectedly:', {
+        serviceId: EMAILJS_SERVICE_ID,
+        templateId: EMAILJS_TEMPLATE_ID,
+        orderId: order.id,
+        toEmail,
+        isOwnerCopy,
+        error: error instanceof Error ? error.message : error,
+      });
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
     }
-    console.warn('[EmailJS] Order confirmation email failed unexpectedly:', {
-      serviceId: EMAILJS_SERVICE_ID,
-      templateId: EMAILJS_TEMPLATE_ID,
-      orderId: order.id,
-      toEmail,
-      error: error instanceof Error ? error.message : error,
-    });
-  } finally {
-    if (timeoutId !== null) {
-      clearTimeout(timeoutId);
-    }
-  }
+  };
+
+  await Promise.allSettled(
+    recipients.map((recipient) =>
+      sendToRecipient(recipient, recipient.toLowerCase() === ownerEmail.toLowerCase())
+    )
+  );
 }

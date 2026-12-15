@@ -58,6 +58,8 @@ import {
   stripRazorpayParamsFromUrl,
 } from './utils/pendingRazorpayOrder';
 import { API_BASE } from './utils/apiBase';
+import { markOrderEmailSent, sendOrderConfirmationEmail } from './utils/orderEmail';
+import { triggerOrderSmsWebhook } from './utils/orderWebhook';
 
 export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog';
 
@@ -204,10 +206,47 @@ function StorefrontApp() {
         stripRazorpayParamsFromUrl();
       }
 
-      // 0. Razorpay Mobile Hosted Redirect Callback Return (`?order_confirmed=<order_id>`)
+      // 0. Razorpay Mobile Hosted Redirect Callback Return (`?order_confirmed=<order_id>&payment_id=<razorpay_payment_id>`)
       if (urlConfirmedOrder?.orderId) {
         const confirmedId = urlConfirmedOrder.orderId;
         const returnedPaymentId = urlConfirmedOrder.paymentId || '';
+
+        let serverOrder: Order | null = null;
+        let serverNotifications: { smsSent?: boolean; emailSent?: boolean } = {};
+
+        // 0a. Fetch authoritative confirmed order receipt from backend `GET /api/orders/:orderId`
+        try {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timer = controller ? window.setTimeout(() => controller.abort(), 8000) : null;
+          try {
+            const queryStr = returnedPaymentId
+              ? `?payment_id=${encodeURIComponent(returnedPaymentId)}`
+              : '';
+            const apiRes = await fetch(
+              `${API_BASE}/api/orders/${encodeURIComponent(confirmedId)}${queryStr}`,
+              {
+                method: 'GET',
+                headers: { Accept: 'application/json' },
+                ...(controller ? { signal: controller.signal } : {}),
+              }
+            );
+            if (apiRes.ok) {
+              const apiData = (await apiRes.json().catch(() => ({}))) as {
+                found?: boolean;
+                order?: Order;
+                notifications?: { smsSent?: boolean; emailSent?: boolean };
+              };
+              if (apiData?.found && apiData.order) {
+                serverOrder = apiData.order;
+                serverNotifications = apiData.notifications || {};
+              }
+            }
+          } finally {
+            if (timer !== null) window.clearTimeout(timer);
+          }
+        } catch (orderFetchErr) {
+          console.warn('[OrderConfirmed] GET /api/orders/:orderId fallback to local/Firestore:', orderFetchErr);
+        }
 
         const existingLocal = buildRecoveredOrderLookup(
           ordersRef.current,
@@ -215,6 +254,7 @@ function StorefrontApp() {
           confirmedId
         );
         const fetchedFromDb =
+          serverOrder ||
           existingLocal ||
           (await fetchOrderByIdRef.current(confirmedId)) ||
           (await fetchOrderByIdRef.current(`${confirmedId}-RZP`)) ||
@@ -222,22 +262,27 @@ function StorefrontApp() {
 
         let finalConfirmedOrder: Order | null = fetchedFromDb;
 
-        // If pending localStorage cart matches, ensure full itemized confirmed order is persisted cleanly
-        if (pending && pending.cart.length > 0) {
-          const dbAlreadyHasItems =
-            fetchedFromDb &&
-            (fetchedFromDb.status === 'Confirmed' ||
-              fetchedFromDb.paymentStatus === 'Paid' ||
-              fetchedFromDb.paymentStatus === 'Partial Paid') &&
-            fetchedFromDb.items.length >= pending.cart.length &&
-            fetchedFromDb.items[0]?.id !== 'rzp-callback-item' &&
-            fetchedFromDb.items[0]?.id !== 'rzp-webhook-item';
+        if (serverNotifications.emailSent) {
+          markOrderEmailSent(confirmedId);
+        }
 
-          if (!dbAlreadyHasItems) {
+        // Sync into local order history and (if signed-in) update the user's Firestore draft order cleanly
+        if (pending && pending.cart.length > 0) {
+          const alreadyConfirmedLocally = Boolean(
+            existingLocal &&
+              (existingLocal.status === 'Confirmed' ||
+                existingLocal.paymentStatus === 'Paid' ||
+                existingLocal.paymentStatus === 'Partial Paid') &&
+              existingLocal.items.length >= pending.cart.length &&
+              existingLocal.items[0]?.id !== 'rzp-callback-item' &&
+              existingLocal.items[0]?.id !== 'rzp-webhook-item'
+          );
+
+          if (!alreadyConfirmedLocally) {
             const resolvedPid =
               returnedPaymentId ||
-              fetchedFromDb?.razorpayPaymentId ||
-              fetchedFromDb?.razorpay_payment_id ||
+              finalConfirmedOrder?.razorpayPaymentId ||
+              finalConfirmedOrder?.razorpay_payment_id ||
               `RZP-${confirmedId}`;
             const isPartial = pending.paymentMethod === 'Partial COD';
             const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
@@ -254,7 +299,7 @@ function StorefrontApp() {
           }
         }
 
-        // Guaranteed immediate receipt even if localStorage was cleared and Firestore is still syncing
+        // Guaranteed immediate receipt even if localStorage was cleared and backend/Firestore are still syncing
         if (!finalConfirmedOrder) {
           const nowIso = new Date().toISOString();
           finalConfirmedOrder = {
@@ -301,6 +346,14 @@ function StorefrontApp() {
               },
             ],
           };
+        }
+
+        // Guarantee Email (customer + shop owner) and SMS delivery if server didn't already confirm delivery
+        if (!serverNotifications.emailSent) {
+          void sendOrderConfirmationEmail(finalConfirmedOrder);
+        }
+        if (!serverNotifications.smsSent) {
+          void triggerOrderSmsWebhook(finalConfirmedOrder);
         }
 
         clearActiveOrderId();

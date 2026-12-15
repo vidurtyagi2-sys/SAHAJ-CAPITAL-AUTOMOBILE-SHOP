@@ -685,6 +685,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     amountInPaise: number;
     receipt: string;
     notes: Record<string, string>;
+    orderId: string;
+    name: string;
+    phone: string;
+    email: string;
+    address: string;
+    city: string;
+    state: string;
+    pincode: string;
+    bikeModel?: string;
+    items: Array<{
+      id: string;
+      name: string;
+      partNumber: string;
+      price: number;
+      quantity: number;
+      imageUrl: string;
+    }>;
+    subtotal: number;
+    discount: number;
+    shippingFee: number;
+    totalAmount: number;
+    paymentMode: 'Online (Razorpay)' | 'Partial COD';
   }): Promise<{ ok: true; id: string; amount: number; currency: string } | { ok: false; error: string }> => {
     const endpoint = `${API_BASE}/api/razorpay/create-order`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -702,6 +724,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           currency: 'INR',
           receipt: params.receipt,
           notes: params.notes,
+          orderId: params.orderId,
+          name: params.name,
+          phone: params.phone,
+          email: params.email,
+          address: params.address,
+          city: params.city,
+          state: params.state,
+          pincode: params.pincode,
+          bikeModel: params.bikeModel,
+          items: params.items,
+          subtotal: params.subtotal,
+          discount: params.discount,
+          shippingFee: params.shippingFee,
+          totalAmount: params.totalAmount,
+          paymentMode: params.paymentMode,
         }),
         ...(controller ? { signal: controller.signal } : {}),
       });
@@ -1178,6 +1215,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       amountInPaise,
       receipt: pendingOrderId.slice(0, 40),
       notes: razorpayOrderNotes,
+      orderId: pendingOrderId,
+      name: normalizedCustomerSnapshot.fullName.trim(),
+      phone: contactNumber || normalizedCustomerSnapshot.phone.trim(),
+      email: normalizedCustomerSnapshot.email.trim(),
+      address: normalizedCustomerSnapshot.street.trim(),
+      city: normalizedCustomerSnapshot.city.trim(),
+      state: normalizedCustomerSnapshot.state.trim(),
+      pincode: normalizedCustomerSnapshot.pincode.trim(),
+      bikeModel: normalizedCustomerSnapshot.bikeModel?.trim() || undefined,
+      items: cartSnapshot.map((item) => ({
+        id: item.part.id,
+        name: item.part.name,
+        partNumber: item.part.partNumber,
+        price: item.part.price,
+        quantity: item.quantity,
+        imageUrl: item.part.imageUrl,
+      })),
+      subtotal: Math.round(subtotal),
+      discount: Math.round(appliedDiscountSnapshot),
+      shippingFee: Math.round(shippingFeeSnapshot),
+      totalAmount: Math.round(grandTotal),
+      paymentMode: resolvedMethod,
     });
 
     const [, razorpayOrderRes] = await Promise.all([draftPromise, razorpayOrderPromise]);

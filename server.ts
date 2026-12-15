@@ -114,6 +114,58 @@ function toFirestoreFieldsMap(obj: Record<string, unknown>): Record<string, Fire
   return fields;
 }
 
+interface ServerOrderItem {
+  id: string;
+  name: string;
+  partNumber: string;
+  price: number;
+  quantity: number;
+  imageUrl: string;
+}
+
+interface ServerOrderRecord {
+  id: string;
+  date: string;
+  customer: {
+    fullName: string;
+    phone: string;
+    email: string;
+    street: string;
+    city: string;
+    state: string;
+    pincode: string;
+    bikeModel?: string;
+  };
+  items: ServerOrderItem[];
+  subtotal: number;
+  discount: number;
+  shippingFee: number;
+  total: number;
+  paymentMethod: 'Online (Razorpay)' | 'Partial COD';
+  paymentMode: 'Full Prepaid' | 'Partial COD';
+  paymentStatus: 'Paid' | 'Partial Paid';
+  advancePaid: number;
+  codBalanceDue: number;
+  refundDueIfAny: number;
+  orderStatus: 'confirmed';
+  status: 'Confirmed';
+  transactionRef: string;
+  razorpayPaymentId: string;
+  razorpay_payment_id: string;
+  paidAt: string;
+  gstBillingAddress: string;
+  pickupAddress: string;
+  rtoAddress: string;
+  notes?: string;
+  statusHistory: Array<{
+    status: string;
+    title: string;
+    timestamp: string;
+    description: string;
+    done: boolean;
+  }>;
+}
+
 interface ServerRecoveredOrderInput {
   orderId: string;
   paymentId: string;
@@ -130,14 +182,7 @@ interface ServerRecoveredOrderInput {
     pincode: string;
     bikeModel?: string;
   };
-  items: Array<{
-    partId: string;
-    name: string;
-    partNumber: string;
-    price: number;
-    quantity: number;
-    imageUrl: string;
-  }>;
+  items: ServerOrderItem[];
   subtotal: number;
   discount: number;
   shippingFee: number;
@@ -161,17 +206,18 @@ async function persistConfirmedOrderToFirestoreRest(
   const safeOrderId = input.orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120) || `SCA-RZP-${Date.now()}`;
   const paymentMethod = input.isPartialCod ? 'Partial COD' : 'Online (Razorpay)';
   const paymentMode = input.isPartialCod ? 'Partial COD' : 'Full Prepaid';
-  const paymentStatus = input.isPartialCod ? 'Partial Paid' : 'paid';
+  const paymentStatus = input.isPartialCod ? 'Partial Paid' : 'Paid';
   const transactionRef = input.isPartialCod ? `RZP-ADV: ${input.paymentId}` : `RZP: ${input.paymentId}`;
   const nowIso = new Date().toISOString();
   const statusHistory = [
     {
       status: 'confirmed',
-      label: input.isPartialCod
-        ? `Partial COD Confirmed (₹150 Token Paid · ${input.paymentId})`
-        : `Payment Confirmed (${input.paymentId})`,
+      title: input.isPartialCod
+        ? `Partial COD Confirmed (Rs.150 Token Paid)`
+        : 'Payment Confirmed',
       timestamp: nowIso,
-      note: input.sourceNote,
+      description: `${input.sourceNote} · Payment ID: ${input.paymentId}`,
+      done: true,
     },
   ];
 
@@ -262,7 +308,7 @@ async function persistConfirmedOrderToFirestoreRest(
         ? input.items.slice(0, 50)
         : [
             {
-              partId: 'rzp-recovered',
+              id: 'rzp-recovered',
               name: 'Spare Parts Order (Razorpay Auto-Recovered)',
               partNumber: input.razorpayOrderId.slice(0, 40),
               price: safeTotal,
@@ -662,6 +708,14 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+const DEFAULT_MAKE_WEBHOOK_URL =
+  'https://hook.eu1.make.com/igoo943i0yc629xfi7r67rasefgb24o3';
+const DEFAULT_SHOP_OWNER_EMAIL = 'sahajcapitalautomobile@zohomail.in';
+const DEFAULT_GST_BILLING_ADDRESS =
+  '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009';
+const DEFAULT_WAREHOUSE_ADDRESS =
+  'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016';
+
 const ALLOWED_WEBHOOK_HOSTS = new Set([
   'hook.eu1.make.com',
   'hook.eu2.make.com',
@@ -671,9 +725,84 @@ const ALLOWED_WEBHOOK_HOSTS = new Set([
   'hook.integromat.com',
 ]);
 const dispatchedWebhookOrders = new Map<string, number>();
+const dispatchedEmailOrders = new Map<string, number>();
+
+interface PendingServerOrderRecord {
+  razorpayOrderId: string;
+  storeOrderId: string;
+  createdAt: number;
+  customer: {
+    fullName: string;
+    phone: string;
+    email: string;
+    street: string;
+    city: string;
+    state: string;
+    pincode: string;
+    bikeModel?: string;
+  };
+  items: ServerOrderItem[];
+  subtotal: number;
+  discount: number;
+  shippingFee: number;
+  totalAmount: number;
+  paymentMode: 'Online (Razorpay)' | 'Partial COD';
+}
+
+interface ConfirmedServerOrderRecord {
+  order: ServerOrderRecord;
+  razorpayOrderId: string;
+  confirmedAt: number;
+  firestoreSynced: boolean;
+  firestoreDocId: string;
+  smsSent: boolean;
+  emailSent: boolean;
+}
+
+const pendingRazorpayOrders = new Map<string, PendingServerOrderRecord>();
+const confirmedServerOrders = new Map<string, ConfirmedServerOrderRecord>();
+const PENDING_ORDER_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
+const CONFIRMED_ORDER_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+function savePendingServerOrder(record: PendingServerOrderRecord): void {
+  const now = Date.now();
+  if (pendingRazorpayOrders.size > 1500) {
+    for (const [k, v] of pendingRazorpayOrders.entries()) {
+      if (now - v.createdAt > PENDING_ORDER_TTL_MS) pendingRazorpayOrders.delete(k);
+    }
+  }
+  pendingRazorpayOrders.set(record.razorpayOrderId, record);
+}
+
+function getPendingServerOrder(razorpayOrderId: string): PendingServerOrderRecord | null {
+  const rec = pendingRazorpayOrders.get(razorpayOrderId);
+  if (!rec) return null;
+  if (Date.now() - rec.createdAt > PENDING_ORDER_TTL_MS) {
+    pendingRazorpayOrders.delete(razorpayOrderId);
+    return null;
+  }
+  return rec;
+}
+
+function cacheConfirmedServerOrder(record: ConfirmedServerOrderRecord): void {
+  const now = Date.now();
+  if (confirmedServerOrders.size > 1500) {
+    for (const [k, v] of confirmedServerOrders.entries()) {
+      if (now - v.confirmedAt > CONFIRMED_ORDER_TTL_MS) confirmedServerOrders.delete(k);
+    }
+  }
+  confirmedServerOrders.set(record.order.id, record);
+  if (record.firestoreDocId && record.firestoreDocId !== record.order.id) {
+    confirmedServerOrders.set(record.firestoreDocId, record);
+  }
+}
 
 function getValidatedWebhookUrlGlobal(): string | null {
-  const raw = (process.env.MAKE_WEBHOOK_URL || process.env.ORDER_WEBHOOK_URL || '')
+  const raw = (
+    process.env.MAKE_WEBHOOK_URL ||
+    process.env.ORDER_WEBHOOK_URL ||
+    DEFAULT_MAKE_WEBHOOK_URL
+  )
     .trim()
     .replace(/^['"]+|['"]+$/g, '');
   if (!raw) return null;
@@ -743,11 +872,6 @@ async function dispatchServerOrderSms(params: {
   }
   dispatchedWebhookOrders.set(params.orderNumber, now);
 
-  const defaultGstAddress =
-    '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009';
-  const defaultWarehouseAddress =
-    'Flat No. C-605, Tower C, Gardenia Square, Crossings Republik, Ghaziabad, Uttar Pradesh 201016';
-
   const payload = {
     phone: params.phone,
     customerPhone: params.phone,
@@ -755,9 +879,9 @@ async function dispatchServerOrderSms(params: {
     orderNumber: params.orderNumber,
     orderAmount: params.orderAmount,
     itemName: params.itemName.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 300),
-    gstBillingAddress: params.gstBillingAddress || defaultGstAddress,
-    pickupAddress: params.pickupAddress || `${defaultWarehouseAddress}, Pincode: 201016`,
-    rtoAddress: params.rtoAddress || `${defaultWarehouseAddress}, Pincode: 201016`,
+    gstBillingAddress: params.gstBillingAddress || DEFAULT_GST_BILLING_ADDRESS,
+    pickupAddress: params.pickupAddress || `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
+    rtoAddress: params.rtoAddress || `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
     pickupPincode: '201016',
     storePhone: '+91 95489 84717',
     ...(params.paymentMode ? { paymentMode: params.paymentMode } : {}),
@@ -790,6 +914,407 @@ async function dispatchServerOrderSms(params: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function dispatchServerOrderEmails(
+  order: ServerOrderRecord
+): Promise<{ sent: boolean; customerSent: boolean; ownerSent: boolean }> {
+  const now = Date.now();
+  const existing = dispatchedEmailOrders.get(order.id);
+  if (existing && now - existing < 24 * 60 * 60 * 1000) {
+    return { sent: true, customerSent: true, ownerSent: true };
+  }
+
+  const serviceId = (process.env.EMAILJS_SERVICE_ID || process.env.VITE_EMAILJS_SERVICE_ID || 'service_7e4m0on').trim();
+  const templateId = (process.env.EMAILJS_TEMPLATE_ID || process.env.VITE_EMAILJS_TEMPLATE_ID || 'template_tlmj7qq').trim();
+  const publicKey = (process.env.EMAILJS_PUBLIC_KEY || process.env.VITE_EMAILJS_PUBLIC_KEY || 'VQJkhVaerIXMbcsiD').trim();
+  const privateKey = cleanSecret(process.env.EMAILJS_PRIVATE_KEY);
+  const ownerEmail = (process.env.SHOP_OWNER_EMAIL || DEFAULT_SHOP_OWNER_EMAIL).trim();
+  const customerEmail = (order.customer.email || '').trim();
+
+  const recipients: Array<{ email: string; isOwner: boolean }> = [];
+  if (customerEmail && customerEmail.includes('@')) {
+    recipients.push({ email: customerEmail, isOwner: false });
+  }
+  if (ownerEmail && ownerEmail.includes('@') && ownerEmail.toLowerCase() !== customerEmail.toLowerCase()) {
+    recipients.push({ email: ownerEmail, isOwner: true });
+  }
+
+  if (recipients.length === 0 || !serviceId || !templateId || !publicKey) {
+    return { sent: false, customerSent: false, ownerSent: false };
+  }
+
+  const orderedItemsText = order.items
+    .map(
+      (item) =>
+        `${item.name}${item.partNumber ? ` (${item.partNumber})` : ''} x ${item.quantity} - Rs.${(
+          item.price * item.quantity
+        ).toLocaleString('en-IN')}`
+    )
+    .join('\n');
+
+  const deliveryAddress = [
+    order.customer.street,
+    order.customer.city,
+    order.customer.state,
+    order.customer.pincode ? `PIN - ${order.customer.pincode}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const customerName = order.customer.fullName || 'Customer';
+  const baseTemplateParams = {
+    to_name: customerName,
+    customer_name: customerName,
+    name: customerName,
+    customer_phone: order.customer.phone || '',
+    phone: order.customer.phone || '',
+    customer_email: customerEmail,
+    order_id: order.id,
+    items: orderedItemsText,
+    order_items: orderedItemsText,
+    subtotal: `Rs.${order.subtotal.toLocaleString('en-IN')}`,
+    discount: `Rs.${order.discount.toLocaleString('en-IN')}`,
+    shipping_charge: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
+    shipping_fee: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
+    shipping: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
+    total_amount: `Rs.${order.total.toLocaleString('en-IN')}`,
+    total: `Rs.${order.total.toLocaleString('en-IN')}`,
+    payment_method: order.paymentMethod.toUpperCase(),
+    payment_mode: order.paymentMode,
+    advance_paid: `Rs.${order.advancePaid.toLocaleString('en-IN')}`,
+    cod_balance_due: `Rs.${order.codBalanceDue.toLocaleString('en-IN')}`,
+    refund_due_if_any: `Rs.${order.refundDueIfAny.toLocaleString('en-IN')}`,
+    delivery_address: deliveryAddress,
+    address: deliveryAddress,
+    store_name: 'Sahaj Capital Automobile',
+    store_phone: '+91 95489 84717 (0120 4214877)',
+    gstin: '09AGBPT8050G1ZF',
+    gst_billing_address: order.gstBillingAddress,
+    gstBillingAddress: order.gstBillingAddress,
+    pickup_address: order.pickupAddress,
+    pickupAddress: order.pickupAddress,
+    rto_address: order.rtoAddress,
+    rtoAddress: order.rtoAddress,
+    pickup_pincode: '201016',
+  };
+
+  let customerSent = false;
+  let ownerSent = false;
+
+  await Promise.all(
+    recipients.map(async ({ email, isOwner }) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://sahajcapitalautomobile.com',
+          },
+          body: JSON.stringify({
+            service_id: serviceId,
+            template_id: templateId,
+            user_id: publicKey,
+            ...(privateKey ? { accessToken: privateKey } : {}),
+            template_params: {
+              ...baseTemplateParams,
+              to_email: email,
+              email,
+              user_email: email,
+              ...(isOwner ? { to_name: `Sahaj Capital Automobile (New Order · ${customerName})` } : {}),
+            },
+          }),
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          if (isOwner) ownerSent = true;
+          else customerSent = true;
+        }
+      } catch {
+        // Non-blocking: frontend browser EmailJS fallback will deliver if server EmailJS is restricted
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+
+  const anySent = customerSent || ownerSent;
+  if (anySent) {
+    if (dispatchedEmailOrders.size > 1000) {
+      for (const [k, ts] of dispatchedEmailOrders.entries()) {
+        if (now - ts >= 24 * 60 * 60 * 1000) dispatchedEmailOrders.delete(k);
+      }
+    }
+    dispatchedEmailOrders.set(order.id, now);
+  }
+  return { sent: anySent, customerSent, ownerSent };
+}
+
+async function fetchRazorpayPaymentById(paymentId: string): Promise<RazorpayPaymentEntity | null> {
+  const keyId = cleanSecret(process.env.RAZORPAY_KEY_ID);
+  const keySecret = cleanSecret(process.env.RAZORPAY_KEY_SECRET);
+  if (!keyId || !keySecret || !/^[a-zA-Z0-9_]{6,64}$/.test(paymentId)) return null;
+
+  const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`${RAZORPAY_API_BASE}/payments/${encodeURIComponent(paymentId)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json', Authorization: authHeader },
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    return (await res.json().catch(() => null)) as RazorpayPaymentEntity | null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function finalizeServerConfirmedOrder(params: {
+  razorpayOrderId: string;
+  paymentId: string;
+  capturedPayment?: RazorpayPaymentEntity;
+  orderNotes?: Record<string, string>;
+  orderReceipt?: string;
+  pendingFallback?: Partial<PendingServerOrderRecord>;
+  sourceNote: string;
+}): Promise<ConfirmedServerOrderRecord> {
+  const { razorpayOrderId, paymentId, capturedPayment, orderNotes = {}, orderReceipt = '', pendingFallback, sourceNote } = params;
+
+  const storedPending = getPendingServerOrder(razorpayOrderId);
+  const storeOrderId = (
+    storedPending?.storeOrderId ||
+    pendingFallback?.storeOrderId ||
+    orderNotes.order_doc_id ||
+    orderNotes.order_id ||
+    orderReceipt ||
+    `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64) || `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`;
+
+  // Return cached record if this exact order + payment was already finalized
+  const alreadyCached = confirmedServerOrders.get(storeOrderId);
+  if (alreadyCached && alreadyCached.order.razorpayPaymentId === paymentId) {
+    return alreadyCached;
+  }
+
+  const isPartialCod =
+    storedPending?.paymentMode === 'Partial COD' ||
+    pendingFallback?.paymentMode === 'Partial COD' ||
+    orderNotes.payment_method === 'Partial COD' ||
+    orderNotes.payment_mode === 'Partial COD';
+
+  const paidAmountRupees = capturedPayment?.amount
+    ? Math.round(Number(capturedPayment.amount) / 100)
+    : Number(storedPending?.totalAmount ?? pendingFallback?.totalAmount ?? orderNotes.total) || (isPartialCod ? 150 : 0);
+
+  const total = Math.max(
+    0,
+    Math.round(Number(storedPending?.totalAmount ?? pendingFallback?.totalAmount ?? orderNotes.total) || paidAmountRupees)
+  );
+  const subtotal = Math.max(
+    0,
+    Math.round(Number(storedPending?.subtotal ?? pendingFallback?.subtotal ?? orderNotes.subtotal) || total)
+  );
+  const discount = Math.max(
+    0,
+    Math.round(Number(storedPending?.discount ?? pendingFallback?.discount ?? orderNotes.discount) || 0)
+  );
+  const shippingFee = Math.max(
+    0,
+    Math.round(Number(storedPending?.shippingFee ?? pendingFallback?.shippingFee ?? orderNotes.shipping_fee) || 0)
+  );
+
+  const customer = {
+    fullName: (
+      storedPending?.customer.fullName ||
+      pendingFallback?.customer?.fullName ||
+      orderNotes.customer_name ||
+      'Razorpay Customer'
+    )
+      .trim()
+      .slice(0, 120),
+    phone: (
+      storedPending?.customer.phone ||
+      pendingFallback?.customer?.phone ||
+      orderNotes.customer_phone ||
+      capturedPayment?.contact ||
+      '+91 9548984717'
+    )
+      .trim()
+      .slice(0, 30),
+    email: (
+      storedPending?.customer.email ||
+      pendingFallback?.customer?.email ||
+      orderNotes.customer_email ||
+      capturedPayment?.email ||
+      ''
+    )
+      .trim()
+      .slice(0, 120),
+    street: (
+      storedPending?.customer.street ||
+      pendingFallback?.customer?.street ||
+      orderNotes.customer_address ||
+      'Confirmed via Razorpay Checkout'
+    )
+      .trim()
+      .slice(0, 300),
+    city: (
+      storedPending?.customer.city ||
+      pendingFallback?.customer?.city ||
+      orderNotes.customer_city ||
+      'India'
+    )
+      .trim()
+      .slice(0, 100),
+    state: (
+      storedPending?.customer.state ||
+      pendingFallback?.customer?.state ||
+      orderNotes.customer_state ||
+      'India'
+    )
+      .trim()
+      .slice(0, 100),
+    pincode: (
+      storedPending?.customer.pincode ||
+      pendingFallback?.customer?.pincode ||
+      orderNotes.customer_pincode ||
+      '201016'
+    )
+      .trim()
+      .slice(0, 12),
+    ...((storedPending?.customer.bikeModel || pendingFallback?.customer?.bikeModel)
+      ? {
+          bikeModel: String(storedPending?.customer.bikeModel || pendingFallback?.customer?.bikeModel || '')
+            .trim()
+            .slice(0, 120),
+        }
+      : {}),
+  };
+
+  const resolvedItems: ServerOrderItem[] =
+    storedPending?.items && storedPending.items.length > 0
+      ? storedPending.items
+      : pendingFallback?.items && pendingFallback.items.length > 0
+        ? pendingFallback.items
+        : [
+            {
+              id: 'rzp-callback-item',
+              name: (orderNotes.items_summary || 'Motorcycle Spare Parts').slice(0, 180),
+              partNumber: razorpayOrderId.slice(0, 40),
+              price: total,
+              quantity: 1,
+              imageUrl: '',
+            },
+          ];
+
+  const nowIso = new Date().toISOString();
+  const advancePaid = isPartialCod ? 150 : total;
+  const codBalanceDue = isPartialCod ? Math.max(0, total - 150) : 0;
+  const refundDueIfAny = isPartialCod ? Math.max(0, 150 - total) : 0;
+  const transactionRef = isPartialCod ? `RZP-ADV: ${paymentId}` : `RZP: ${paymentId}`;
+
+  const order: ServerOrderRecord = {
+    id: storeOrderId,
+    date: nowIso,
+    customer,
+    items: resolvedItems,
+    subtotal,
+    discount,
+    shippingFee,
+    total,
+    paymentMethod: isPartialCod ? 'Partial COD' : 'Online (Razorpay)',
+    paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
+    paymentStatus: isPartialCod ? 'Partial Paid' : 'Paid',
+    advancePaid,
+    codBalanceDue,
+    refundDueIfAny,
+    orderStatus: 'confirmed',
+    status: 'Confirmed',
+    transactionRef,
+    razorpayPaymentId: paymentId,
+    razorpay_payment_id: paymentId,
+    paidAt: nowIso,
+    gstBillingAddress: DEFAULT_GST_BILLING_ADDRESS,
+    pickupAddress: `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
+    rtoAddress: `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
+    notes: `${sourceNote} | Razorpay Order: ${razorpayOrderId}`,
+    statusHistory: [
+      {
+        status: 'confirmed',
+        title: isPartialCod ? 'Partial COD Confirmed (Rs.150 Token Paid)' : 'Payment Confirmed',
+        timestamp: nowIso,
+        description: `${sourceNote} · Payment ID: ${paymentId}`,
+        done: true,
+      },
+    ],
+  };
+
+  // Persist confirmed order to Firestore + dispatch SMS & Email notifications in parallel
+  const webhookUrl = getValidatedWebhookUrlGlobal();
+  const customerPhoneE164 = normalizeServerPhoneToE164Global(customer.phone);
+  const itemSummary =
+    resolvedItems.map((i) => `${i.quantity > 1 ? `${i.quantity}x ` : ''}${i.name}`).join(', ') ||
+    orderNotes.items_summary ||
+    'Motorcycle Spare Parts';
+
+  const [syncRes, smsRes, emailRes] = await Promise.all([
+    persistConfirmedOrderToFirestoreRest({
+      orderId: storeOrderId,
+      paymentId,
+      razorpayOrderId,
+      amountRupees: paidAmountRupees,
+      isPartialCod,
+      customer,
+      items: resolvedItems,
+      subtotal,
+      discount,
+      shippingFee,
+      total,
+      sourceNote,
+    }).catch((err) => {
+      console.error('[FinalizeOrder] Firestore persist error:', err);
+      return { synced: false, docId: storeOrderId, mode: 'skipped' as const };
+    }),
+    webhookUrl && customerPhoneE164
+      ? dispatchServerOrderSms({
+          webhookUrl,
+          orderNumber: storeOrderId,
+          phone: customerPhoneE164,
+          customerName: customer.fullName,
+          orderAmount: String(Math.round(total)),
+          itemName: itemSummary,
+          paymentMode: order.paymentMode,
+          advancePaid: String(Math.round(advancePaid)),
+          codBalanceDue: String(Math.round(codBalanceDue)),
+          refundDueIfAny: String(Math.round(refundDueIfAny)),
+        })
+      : Promise.resolve({ ok: false }),
+    dispatchServerOrderEmails(order),
+  ]);
+
+  pendingRazorpayOrders.delete(razorpayOrderId);
+
+  const confirmedRecord: ConfirmedServerOrderRecord = {
+    order,
+    razorpayOrderId,
+    confirmedAt: Date.now(),
+    firestoreSynced: syncRes.synced,
+    firestoreDocId: syncRes.docId,
+    smsSent: Boolean(smsRes.ok),
+    emailSent: Boolean(emailRes.sent),
+  };
+  cacheConfirmedServerOrder(confirmedRecord);
+  return confirmedRecord;
 }
 
 async function startServer() {
@@ -939,75 +1464,23 @@ async function startServer() {
         }
       }
 
-      const storeOrderId =
-        (mergedNotes.order_doc_id || mergedNotes.order_id || orderReceipt || '').trim() ||
-        `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`;
-      const isPartialCod =
-        mergedNotes.payment_method === 'Partial COD' || mergedNotes.payment_mode === 'Partial COD';
-      const paidAmountRupees = Math.round((Number(capturedPayment.amount) || 0) / 100);
-      const parsedTotal = Number(mergedNotes.total) || paidAmountRupees;
-      const parsedSubtotal = Number(mergedNotes.subtotal) || parsedTotal;
-      const parsedDiscount = Number(mergedNotes.discount) || 0;
-      const parsedShipping = Number(mergedNotes.shipping_fee) || 0;
-      const itemsSummary = mergedNotes.items_summary || 'Motorcycle Spare Parts';
-
-      const syncRes = await persistConfirmedOrderToFirestoreRest({
-        orderId: storeOrderId,
-        paymentId,
+      const finalized = await finalizeServerConfirmedOrder({
         razorpayOrderId,
-        amountRupees: paidAmountRupees,
-        isPartialCod,
-        customer: {
-          fullName: mergedNotes.customer_name || 'Razorpay Customer',
-          phone: mergedNotes.customer_phone || capturedPayment.contact || '+91 9548984717',
-          email: mergedNotes.customer_email || capturedPayment.email || '',
-          street: mergedNotes.customer_address || 'Confirmed via Razorpay Webhook',
-          city: mergedNotes.customer_city || 'India',
-          state: mergedNotes.customer_state || 'India',
-          pincode: mergedNotes.customer_pincode || '201016',
-        },
-        items: [
-          {
-            partId: 'rzp-webhook-item',
-            name: itemsSummary.slice(0, 180),
-            partNumber: razorpayOrderId.slice(0, 40),
-            price: parsedTotal,
-            quantity: 1,
-            imageUrl: '',
-          },
-        ],
-        subtotal: parsedSubtotal,
-        discount: parsedDiscount,
-        shippingFee: parsedShipping,
-        total: parsedTotal,
+        paymentId,
+        capturedPayment,
+        orderNotes: mergedNotes,
+        orderReceipt,
         sourceNote: `Razorpay Webhook (${eventType})`,
       });
-
-      // Fire background SMS alert via configured Make.com webhook (if set)
-      const webhookUrl = getValidatedWebhookUrlGlobal();
-      const customerPhoneE164 = normalizeServerPhoneToE164Global(
-        mergedNotes.customer_phone || capturedPayment.contact || ''
-      );
-      if (webhookUrl && customerPhoneE164) {
-        void dispatchServerOrderSms({
-          webhookUrl,
-          orderNumber: storeOrderId,
-          phone: customerPhoneE164,
-          customerName: mergedNotes.customer_name || 'Customer',
-          orderAmount: String(Math.round(parsedTotal)),
-          itemName: itemsSummary,
-          paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
-          advancePaid: String(isPartialCod ? 150 : Math.round(parsedTotal)),
-          codBalanceDue: String(isPartialCod ? Math.max(0, Math.round(parsedTotal) - 150) : 0),
-        });
-      }
 
       res.json({
         ok: true,
         processed: true,
-        orderId: syncRes.docId,
+        orderId: finalized.order.id,
         paymentId,
-        firestoreSynced: syncRes.synced,
+        firestoreSynced: finalized.firestoreSynced,
+        smsSent: finalized.smsSent,
+        emailSent: finalized.emailSent,
       });
     }
   );
@@ -1076,96 +1549,109 @@ async function startServer() {
       return;
     }
 
-    // Fetch authoritative Razorpay order notes & ensure payment is captured
+    // Fetch authoritative Razorpay order notes & ensure payment is captured, then run unified order finalization
     const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId);
-    const notes = lookup.orderNotes || {};
-    const capturedPayment = lookup.capturedPayment;
-
-    const storeOrderId = (
-      notes.order_doc_id ||
-      notes.order_id ||
-      lookup.orderReceipt ||
-      `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`
-    )
-      .replace(/[^a-zA-Z0-9_-]/g, '')
-      .slice(0, 64) || `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`;
-
-    const isPartialCod =
-      notes.payment_method === 'Partial COD' || notes.payment_mode === 'Partial COD';
-    const paidAmountRupees = capturedPayment?.amount
-      ? Math.round(Number(capturedPayment.amount) / 100)
-      : Number(notes.total) || (isPartialCod ? 150 : 0);
-    const parsedTotal = Number(notes.total) || paidAmountRupees;
-    const parsedSubtotal = Number(notes.subtotal) || parsedTotal;
-    const parsedDiscount = Number(notes.discount) || 0;
-    const parsedShipping = Number(notes.shipping_fee) || 0;
-    const itemsSummary = notes.items_summary || 'Motorcycle Spare Parts';
-    const customerName = notes.customer_name || 'Razorpay Customer';
-    const customerPhone =
-      notes.customer_phone || capturedPayment?.contact || '+91 9548984717';
-
-    // Persist confirmed order to Firestore (compliant with firestore.rules)
-    try {
-      await persistConfirmedOrderToFirestoreRest({
-        orderId: storeOrderId,
-        paymentId: razorpayPaymentId,
-        razorpayOrderId,
-        amountRupees: paidAmountRupees,
-        isPartialCod,
-        customer: {
-          fullName: customerName,
-          phone: customerPhone,
-          email: notes.customer_email || capturedPayment?.email || '',
-          street: notes.customer_address || 'Confirmed via Razorpay Mobile Checkout',
-          city: notes.customer_city || 'India',
-          state: notes.customer_state || 'India',
-          pincode: notes.customer_pincode || '201016',
-        },
-        items: [
-          {
-            partId: 'rzp-callback-item',
-            name: itemsSummary.slice(0, 180),
-            partNumber: razorpayOrderId.slice(0, 40),
-            price: parsedTotal,
-            quantity: 1,
-            imageUrl: '',
-          },
-        ],
-        subtotal: parsedSubtotal,
-        discount: parsedDiscount,
-        shippingFee: parsedShipping,
-        total: parsedTotal,
-        sourceNote: 'Razorpay Mobile Redirect Callback',
-      });
-    } catch (persistErr) {
-      console.error('[RazorpayCallback] Firestore persist notice:', persistErr);
-    }
-
-    // Fire background SMS alert via configured Make.com webhook (if set)
-    const webhookUrl = getValidatedWebhookUrlGlobal();
-    const customerPhoneE164 = normalizeServerPhoneToE164Global(customerPhone);
-    if (webhookUrl && customerPhoneE164) {
-      void dispatchServerOrderSms({
-        webhookUrl,
-        orderNumber: storeOrderId,
-        phone: customerPhoneE164,
-        customerName,
-        orderAmount: String(Math.round(parsedTotal)),
-        itemName: itemsSummary,
-        paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
-        advancePaid: String(isPartialCod ? 150 : Math.round(parsedTotal)),
-        codBalanceDue: String(isPartialCod ? Math.max(0, Math.round(parsedTotal) - 150) : 0),
-      });
-    }
+    const finalized = await finalizeServerConfirmedOrder({
+      razorpayOrderId,
+      paymentId: razorpayPaymentId,
+      capturedPayment: lookup.capturedPayment,
+      orderNotes: lookup.orderNotes || {},
+      orderReceipt: lookup.orderReceipt || '',
+      sourceNote: 'Razorpay Mobile Redirect Callback',
+    });
 
     res.redirect(
       303,
-      `${redirectOrigin}/?order_confirmed=${encodeURIComponent(storeOrderId)}&payment_id=${encodeURIComponent(razorpayPaymentId)}`
+      `${redirectOrigin}/?order_confirmed=${encodeURIComponent(finalized.order.id)}&payment_id=${encodeURIComponent(razorpayPaymentId)}`
     );
   };
 
   app.post('/api/razorpay/callback', handleRazorpayRedirectCallback);
   app.get('/api/razorpay/callback', handleRazorpayRedirectCallback);
+
+  // --------------------------------------------------------------------------
+  // Confirmed Order Receipt Lookup (for mobile redirect ?order_confirmed=...)
+  // Requires matching payment_id proof (or Admin Bearer token) to prevent PII enumeration
+  // --------------------------------------------------------------------------
+  app.get('/api/orders/:orderId', async (req: Request, res: Response) => {
+    const orderId = String(req.params.orderId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,64}$/.test(orderId)) {
+      res.status(400).json({ found: false, error: 'Invalid order ID.' });
+      return;
+    }
+
+    const paymentId = typeof req.query?.payment_id === 'string' ? req.query.payment_id.trim() : '';
+    const authHeader = req.headers.authorization || '';
+    const adminToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const adminSession = adminToken ? adminSessions.get(adminToken) : undefined;
+    const isAdminRequest = Boolean(adminSession && adminSession.expiresAt >= Date.now());
+
+    if (!isAdminRequest && !/^[a-zA-Z0-9_]{6,64}$/.test(paymentId)) {
+      res.status(401).json({ found: false, error: 'Valid payment_id proof is required to view order receipt.' });
+      return;
+    }
+
+    const cached = confirmedServerOrders.get(orderId);
+    if (cached && Date.now() - cached.confirmedAt <= CONFIRMED_ORDER_TTL_MS) {
+      if (isAdminRequest || cached.order.razorpayPaymentId === paymentId) {
+        res.json({
+          found: true,
+          order: cached.order,
+          notifications: {
+            smsSent: cached.smsSent,
+            emailSent: cached.emailSent,
+          },
+        });
+        return;
+      }
+      res.status(403).json({ found: false, error: 'Payment proof does not match this order.' });
+      return;
+    }
+
+    // Fallback after server cold restart: verify payment_id directly with Razorpay API & reconstruct receipt
+    if (paymentId && /^[a-zA-Z0-9_]{6,64}$/.test(paymentId)) {
+      const paymentEntity = await fetchRazorpayPaymentById(paymentId);
+      const rzpOrderId = typeof paymentEntity?.order_id === 'string' ? paymentEntity.order_id.trim() : '';
+      if (
+        paymentEntity &&
+        (paymentEntity.status === 'captured' || paymentEntity.status === 'authorized') &&
+        /^order_[a-zA-Z0-9]{6,40}$/.test(rzpOrderId)
+      ) {
+        const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(rzpOrderId);
+        const notes = lookup.orderNotes || {};
+        const derivedId = (
+          notes.order_doc_id ||
+          notes.order_id ||
+          lookup.orderReceipt ||
+          `SCA-ORD-${rzpOrderId.slice(-6).toUpperCase()}`
+        )
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .slice(0, 64);
+
+        if (derivedId === orderId || `${derivedId}-RZP` === orderId) {
+          const finalized = await finalizeServerConfirmedOrder({
+            razorpayOrderId: rzpOrderId,
+            paymentId,
+            capturedPayment: lookup.capturedPayment || paymentEntity,
+            orderNotes: notes,
+            orderReceipt: lookup.orderReceipt || '',
+            sourceNote: 'Razorpay Receipt Verification Lookup',
+          });
+          res.json({
+            found: true,
+            order: finalized.order,
+            notifications: {
+              smsSent: finalized.smsSent,
+              emailSent: finalized.emailSent,
+            },
+          });
+          return;
+        }
+      }
+    }
+
+    res.status(404).json({ found: false, error: 'Confirmed order receipt not found.' });
+  });
 
   // --------------------------------------------------------------------------
   // Razorpay Orders API, Recovery & HMAC-SHA256 Payment Verification Routes
@@ -1218,6 +1704,116 @@ async function startServer() {
       }
     }
 
+    // Parse & sanitize full pending order payload (customer details, items, totals, payment mode)
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const bodyCustomer =
+      body.customer && typeof body.customer === 'object'
+        ? (body.customer as Record<string, unknown>)
+        : {};
+    const storeOrderId = (
+      (typeof body.orderId === 'string' ? body.orderId : '') ||
+      sanitizedNotes.order_doc_id ||
+      sanitizedNotes.order_id ||
+      sanitizedReceipt
+    )
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64) || `SCA-ORD-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+    const sanitizedItems: ServerOrderItem[] = rawItems
+      .slice(0, 50)
+      .map((entry, idx) => {
+        const part =
+          entry?.part && typeof entry.part === 'object'
+            ? (entry.part as Record<string, unknown>)
+            : entry;
+        return {
+          id: String(part?.id || part?.partId || `item-${idx + 1}`).trim().slice(0, 80),
+          name: String(part?.name || 'Spare Part').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 180),
+          partNumber: String(part?.partNumber || '').trim().slice(0, 80),
+          price: Math.max(0, Math.min(10000000, Number(part?.price) || 0)),
+          quantity: Math.max(1, Math.min(1000, Math.floor(Number(entry?.quantity) || 1))),
+          imageUrl: String(part?.imageUrl || '').trim().slice(0, 500),
+        };
+      })
+      .filter((item) => Boolean(item.name));
+
+    const customerName = String(body.name || bodyCustomer.fullName || sanitizedNotes.customer_name || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    const customerPhone = String(body.phone || bodyCustomer.phone || sanitizedNotes.customer_phone || '')
+      .trim()
+      .slice(0, 30);
+    const customerEmail = String(body.email || bodyCustomer.email || sanitizedNotes.customer_email || '')
+      .trim()
+      .slice(0, 120);
+    const customerAddress = String(body.address || bodyCustomer.street || sanitizedNotes.customer_address || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .trim()
+      .slice(0, 300);
+    const customerCity = String(body.city || bodyCustomer.city || sanitizedNotes.customer_city || '')
+      .trim()
+      .slice(0, 100);
+    const customerState = String(body.state || bodyCustomer.state || sanitizedNotes.customer_state || '')
+      .trim()
+      .slice(0, 100);
+    const customerPincode = String(body.pincode || bodyCustomer.pincode || sanitizedNotes.customer_pincode || '')
+      .trim()
+      .slice(0, 12);
+    const customerBikeModel = String(body.bikeModel || bodyCustomer.bikeModel || '')
+      .trim()
+      .slice(0, 120);
+
+    const rawPaymentMode = String(body.paymentMode || body.paymentMethod || sanitizedNotes.payment_method || '').trim();
+    const resolvedPaymentMode: 'Online (Razorpay)' | 'Partial COD' =
+      rawPaymentMode === 'Partial COD' ? 'Partial COD' : 'Online (Razorpay)';
+    const totalAmountRupees = Math.max(
+      0,
+      Math.min(10000000, Math.round(Number(body.totalAmount ?? body.total ?? sanitizedNotes.total) || rawAmount / 100))
+    );
+    const subtotalRupees = Math.max(
+      0,
+      Math.min(10000000, Math.round(Number(body.subtotal ?? sanitizedNotes.subtotal) || totalAmountRupees))
+    );
+    const discountRupees = Math.max(
+      0,
+      Math.min(10000000, Math.round(Number(body.discount ?? sanitizedNotes.discount) || 0))
+    );
+    const shippingFeeRupees = Math.max(
+      0,
+      Math.min(100000, Math.round(Number(body.shippingFee ?? sanitizedNotes.shipping_fee) || 0))
+    );
+
+    const itemsSummaryForNotes =
+      sanitizedItems.map((i) => `${i.quantity}x ${i.name}`).join(', ').slice(0, 240) ||
+      sanitizedNotes.items_summary ||
+      '';
+
+    // Always attach core customer & items summary inside Razorpay notes as a durable fallback
+    const enrichedNotes: Record<string, string> = { ...sanitizedNotes };
+    if (!enrichedNotes.order_id) enrichedNotes.order_id = storeOrderId;
+    if (!enrichedNotes.order_doc_id) enrichedNotes.order_doc_id = storeOrderId;
+    if (customerName && !enrichedNotes.customer_name) enrichedNotes.customer_name = customerName.slice(0, 100);
+    if (customerPhone && !enrichedNotes.customer_phone) enrichedNotes.customer_phone = customerPhone;
+    if (customerEmail && !enrichedNotes.customer_email) enrichedNotes.customer_email = customerEmail.slice(0, 100);
+    if (customerAddress && !enrichedNotes.customer_address) enrichedNotes.customer_address = customerAddress.slice(0, 200);
+    if (customerCity && !enrichedNotes.customer_city) enrichedNotes.customer_city = customerCity.slice(0, 60);
+    if (customerState && !enrichedNotes.customer_state) enrichedNotes.customer_state = customerState.slice(0, 60);
+    if (customerPincode && !enrichedNotes.customer_pincode) enrichedNotes.customer_pincode = customerPincode;
+    if (!enrichedNotes.payment_method) enrichedNotes.payment_method = resolvedPaymentMode;
+    if (itemsSummaryForNotes && !enrichedNotes.items_summary) enrichedNotes.items_summary = itemsSummaryForNotes;
+    if (!enrichedNotes.total) enrichedNotes.total = String(totalAmountRupees);
+    if (!enrichedNotes.subtotal) enrichedNotes.subtotal = String(subtotalRupees);
+    if (!enrichedNotes.discount) enrichedNotes.discount = String(discountRupees);
+    if (!enrichedNotes.shipping_fee) enrichedNotes.shipping_fee = String(shippingFeeRupees);
+
+    // Cap to Razorpay's 15-note maximum
+    const finalNotes: Record<string, string> = {};
+    for (const [k, v] of Object.entries(enrichedNotes).slice(0, 15)) {
+      if (v) finalNotes[k] = v.slice(0, 250);
+    }
+
     const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -1235,7 +1831,7 @@ async function startServer() {
           currency: 'INR',
           receipt: sanitizedReceipt,
           payment_capture: 1,
-          ...(Object.keys(sanitizedNotes).length > 0 ? { notes: sanitizedNotes } : {}),
+          ...(Object.keys(finalNotes).length > 0 ? { notes: finalNotes } : {}),
         }),
         redirect: 'error',
         signal: controller.signal,
@@ -1252,6 +1848,31 @@ async function startServer() {
         const errMsg = data?.error?.description || `Razorpay order creation failed (HTTP ${upstream.status}).`;
         res.status(upstream.status === 401 ? 502 : 400).json({ error: errMsg });
         return;
+      }
+
+      // Save full pending order payload keyed by razorpay_order_id for mobile redirect callback & webhook finalization
+      if (customerName || customerPhone || sanitizedItems.length > 0) {
+        savePendingServerOrder({
+          razorpayOrderId: data.id,
+          storeOrderId,
+          createdAt: Date.now(),
+          customer: {
+            fullName: customerName || 'Razorpay Customer',
+            phone: customerPhone || '+91 9548984717',
+            email: customerEmail,
+            street: customerAddress || 'Confirmed via Razorpay Checkout',
+            city: customerCity || 'India',
+            state: customerState || 'India',
+            pincode: customerPincode || '201016',
+            ...(customerBikeModel ? { bikeModel: customerBikeModel } : {}),
+          },
+          items: sanitizedItems,
+          subtotal: subtotalRupees,
+          discount: discountRupees,
+          shippingFee: shippingFeeRupees,
+          totalAmount: totalAmountRupees,
+          paymentMode: resolvedPaymentMode,
+        });
       }
 
       res.json({
@@ -1356,7 +1977,6 @@ async function startServer() {
     }
 
     const paymentId = lookup.capturedPayment.id;
-    const paidAmountRupees = Math.round((Number(lookup.capturedPayment.amount) || 0) / 100);
     const pending =
       req.body?.pendingOrder && typeof req.body.pendingOrder === 'object'
         ? (req.body.pendingOrder as Record<string, unknown>)
@@ -1365,30 +1985,14 @@ async function startServer() {
       pending.customer && typeof pending.customer === 'object'
         ? (pending.customer as Record<string, unknown>)
         : {};
-    const notes = lookup.orderNotes || {};
-
-    const storeOrderId = (
-      (typeof pending.pendingOrderId === 'string' ? pending.pendingOrderId : '') ||
-      (typeof pending.orderId === 'string' ? pending.orderId : '') ||
-      notes.order_doc_id ||
-      notes.order_id ||
-      lookup.orderReceipt ||
-      `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`
-    ).trim();
-
-    const isPartialCod =
-      pending.paymentMethod === 'Partial COD' ||
-      notes.payment_method === 'Partial COD' ||
-      notes.payment_mode === 'Partial COD';
-
     const rawCart = Array.isArray(pending.cart) ? (pending.cart as Array<Record<string, unknown>>) : [];
-    const mappedItems = rawCart
+    const mappedItems: ServerOrderItem[] = rawCart
       .slice(0, 50)
-      .map((entry) => {
+      .map((entry, idx) => {
         const part =
           entry?.part && typeof entry.part === 'object' ? (entry.part as Record<string, unknown>) : entry;
         return {
-          partId: String(part?.id || part?.partId || 'part').slice(0, 80),
+          id: String(part?.id || part?.partId || `part-${idx + 1}`).slice(0, 80),
           name: String(part?.name || 'Spare Part').slice(0, 180),
           partNumber: String(part?.partNumber || '').slice(0, 80),
           price: Math.max(0, Number(part?.price) || 0),
@@ -1398,80 +2002,52 @@ async function startServer() {
       })
       .filter((item) => Boolean(item.name));
 
-    const total = Number(pending.grandTotal ?? notes.total) || paidAmountRupees;
-    const subtotal = Number(pending.subtotal ?? notes.subtotal) || total;
-    const discount = Number(pending.discount ?? notes.discount) || 0;
-    const shippingFee = Number(pending.shippingFee ?? notes.shipping_fee) || 0;
-
-    const customerName =
-      String(pendingCustomer.fullName || notes.customer_name || 'Razorpay Customer').trim();
-    const customerPhone =
-      String(pendingCustomer.phone || notes.customer_phone || lookup.capturedPayment.contact || '+91 9548984717').trim();
-
-    const syncRes = await persistConfirmedOrderToFirestoreRest({
-      orderId: storeOrderId,
-      paymentId,
+    const finalized = await finalizeServerConfirmedOrder({
       razorpayOrderId,
-      amountRupees: paidAmountRupees,
-      isPartialCod,
-      customer: {
-        fullName: customerName,
-        phone: customerPhone,
-        email: String(pendingCustomer.email || notes.customer_email || lookup.capturedPayment.email || '').trim(),
-        street: String(pendingCustomer.street || notes.customer_address || 'Recovered Razorpay Order').trim(),
-        city: String(pendingCustomer.city || notes.customer_city || 'India').trim(),
-        state: String(pendingCustomer.state || notes.customer_state || 'India').trim(),
-        pincode: String(pendingCustomer.pincode || notes.customer_pincode || '201016').trim(),
-        bikeModel:
-          typeof pendingCustomer.bikeModel === 'string' ? pendingCustomer.bikeModel.trim() : undefined,
+      paymentId,
+      capturedPayment: lookup.capturedPayment,
+      orderNotes: lookup.orderNotes || {},
+      orderReceipt: lookup.orderReceipt || '',
+      pendingFallback: {
+        storeOrderId:
+          (typeof pending.pendingOrderId === 'string' ? pending.pendingOrderId : '') ||
+          (typeof pending.orderId === 'string' ? pending.orderId : ''),
+        customer: {
+          fullName: String(pendingCustomer.fullName || '').trim(),
+          phone: String(pendingCustomer.phone || '').trim(),
+          email: String(pendingCustomer.email || '').trim(),
+          street: String(pendingCustomer.street || '').trim(),
+          city: String(pendingCustomer.city || '').trim(),
+          state: String(pendingCustomer.state || '').trim(),
+          pincode: String(pendingCustomer.pincode || '').trim(),
+          ...(typeof pendingCustomer.bikeModel === 'string' && pendingCustomer.bikeModel.trim()
+            ? { bikeModel: pendingCustomer.bikeModel.trim() }
+            : {}),
+        },
+        items: mappedItems,
+        subtotal: Number(pending.subtotal) || 0,
+        discount: Number(pending.discount) || 0,
+        shippingFee: Number(pending.shippingFee) || 0,
+        totalAmount: Number(pending.grandTotal) || 0,
+        paymentMode: pending.paymentMethod === 'Partial COD' ? 'Partial COD' : 'Online (Razorpay)',
       },
-      items:
-        mappedItems.length > 0
-          ? mappedItems
-          : [
-              {
-                partId: 'rzp-recovered',
-                name: (notes.items_summary || 'Motorcycle Spare Parts').slice(0, 180),
-                partNumber: razorpayOrderId.slice(0, 40),
-                price: total,
-                quantity: 1,
-                imageUrl: '',
-              },
-            ],
-      subtotal,
-      discount,
-      shippingFee,
-      total,
       sourceNote: 'Razorpay Mobile Recovery API',
     });
-
-    const webhookUrl = getValidatedWebhookUrlGlobal();
-    const phoneE164 = normalizeServerPhoneToE164Global(customerPhone);
-    if (webhookUrl && phoneE164) {
-      const itemSummary =
-        mappedItems.map((i) => i.name).join(', ') || notes.items_summary || 'Motorcycle Spare Parts';
-      void dispatchServerOrderSms({
-        webhookUrl,
-        orderNumber: storeOrderId,
-        phone: phoneE164,
-        customerName,
-        orderAmount: String(Math.round(total)),
-        itemName: itemSummary,
-        paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
-        advancePaid: String(isPartialCod ? 150 : Math.round(total)),
-        codBalanceDue: String(isPartialCod ? Math.max(0, Math.round(total) - 150) : 0),
-      });
-    }
 
     res.json({
       recovered: true,
       captured: true,
       paymentId,
       razorpayOrderId,
-      orderId: storeOrderId,
+      orderId: finalized.order.id,
+      order: finalized.order,
       amount: lookup.capturedPayment.amount,
-      firestoreSynced: syncRes.synced,
-      firestoreDocId: syncRes.docId,
+      firestoreSynced: finalized.firestoreSynced,
+      firestoreDocId: finalized.firestoreDocId,
+      notifications: {
+        smsSent: finalized.smsSent,
+        emailSent: finalized.emailSent,
+      },
     });
   });
 
