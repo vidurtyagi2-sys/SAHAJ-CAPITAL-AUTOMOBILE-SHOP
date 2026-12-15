@@ -34,17 +34,20 @@ service cloud.firestore {
       return id is string && id.size() >= 12 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Bootstrapped owner admin (zero DB reads - safe for list rules)
+    // Verified store owner admin emails (zero DB reads - safe for list & single-doc rules)
     function isBootstrappedAdmin() {
       return isVerifiedSignedIn()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'vidurtyagi2@gmail.com';
+        && request.auth.token.email.lower() in [
+          'vidurtyagi3@gmail.com',
+          'vidurtyagi2@gmail.com',
+          'sahajcapitalautomobile@gmail.com'
+        ];
     }
 
-    // Full admin check for single-document operations (never used inside allow list)
+    // Strict admin gate restricted exclusively to the verified store owner emails
     function isAdmin() {
-      return isBootstrappedAdmin()
-        || (isVerifiedSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isBootstrappedAdmin();
     }
 
     // =========================================================================
@@ -606,9 +609,37 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection 5: /teamMembers/{memberId} (Public Team Showcase, Admin-Only Writes)
+    // Collection 5: /teamMembers/{memberId} & /team/{memberId} (Public Team Showcase, Admin-Only Writes)
     // =========================================================================
     match /teamMembers/{memberId} {
+      allow get: if isValidId(memberId);
+      allow list: if true;
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(memberId)
+        && isValidTeamMember(incoming())
+        && incoming().id == memberId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(memberId)
+        && isValidTeamMember(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'experience', 'specialty', 'phone', 'whatsapp', 'photoUrl', 'order', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(memberId)
+        && isAdmin();
+    }
+
+    match /team/{memberId} {
       allow get: if isValidId(memberId);
       allow list: if true;
 
@@ -781,6 +812,58 @@ service cloud.firestore {
         && (isAdmin() || ('customerUid' in existing() && existing().customerUid == request.auth.uid));
 
       // Pillar 8: Zero get()/exists() in allow list; strictly owner or bootstrapped admin
+      allow list: if isBootstrappedAdmin()
+        || (isVerifiedSignedIn() && resource.data.customerUid == request.auth.uid);
+
+      // Write-only customer dropbox (forced status=='review', refundAmount==0, no admin fields) OR verified admin create
+      allow create: if isValidId(requestId)
+        && isValidReturnRequest(incoming())
+        && incoming().id == requestId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isVerifiedSignedIn() && isAdmin())
+          || (
+            incoming().status == 'review'
+            && incoming().refundAmount == 0
+            && (!('adminNotes' in incoming()) || incoming().adminNotes == '')
+            && (!('refundRef' in incoming()) || incoming().refundRef == '')
+            && (
+              !('customerUid' in incoming())
+              || incoming().customerUid == ''
+              || (isVerifiedSignedIn() && incoming().customerUid == request.auth.uid)
+            )
+          )
+        );
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(requestId)
+        && isValidReturnRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'orderNumber', 'customerName', 'contact', 'phone', 'email',
+          'requestType', 'reason', 'itemDetails', 'refundUpiOrBank', 'customerNotes',
+          'status', 'returnTrackingNumber', 'refundAmount', 'refundRef', 'adminNotes',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(requestId)
+        && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection 10b: /returns/{requestId} (Live Production Alias for 10-Day Returns & Exchanges)
+    // =========================================================================
+    match /returns/{requestId} {
+      allow get: if isVerifiedSignedIn()
+        && isValidId(requestId)
+        && (isAdmin() || ('customerUid' in existing() && existing().customerUid == request.auth.uid));
+
+      // Pillar 8: Zero get()/exists() in allow list; strictly owner or verified admin
       allow list: if isBootstrappedAdmin()
         || (isVerifiedSignedIn() && resource.data.customerUid == request.auth.uid);
 

@@ -16,9 +16,16 @@ import {
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'vidurtyagi2@gmail.com';
+export const AUTHORIZED_ADMIN_EMAILS = [
+  'vidurtyagi3@gmail.com',
+  'vidurtyagi2@gmail.com',
+  'sahajcapitalautomobile@gmail.com',
+] as const;
 
 export function isAuthorizedAdminEmail(email?: string | null): boolean {
-  return typeof email === 'string' && email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+  if (typeof email !== 'string') return false;
+  const normalized = email.trim().toLowerCase();
+  return (AUTHORIZED_ADMIN_EMAILS as readonly string[]).includes(normalized);
 }
 
 const app = initializeApp(firebaseConfig);

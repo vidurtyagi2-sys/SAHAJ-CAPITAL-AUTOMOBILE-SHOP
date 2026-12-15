@@ -84,7 +84,13 @@ export function isStaticHostingEnvironment(): boolean {
   if (cachedBackendUnavailable) return true;
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
-  return host.endsWith('.github.io');
+  return (
+    host === 'sahajcapitalautomobile.com' ||
+    host === 'www.sahajcapitalautomobile.com' ||
+    host.endsWith('.sahajcapitalautomobile.com') ||
+    host.endsWith('.github.io') ||
+    host === 'github.io'
+  );
 }
 
 async function safeApiFetch<T = Record<string, unknown>>(

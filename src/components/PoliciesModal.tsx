@@ -11,6 +11,7 @@ import {
   Printer,
   Building2,
   Clock,
+  Lock,
 } from 'lucide-react';
 import { ALL_POLICIES, BUSINESS_DETAILS, PolicyTab } from '../data/policiesData';
 
@@ -18,6 +19,7 @@ interface PoliciesModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialTab?: PolicyTab;
+  onTabChange?: (tab: PolicyTab) => void;
 }
 
 const TAB_CONFIG: Array<{
@@ -27,6 +29,7 @@ const TAB_CONFIG: Array<{
 }> = [
   { id: 'shipping', label: 'Shipping & Delivery', icon: Truck },
   { id: 'returns', label: '7-Day Return & Refund', icon: RotateCcw },
+  { id: 'privacy', label: 'Privacy Policy', icon: Lock },
   { id: 'contact', label: 'Contact Us', icon: PhoneCall },
 ];
 
@@ -34,6 +37,7 @@ export const PoliciesModal: React.FC<PoliciesModalProps> = ({
   isOpen,
   onClose,
   initialTab = 'shipping',
+  onTabChange,
 }) => {
   const [activeTab, setActiveTab] = useState<PolicyTab>(initialTab);
 
@@ -97,7 +101,10 @@ export const PoliciesModal: React.FC<PoliciesModalProps> = ({
             <button
               key={id}
               type="button"
-              onClick={() => setActiveTab(id)}
+              onClick={() => {
+                setActiveTab(id);
+                onTabChange?.(id);
+              }}
               className={`pb-3 px-3 text-xs font-bold border-b-2 flex items-center gap-1.5 whitespace-nowrap transition-all shrink-0 ${
                 activeTab === id
                   ? 'border-red-600 text-red-600'

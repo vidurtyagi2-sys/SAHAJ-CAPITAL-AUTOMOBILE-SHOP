@@ -302,6 +302,16 @@ export const Footer: React.FC<FooterProps> = ({
               <li>
                 <button
                   type="button"
+                  onClick={() => onOpenPolicies?.('privacy')}
+                  className="text-slate-300 hover:text-white font-semibold transition-colors text-left flex items-center gap-1.5"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
+                  <span>Privacy &amp; Data Protection Policy</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
                   onClick={() => onOpenPolicies?.('contact')}
                   className="text-slate-300 hover:text-white font-semibold transition-colors text-left flex items-center gap-1.5"
                 >

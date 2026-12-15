@@ -961,6 +961,12 @@
       },
       "description": "Publicly readable team member cards writable exclusively by verified store admins."
     },
+    "/team/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/TeamMember"
+      },
+      "description": "Live production team member collection alias, publicly readable and writable exclusively by verified store admins."
+    },
     "/blogs/{blogId}": {
       "schema": {
         "$ref": "#/entities/BlogPost"
@@ -990,6 +996,12 @@
         "$ref": "#/entities/ReturnRequest"
       },
       "description": "Customer-submitted 10-day return and exchange requests; write-only create for storefront customers, PII-isolated read/manage strictly for verified store admin or owning authenticated customer."
+    },
+    "/returns/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/ReturnRequest"
+      },
+      "description": "Live production return and exchange requests collection alias; write-only create for storefront customers, PII-isolated read/manage strictly for verified store admins."
     }
   }
 }

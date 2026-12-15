@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { BlogPost } from '../types';
 import { BookOpen, ArrowRight, X, Share2, Wrench, Calendar, Clock } from 'lucide-react';
+import { buildBlogPath, findBlogBySlug, SITE_ORIGIN } from '../utils/seoRoutes';
 
 const BlogCoverThumb: React.FC<{ post: BlogPost; className?: string }> = ({
   post,
@@ -47,16 +48,36 @@ const BlogCoverThumb: React.FC<{ post: BlogPost; className?: string }> = ({
 
 interface BlogSectionProps {
   onShopRelatedParts?: () => void;
+  initialBlogSlug?: string | null;
+  onActiveBlogChange?: (post: BlogPost | null) => void;
 }
 
-export const BlogSection: React.FC<BlogSectionProps> = ({ onShopRelatedParts }) => {
+export const BlogSection: React.FC<BlogSectionProps> = ({
+  onShopRelatedParts,
+  initialBlogSlug,
+  onActiveBlogChange,
+}) => {
   const { blogs, setSearchQuery, setSelectedCategory, setSelectedBike } = useStore();
   const [activePost, setActivePost] = useState<BlogPost | null>(null);
+
+  const selectPost = (post: BlogPost | null) => {
+    setActivePost(post);
+    onActiveBlogChange?.(post);
+  };
+
+  useEffect(() => {
+    if (!initialBlogSlug || !blogs.length) return;
+    const matched = findBlogBySlug(blogs, initialBlogSlug);
+    if (matched) {
+      setActivePost(matched);
+      onActiveBlogChange?.(matched);
+    }
+  }, [initialBlogSlug, blogs]);
 
   useEffect(() => {
     if (!activePost) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActivePost(null);
+      if (e.key === 'Escape') selectPost(null);
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -79,7 +100,7 @@ export const BlogSection: React.FC<BlogSectionProps> = ({ onShopRelatedParts }) 
     setSelectedBike(null);
     setSelectedCategory('All');
     setSearchQuery(term && term.toLowerCase() !== 'genuine' ? term : '');
-    setActivePost(null);
+    selectPost(null);
     if (onShopRelatedParts) {
       onShopRelatedParts();
     } else {
@@ -90,7 +111,7 @@ export const BlogSection: React.FC<BlogSectionProps> = ({ onShopRelatedParts }) 
   };
 
   const buildWhatsAppShareUrl = (post: BlogPost) => {
-    const shareText = `${post.title}\n\n${post.excerpt}\n\nRead genuine two-wheeler & car spare parts tips from SAHAJ CAPITAL AUTOMOBILE: ${window.location.origin}${window.location.pathname}#blog-section`;
+    const shareText = `${post.title}\n\n${post.excerpt}\n\nRead genuine two-wheeler & car spare parts tips from SAHAJ CAPITAL AUTOMOBILE: ${SITE_ORIGIN}${buildBlogPath(post)}`;
     return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
   };
 
@@ -152,7 +173,7 @@ export const BlogSection: React.FC<BlogSectionProps> = ({ onShopRelatedParts }) 
               <div className="px-5 pb-5 pt-2">
                 <button
                   type="button"
-                  onClick={() => setActivePost(post)}
+                  onClick={() => selectPost(post)}
                   className="inline-flex items-center gap-1.5 text-xs font-extrabold text-red-600 hover:text-red-700 transition-colors cursor-pointer"
                 >
                   <span>Read Full Article</span>
@@ -168,7 +189,7 @@ export const BlogSection: React.FC<BlogSectionProps> = ({ onShopRelatedParts }) 
       {activePost && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
-          onClick={() => setActivePost(null)}
+          onClick={() => selectPost(null)}
         >
           <div
             role="dialog"
@@ -199,7 +220,7 @@ export const BlogSection: React.FC<BlogSectionProps> = ({ onShopRelatedParts }) 
               </div>
               <button
                 type="button"
-                onClick={() => setActivePost(null)}
+                onClick={() => selectPost(null)}
                 aria-label="Close article reader"
                 className="shrink-0 p-2 bg-slate-200/80 hover:bg-red-600 text-slate-700 hover:text-white rounded-xl transition-colors cursor-pointer"
               >

@@ -24,10 +24,24 @@ import { Footer } from './components/Footer';
 import { PoliciesModal } from './components/PoliciesModal';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { LiveVisitorsProvider } from './context/LiveVisitorsContext';
-import { SparePart, Order } from './types';
-import { PolicyTab } from './data/policiesData';
+import { SparePart, Order, BlogPost } from './types';
+import { ALL_POLICIES, PolicyTab } from './data/policiesData';
 import { ShoppingBag, ArrowUp, ArrowLeft, Clock, X as CloseIcon } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
+import {
+  buildBlogPath,
+  buildCategoryPath,
+  buildProductJsonLd,
+  buildProductPath,
+  DEFAULT_SEO_DESCRIPTION,
+  DEFAULT_SEO_TITLE,
+  findCategoryBySlug,
+  findProductBySlug,
+  parseStoreRoute,
+  policyTabToPath,
+  pushCleanPath,
+  updateDocumentSeo,
+} from './utils/seoRoutes';
 import {
   buildRecoveredOrderLookup,
   clearActiveOrderId,
@@ -56,6 +70,10 @@ function StorefrontApp() {
   const {
     adminMode,
     setAdminMode,
+    products,
+    categories,
+    selectedCategory,
+    setSelectedCategory,
     cart,
     clearCart,
     orders,
@@ -68,6 +86,10 @@ function StorefrontApp() {
 
   const [activePage, setActivePage] = useState<StorePageView>('home');
   const [selectedProduct, setSelectedProduct] = useState<SparePart | null>(null);
+  const [activeBlogSlug, setActiveBlogSlug] = useState<string | null>(null);
+  const [activeBlogPost, setActiveBlogPost] = useState<BlogPost | null>(null);
+  const [pendingRouteProductSlug, setPendingRouteProductSlug] = useState<string | null>(null);
+  const [pendingRouteCategorySlug, setPendingRouteCategorySlug] = useState<string | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isRazorpayActive, setIsRazorpayActive] = useState(false);
@@ -92,6 +114,7 @@ function StorefrontApp() {
   const [isCustomerPortalOpen, setIsCustomerPortalOpen] = useState(false);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
   const [policiesModalTab, setPoliciesModalTab] = useState<PolicyTab | null>(null);
+  const isApplyingPopStateRef = useRef(false);
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
@@ -259,9 +282,230 @@ function StorefrontApp() {
     };
   }, [firebaseState.authReady]);
 
+  // Sync initial URL pathname & browser Back/Forward (popstate) with storefront views
+  useEffect(() => {
+    const applyCurrentPath = () => {
+      isApplyingPopStateRef.current = true;
+      const route = parseStoreRoute(window.location.pathname);
+
+      setSelectedProduct(null);
+      setPoliciesModalTab(null);
+      setIsTrackOrderOpen(false);
+      setActiveBlogSlug(null);
+      setActiveBlogPost(null);
+      setPendingRouteProductSlug(null);
+      setPendingRouteCategorySlug(null);
+
+      switch (route.type) {
+        case 'home':
+          setActivePage('home');
+          break;
+        case 'shop':
+          setActivePage('home');
+          setTimeout(() => {
+            document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' });
+          }, 120);
+          break;
+        case 'page':
+          setActivePage(route.page);
+          break;
+        case 'blog-post':
+          setActivePage('blog');
+          setActiveBlogSlug(route.slug);
+          break;
+        case 'track-order':
+          setActivePage('home');
+          setIsTrackOrderOpen(true);
+          break;
+        case 'policy':
+          setActivePage('home');
+          setPoliciesModalTab(route.tab);
+          break;
+        case 'category':
+          setActivePage('home');
+          setPendingRouteCategorySlug(route.slug);
+          break;
+        case 'product':
+          setActivePage('home');
+          setPendingRouteProductSlug(route.slug);
+          break;
+      }
+
+      setTimeout(() => {
+        isApplyingPopStateRef.current = false;
+      }, 0);
+    };
+
+    applyCurrentPath();
+    window.addEventListener('popstate', applyCurrentPath);
+    return () => window.removeEventListener('popstate', applyCurrentPath);
+  }, []);
+
+  // Resolve deep-linked /category/:slug once categories load from Firestore or local catalog
+  useEffect(() => {
+    if (!pendingRouteCategorySlug || categories.length === 0) return;
+    const matched = findCategoryBySlug(categories, pendingRouteCategorySlug);
+    if (matched) {
+      setSelectedCategory(matched);
+      setPendingRouteCategorySlug(null);
+      setTimeout(() => {
+        document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' });
+      }, 120);
+    }
+  }, [pendingRouteCategorySlug, categories, setSelectedCategory]);
+
+  // Resolve deep-linked /product/:slug once products load from Firestore or local catalog
+  useEffect(() => {
+    if (!pendingRouteProductSlug || products.length === 0) return;
+    const matched = findProductBySlug(products, pendingRouteProductSlug);
+    if (matched) {
+      setSelectedProduct(matched);
+      setPendingRouteProductSlug(null);
+    }
+  }, [pendingRouteProductSlug, products]);
+
+  // Keep clean category URL synced when user picks a category chip on Home
+  const prevCategoryRef = useRef<string>(selectedCategory);
+  useEffect(() => {
+    if (prevCategoryRef.current === selectedCategory) return;
+    prevCategoryRef.current = selectedCategory;
+    if (isApplyingPopStateRef.current || adminMode || isCheckoutMediaPaused) return;
+    if (activePage !== 'home' || selectedProduct || policiesModalTab || isTrackOrderOpen) return;
+    if (selectedCategory && selectedCategory !== 'All') {
+      pushCleanPath(buildCategoryPath(selectedCategory));
+    } else if (window.location.pathname.startsWith('/category/')) {
+      pushCleanPath('/shop');
+    }
+  }, [selectedCategory, activePage, selectedProduct, policiesModalTab, isTrackOrderOpen, adminMode, isCheckoutMediaPaused]);
+
+  // Keep document title, meta description, canonical URL, OpenGraph, and JSON-LD synced with active view
+  useEffect(() => {
+    if (adminMode) return;
+
+    if (selectedProduct) {
+      const prodPath = buildProductPath(selectedProduct);
+      updateDocumentSeo({
+        title: `${selectedProduct.name} (${selectedProduct.partNumber}) | SAHAJ CAPITAL AUTOMOBILE`,
+        description:
+          (selectedProduct.description || '').slice(0, 155) ||
+          `Buy genuine ${selectedProduct.name} (${selectedProduct.brand}) online at ₹${selectedProduct.price} with Pan-India shipping from SAHAJ CAPITAL AUTOMOBILE.`,
+        path: prodPath,
+        ogType: 'product',
+        image: selectedProduct.imageUrl || selectedProduct.images?.[0],
+        jsonLd: buildProductJsonLd(selectedProduct),
+      });
+      return;
+    }
+
+    if (policiesModalTab) {
+      const policy = ALL_POLICIES[policiesModalTab];
+      updateDocumentSeo({
+        title: `${policy.shortLabel} | SAHAJ CAPITAL AUTOMOBILE`,
+        description: policy.introduction.slice(0, 158),
+        path: policyTabToPath(policiesModalTab),
+      });
+      return;
+    }
+
+    if (isTrackOrderOpen) {
+      updateDocumentSeo({
+        title: 'Track Your Spare Parts Order | SAHAJ CAPITAL AUTOMOBILE',
+        description:
+          'Track your genuine bike and scooter spare parts shipment live using your Order ID or AWB tracking number on SAHAJ CAPITAL AUTOMOBILE.',
+        path: '/track-order',
+      });
+      return;
+    }
+
+    if (activePage === 'blog' && activeBlogPost) {
+      updateDocumentSeo({
+        title: `${activeBlogPost.title} | SAHAJ CAPITAL AUTOMOBILE Blog`,
+        description: activeBlogPost.excerpt.slice(0, 158),
+        path: buildBlogPath(activeBlogPost),
+        ogType: 'article',
+        image: activeBlogPost.coverImageUrl || undefined,
+      });
+      return;
+    }
+
+    if (activePage !== 'home') {
+      const pageMeta: Record<Exclude<StorePageView, 'home'>, { title: string; description: string; path: string }> = {
+        about: {
+          title: 'About Us | SAHAJ CAPITAL AUTOMOBILE Ghaziabad',
+          description:
+            'Learn about SAHAJ CAPITAL AUTOMOBILE — GST-verified genuine OEM & OES two-wheeler spare parts supplier in Ghaziabad delivering Pan-India.',
+          path: '/about',
+        },
+        'why-us': {
+          title: 'Why Choose Us | 100% Genuine OEM Spare Parts',
+          description:
+            'Why riders and workshops trust SAHAJ CAPITAL AUTOMOBILE: authentic OEM/OES parts, 7-day fitment guarantee, pre-dispatch verification & fast shipping.',
+          path: '/why-us',
+        },
+        team: {
+          title: 'Our Team | SAHAJ CAPITAL AUTOMOBILE',
+          description:
+            'Meet the automotive specialists and fitment verification team behind SAHAJ CAPITAL AUTOMOBILE in Ghaziabad, Uttar Pradesh.',
+          path: '/team',
+        },
+        returns: {
+          title: '7-Day Returns & Exchanges | SAHAJ CAPITAL AUTOMOBILE',
+          description:
+            'Easy 7-day fitment returns, replacements, and transparent refund support for genuine two-wheeler spare parts at SAHAJ CAPITAL AUTOMOBILE.',
+          path: '/returns',
+        },
+        blog: {
+          title: 'Auto Care & Bike Maintenance Blog | SAHAJ CAPITAL AUTOMOBILE',
+          description:
+            'Practical Indian two-wheeler maintenance guides, BS6 care tips, oil grade comparisons, and genuine vs fake OEM spare parts checklists.',
+          path: '/blog',
+        },
+      };
+      const meta = pageMeta[activePage];
+      updateDocumentSeo(meta);
+      return;
+    }
+
+    if (selectedCategory && selectedCategory !== 'All') {
+      updateDocumentSeo({
+        title: `${selectedCategory} Spare Parts Online | SAHAJ CAPITAL AUTOMOBILE`,
+        description: `Shop 100% genuine OEM/OES ${selectedCategory} spare parts for Hero, Honda, Bajaj, TVS, Royal Enfield & Yamaha with fast Pan-India shipping.`,
+        path: buildCategoryPath(selectedCategory),
+      });
+      return;
+    }
+
+    const currentCleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    updateDocumentSeo({
+      title:
+        currentCleanPath === '/shop'
+          ? 'Shop Genuine Bike & Scooter Spare Parts | SAHAJ CAPITAL AUTOMOBILE'
+          : DEFAULT_SEO_TITLE,
+      description: DEFAULT_SEO_DESCRIPTION,
+      path: currentCleanPath === '/shop' ? '/shop' : '/',
+    });
+  }, [
+    adminMode,
+    selectedProduct,
+    policiesModalTab,
+    isTrackOrderOpen,
+    activePage,
+    activeBlogPost,
+    selectedCategory,
+  ]);
+
   const handleNavigatePage = (page: StorePageView, sectionId?: string) => {
     if (adminMode) setAdminMode(false);
     setActivePage(page);
+    setActiveBlogSlug(null);
+    setActiveBlogPost(null);
+    if (!isCheckoutMediaPaused) {
+      if (page === 'home') {
+        pushCleanPath(sectionId === 'catalog-section' ? '/shop' : '/');
+      } else {
+        pushCleanPath(`/${page}`);
+      }
+    }
     if (sectionId) {
       setTimeout(() => {
         document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
@@ -304,6 +548,7 @@ function StorefrontApp() {
             setIsCustomerPortalOpen(true);
           } else {
             setIsTrackOrderOpen(true);
+            pushCleanPath('/track-order');
           }
         }}
         onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
@@ -376,7 +621,12 @@ function StorefrontApp() {
             <HomeBannerSlider paused={isCheckoutMediaPaused} />
             <BikeBrandMarquee paused={isCheckoutMediaPaused} />
             <HeroSection />
-            <CatalogSection onSelectProduct={(p) => setSelectedProduct(p)} />
+            <CatalogSection
+              onSelectProduct={(p) => {
+                setSelectedProduct(p);
+                pushCleanPath(buildProductPath(p));
+              }}
+            />
             <OemBrandsMarquee paused={isCheckoutMediaPaused} />
           </>
         ) : (
@@ -422,6 +672,13 @@ function StorefrontApp() {
             {activePage === 'returns' && <ReturnsExchangesSection />}
             {activePage === 'blog' && (
               <BlogSection
+                initialBlogSlug={activeBlogSlug}
+                onActiveBlogChange={(post) => {
+                  setActiveBlogPost(post);
+                  if (!isApplyingPopStateRef.current && !isCheckoutMediaPaused) {
+                    pushCleanPath(post ? buildBlogPath(post) : '/blog');
+                  }
+                }}
                 onShopRelatedParts={() => handleNavigatePage('home', 'catalog-section')}
               />
             )}
@@ -432,7 +689,10 @@ function StorefrontApp() {
       {/* Footer (Admin Panel placed at the very bottom & direct policies) */}
       <Footer
         onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
-        onOpenPolicies={(tab) => setPoliciesModalTab(tab)}
+        onOpenPolicies={(tab) => {
+          setPoliciesModalTab(tab);
+          pushCleanPath(policyTabToPath(tab));
+        }}
         onNavigatePage={handleNavigatePage}
         paused={isCheckoutMediaPaused}
       />
@@ -441,13 +701,27 @@ function StorefrontApp() {
       <PoliciesModal
         isOpen={!!policiesModalTab}
         initialTab={policiesModalTab || 'shipping'}
-        onClose={() => setPoliciesModalTab(null)}
+        onTabChange={(tab) => {
+          setPoliciesModalTab(tab);
+          pushCleanPath(policyTabToPath(tab));
+        }}
+        onClose={() => {
+          setPoliciesModalTab(null);
+          pushCleanPath(activePage === 'home' ? '/' : `/${activePage}`);
+        }}
       />
 
       {/* Product Detail Modal with 4-Photo Gallery */}
       <ProductDetailModal
         product={selectedProduct}
-        onClose={() => setSelectedProduct(null)}
+        onClose={() => {
+          setSelectedProduct(null);
+          if (selectedCategory && selectedCategory !== 'All') {
+            pushCleanPath(buildCategoryPath(selectedCategory));
+          } else {
+            pushCleanPath('/');
+          }
+        }}
         onOpenCheckoutWithItem={() => {
           setSelectedProduct(null);
           setIsCheckoutOpen(true);
@@ -488,7 +762,10 @@ function StorefrontApp() {
       {/* Track Shipment Modal */}
       <TrackOrderModal
         isOpen={isTrackOrderOpen}
-        onClose={() => setIsTrackOrderOpen(false)}
+        onClose={() => {
+          setIsTrackOrderOpen(false);
+          pushCleanPath(activePage === 'home' ? '/' : `/${activePage}`);
+        }}
       />
 
       {/* Customer Login / Register Modal */}

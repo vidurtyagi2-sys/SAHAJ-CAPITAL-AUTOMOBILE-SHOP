@@ -1,4 +1,4 @@
-export type PolicyTab = 'shipping' | 'returns' | 'contact';
+export type PolicyTab = 'shipping' | 'returns' | 'privacy' | 'contact';
 
 export interface PolicySection {
   title: string;
@@ -256,8 +256,58 @@ export const CONTACT_US_POLICY: PolicyDocument = {
   ],
 };
 
+export const PRIVACY_POLICY: PolicyDocument = {
+  id: 'privacy',
+  shortLabel: 'Privacy Policy',
+  hindiLabel: 'गोपनीयता नीति',
+  title: 'SAHAJ CAPITAL AUTOMOBILE – PRIVACY & DATA PROTECTION POLICY',
+  effectiveDate: BUSINESS_DETAILS.effectiveDate,
+  companyName: BUSINESS_DETAILS.businessName,
+  gstin: BUSINESS_DETAILS.gstin,
+  address: BUSINESS_DETAILS.registeredAddress,
+  email: BUSINESS_DETAILS.primaryEmail,
+  phone: BUSINESS_DETAILS.supportPhone,
+  whatsappDigits: BUSINESS_DETAILS.whatsappDigits,
+  website: BUSINESS_DETAILS.website,
+  introduction:
+    'SAHAJ CAPITAL AUTOMOBILE respects your privacy and safeguards the personal and order information you share when shopping for genuine motorcycle and scooter spare parts on sahajcapitalautomobile.com.',
+  sections: [
+    {
+      title: '1. Information We Collect',
+      content: [
+        'When you place an order, create a customer account, or request fitment assistance, we collect only the details required to fulfill your order: your full name, mobile/WhatsApp number, email address, delivery address with 6-digit PIN code, and optional motorcycle model or GSTIN.',
+        'We do not store your credit/debit card numbers, CVV, UPI PIN, or net-banking passwords on our servers.',
+      ],
+    },
+    {
+      title: '2. Payment Security (Razorpay PCI-DSS Compliance)',
+      content: [
+        'All online UPI, Debit/Credit Card, NetBanking, and Wallet transactions are processed securely through Razorpay’s encrypted, PCI-DSS compliant checkout gateway.',
+        'Only your order reference and Razorpay Payment ID are recorded alongside your order for billing, GST invoicing, tracking, and refund verification.',
+      ],
+    },
+    {
+      title: '3. How We Use Your Information',
+      content: [
+        '• To verify spare part compatibility, pack your order accurately, and generate official GST tax invoices.',
+        '• To share dispatch, courier AWB tracking, and delivery updates via Email, SMS, and WhatsApp.',
+        '• To process 7-day fitment returns, replacements, or refunds promptly.',
+        'We never sell, rent, or trade customer contact lists to third-party telemarketers.',
+      ],
+    },
+    {
+      title: '4. Data Access, Corrections & Privacy Contact',
+      content: [
+        `You may request correction or deletion of your customer account details anytime by emailing ${BUSINESS_DETAILS.primaryEmail} or contacting ${BUSINESS_DETAILS.supportPhone} from your registered mobile number.`,
+        `Data Controller: ${BUSINESS_DETAILS.businessName} (GSTIN: ${BUSINESS_DETAILS.gstin}), ${BUSINESS_DETAILS.registeredAddress}.`,
+      ],
+    },
+  ],
+};
+
 export const ALL_POLICIES: Record<PolicyTab, PolicyDocument> = {
   shipping: SHIPPING_POLICY,
   returns: RETURN_REFUND_POLICY,
+  privacy: PRIVACY_POLICY,
   contact: CONTACT_US_POLICY,
 };

@@ -74,7 +74,13 @@ export interface FshipActionResult {
 const isKnownStaticHost = (): boolean => {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
-  return host.endsWith('.github.io') || host === 'github.io';
+  return (
+    host === 'sahajcapitalautomobile.com' ||
+    host === 'www.sahajcapitalautomobile.com' ||
+    host.endsWith('.sahajcapitalautomobile.com') ||
+    host.endsWith('.github.io') ||
+    host === 'github.io'
+  );
 };
 
 async function safeParseJson<T>(res: Response): Promise<T | null> {
