@@ -47,6 +47,8 @@ import {
   clearActiveOrderId,
   clearPendingRazorpayCheckout,
   disableBeforeUnloadOnMobile,
+  extractOrderConfirmedFromUrl,
+  extractPaymentFailedFromUrl,
   extractRazorpayPaymentIdFromUrl,
   getActiveOrderId,
   getActiveOrderSnapshot,
@@ -115,6 +117,7 @@ function StorefrontApp() {
   const [isCustomerPortalOpen, setIsCustomerPortalOpen] = useState(false);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
   const [policiesModalTab, setPoliciesModalTab] = useState<PolicyTab | null>(null);
+  const [paymentFailedNotice, setPaymentFailedNotice] = useState<string | null>(null);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -123,6 +126,7 @@ function StorefrontApp() {
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
+  const isMobileAnimationsPaused = isCheckoutMediaPaused || isMobileViewport;
   const isMobileRazorpayLiteMode = isRazorpayActive && isMobileViewport;
 
   useEffect(() => {
@@ -190,12 +194,141 @@ function StorefrontApp() {
         setRazorpayCheckoutPaused(false);
       }
 
+      const urlConfirmedOrder = extractOrderConfirmedFromUrl();
+      const urlPaymentFailed = extractPaymentFailedFromUrl();
       const urlPaymentId = extractRazorpayPaymentIdFromUrl();
       const pending = loadPendingRazorpayCheckout();
       const activeOrderId = getActiveOrderId();
 
-      if (urlPaymentId) {
+      if (urlConfirmedOrder || urlPaymentFailed || urlPaymentId) {
         stripRazorpayParamsFromUrl();
+      }
+
+      // 0. Razorpay Mobile Hosted Redirect Callback Return (`?order_confirmed=<order_id>`)
+      if (urlConfirmedOrder?.orderId) {
+        const confirmedId = urlConfirmedOrder.orderId;
+        const returnedPaymentId = urlConfirmedOrder.paymentId || '';
+
+        const existingLocal = buildRecoveredOrderLookup(
+          ordersRef.current,
+          returnedPaymentId,
+          confirmedId
+        );
+        const fetchedFromDb =
+          existingLocal ||
+          (await fetchOrderByIdRef.current(confirmedId)) ||
+          (await fetchOrderByIdRef.current(`${confirmedId}-RZP`)) ||
+          getActiveOrderSnapshot();
+
+        let finalConfirmedOrder: Order | null = fetchedFromDb;
+
+        // If pending localStorage cart matches, ensure full itemized confirmed order is persisted cleanly
+        if (pending && pending.cart.length > 0) {
+          const dbAlreadyHasItems =
+            fetchedFromDb &&
+            (fetchedFromDb.status === 'Confirmed' ||
+              fetchedFromDb.paymentStatus === 'Paid' ||
+              fetchedFromDb.paymentStatus === 'Partial Paid') &&
+            fetchedFromDb.items.length >= pending.cart.length &&
+            fetchedFromDb.items[0]?.id !== 'rzp-callback-item' &&
+            fetchedFromDb.items[0]?.id !== 'rzp-webhook-item';
+
+          if (!dbAlreadyHasItems) {
+            const resolvedPid =
+              returnedPaymentId ||
+              fetchedFromDb?.razorpayPaymentId ||
+              fetchedFromDb?.razorpay_payment_id ||
+              `RZP-${confirmedId}`;
+            const isPartial = pending.paymentMethod === 'Partial COD';
+            const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
+              orderId: confirmedId,
+              razorpayPaymentId: resolvedPid,
+              customer: pending.customer,
+              paymentMethod: pending.paymentMethod,
+              shippingFeeOverride: pending.shippingFee,
+              discountOverride: pending.discount,
+              cartOverride: pending.cart,
+              transactionRef: isPartial ? `RZP-ADV: ${resolvedPid}` : `RZP: ${resolvedPid}`,
+            });
+            finalConfirmedOrder = savedOrder;
+          }
+        }
+
+        // Guaranteed immediate receipt even if localStorage was cleared and Firestore is still syncing
+        if (!finalConfirmedOrder) {
+          const nowIso = new Date().toISOString();
+          finalConfirmedOrder = {
+            id: confirmedId,
+            date: nowIso,
+            customer: pending?.customer || {
+              fullName: 'Valued Customer',
+              phone: '',
+              email: '',
+              street: '',
+              city: '',
+              state: '',
+              pincode: '',
+            },
+            items: pending?.cart
+              ? pending.cart.map((item) => ({
+                  id: item.part.id,
+                  name: item.part.name,
+                  partNumber: item.part.partNumber,
+                  price: item.part.price,
+                  quantity: item.quantity,
+                  imageUrl: item.part.imageUrl,
+                }))
+              : [],
+            subtotal: pending?.subtotal || 0,
+            discount: pending?.discount || 0,
+            shippingFee: pending?.shippingFee || 0,
+            total: pending?.grandTotal || 0,
+            paymentMethod: pending?.paymentMethod || 'Online (Razorpay)',
+            paymentStatus: pending?.paymentMethod === 'Partial COD' ? 'Partial Paid' : 'Paid',
+            status: 'Confirmed',
+            orderStatus: 'confirmed',
+            razorpayPaymentId: returnedPaymentId || undefined,
+            razorpay_payment_id: returnedPaymentId || undefined,
+            transactionRef: returnedPaymentId ? `RZP: ${returnedPaymentId}` : undefined,
+            paidAt: nowIso,
+            statusHistory: [
+              {
+                status: 'confirmed',
+                title: 'Order Confirmed',
+                timestamp: nowIso,
+                description: 'Payment verified and confirmed via Razorpay.',
+                done: true,
+              },
+            ],
+          };
+        }
+
+        clearActiveOrderId();
+        clearPendingRazorpayCheckout();
+        clearCartRef.current();
+
+        if (!cancelled) {
+          setPaymentFailedNotice(null);
+          setActiveRecoveryBannerOrder(null);
+          setIsRazorpayActive(false);
+          setRazorpayCheckoutPaused(false);
+          setRecoveredOrder(finalConfirmedOrder);
+          setIsCheckoutOpen(true);
+        }
+        return;
+      }
+
+      if (urlPaymentFailed) {
+        if (!cancelled) {
+          setIsRazorpayActive(false);
+          setRazorpayCheckoutPaused(false);
+          setPaymentFailedNotice(
+            urlPaymentFailed === 'verification_failed'
+              ? 'Payment verification could not be completed. If money was deducted, contact WhatsApp support with your UPI reference.'
+              : 'Payment was cancelled or did not complete. Your cart items are still saved — tap Checkout anytime to retry.'
+          );
+        }
+        return;
       }
 
       const capturedPaymentId =
@@ -657,6 +790,37 @@ function StorefrontApp() {
         onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
       />
 
+      {/* Mobile Redirect Payment Cancelled/Failed Notice */}
+      {paymentFailedNotice && !isCheckoutOpen && (
+        <div className="bg-red-50 border-b border-red-200 px-4 py-3">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm font-semibold text-red-900">{paymentFailedNotice}</p>
+            <div className="flex items-center gap-2 shrink-0">
+              {totalCartCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentFailedNotice(null);
+                    setIsCheckoutOpen(true);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Retry Checkout
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss payment notice"
+                onClick={() => setPaymentFailedNotice(null)}
+                className="p-1.5 rounded-lg text-red-700 hover:bg-red-200/70 transition-colors cursor-pointer"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Step C: Mobile Tab Reload Recovery Banner for Pending Payment Draft Orders */}
       {activeRecoveryBannerOrder && !isCheckoutOpen && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-3">
@@ -730,16 +894,16 @@ function StorefrontApp() {
           </div>
         ) : activePage === 'home' ? (
           <>
-            <HomeBannerSlider paused={isCheckoutMediaPaused} />
-            <BikeBrandMarquee paused={isCheckoutMediaPaused} />
-            <HeroSection paused={isCheckoutMediaPaused} />
+            <HomeBannerSlider paused={isMobileAnimationsPaused} />
+            <BikeBrandMarquee paused={isMobileAnimationsPaused} />
+            <HeroSection paused={isMobileAnimationsPaused} />
             <CatalogSection
               onSelectProduct={(p) => {
                 setSelectedProduct(p);
                 pushCleanPath(buildProductPath(p));
               }}
             />
-            <OemBrandsMarquee paused={isCheckoutMediaPaused} />
+            <OemBrandsMarquee paused={isMobileAnimationsPaused} />
           </>
         ) : (
           <div className="min-h-[70vh] flex flex-col">
@@ -807,7 +971,7 @@ function StorefrontApp() {
             pushCleanPath(policyTabToPath(tab));
           }}
           onNavigatePage={handleNavigatePage}
-          paused={isCheckoutMediaPaused}
+          paused={isMobileAnimationsPaused}
         />
       )}
 

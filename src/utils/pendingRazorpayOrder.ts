@@ -296,7 +296,47 @@ export function extractRazorpayPaymentIdFromUrl(): string | null {
 }
 
 /**
- * Removes Razorpay redirect query parameters cleanly without reloading the page.
+ * Extracts `?order_confirmed=<order_id>` (and optional `payment_id`) after a
+ * Razorpay hosted redirect callback lands back on the storefront.
+ */
+export function extractOrderConfirmedFromUrl(): { orderId: string; paymentId?: string } | null {
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const rawOrderId = (searchParams.get('order_confirmed') || '').trim();
+    if (!rawOrderId || !/^[a-zA-Z0-9_-]{3,64}$/.test(rawOrderId)) {
+      return null;
+    }
+    const rawPaymentId = (
+      searchParams.get('payment_id') ||
+      searchParams.get('razorpay_payment_id') ||
+      ''
+    ).trim();
+    return {
+      orderId: rawOrderId,
+      ...(rawPaymentId && /^[a-zA-Z0-9_]{4,64}$/.test(rawPaymentId)
+        ? { paymentId: rawPaymentId }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts `?payment_failed=...` when Razorpay mobile redirect checkout fails or is cancelled.
+ */
+export function extractPaymentFailedFromUrl(): string | null {
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const raw = (searchParams.get('payment_failed') || '').trim();
+    return raw ? raw.slice(0, 40) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes Razorpay redirect & confirmation query parameters cleanly without reloading the page.
  */
 export function stripRazorpayParamsFromUrl(): void {
   try {
@@ -308,6 +348,8 @@ export function stripRazorpayParamsFromUrl(): void {
       'razorpay_signature',
       'rzp_payment_id',
       'payment_id',
+      'order_confirmed',
+      'payment_failed',
     ].forEach((param) => {
       if (url.searchParams.has(param)) {
         url.searchParams.delete(param);

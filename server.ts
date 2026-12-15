@@ -1013,10 +1013,159 @@ async function startServer() {
   );
 
   app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok', service: 'Sahaj Capital Automobile API' });
   });
+
+  // --------------------------------------------------------------------------
+  // Razorpay Mobile Hosted Redirect Callback (POST application/x-www-form-urlencoded)
+  // --------------------------------------------------------------------------
+  const PRODUCTION_FRONTEND_ORIGIN = 'https://sahajcapitalautomobile.com';
+
+  function resolveSafeFrontendRedirectOrigin(rawOrigin: unknown): string {
+    if (typeof rawOrigin === 'string' && rawOrigin.trim()) {
+      const candidate = rawOrigin.trim().replace(/\/+$/, '');
+      if (isTrustedStorefrontOrigin(candidate)) {
+        return candidate;
+      }
+    }
+    return PRODUCTION_FRONTEND_ORIGIN;
+  }
+
+  const handleRazorpayRedirectCallback = async (req: Request, res: Response) => {
+    const redirectOrigin = resolveSafeFrontendRedirectOrigin(req.query?.return_origin);
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const query = (req.query && typeof req.query === 'object' ? req.query : {}) as Record<string, unknown>;
+
+    const razorpayPaymentId = String(body.razorpay_payment_id || query.razorpay_payment_id || '').trim();
+    const razorpayOrderId = String(body.razorpay_order_id || query.razorpay_order_id || '').trim();
+    const razorpaySignature = String(body.razorpay_signature || query.razorpay_signature || '').trim();
+
+    // Handle Razorpay failure/cancellation callback payloads cleanly without leaking internal errors
+    const hasErrorPayload = Boolean(body.error || body['error[code]'] || query['error[code]']);
+    if (hasErrorPayload || !razorpayPaymentId || !razorpayOrderId || !razorpaySignature) {
+      res.redirect(303, `${redirectOrigin}/?payment_failed=cancelled`);
+      return;
+    }
+
+    if (
+      !/^[a-zA-Z0-9_]{6,64}$/.test(razorpayOrderId) ||
+      !/^[a-zA-Z0-9_]{6,64}$/.test(razorpayPaymentId) ||
+      !/^[a-fA-F0-9]{64}$/.test(razorpaySignature)
+    ) {
+      res.redirect(303, `${redirectOrigin}/?payment_failed=invalid_params`);
+      return;
+    }
+
+    const keySecret = cleanSecret(process.env.RAZORPAY_KEY_SECRET);
+    if (!keySecret) {
+      res.redirect(303, `${redirectOrigin}/?payment_failed=server_config`);
+      return;
+    }
+
+    // Verify Razorpay HMAC-SHA256 signature before confirming any order
+    const expectedSignature = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+      .digest('hex');
+
+    if (!safeEqualHex(expectedSignature.toLowerCase(), razorpaySignature.toLowerCase())) {
+      res.redirect(303, `${redirectOrigin}/?payment_failed=verification_failed`);
+      return;
+    }
+
+    // Fetch authoritative Razorpay order notes & ensure payment is captured
+    const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId);
+    const notes = lookup.orderNotes || {};
+    const capturedPayment = lookup.capturedPayment;
+
+    const storeOrderId = (
+      notes.order_doc_id ||
+      notes.order_id ||
+      lookup.orderReceipt ||
+      `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`
+    )
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64) || `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`;
+
+    const isPartialCod =
+      notes.payment_method === 'Partial COD' || notes.payment_mode === 'Partial COD';
+    const paidAmountRupees = capturedPayment?.amount
+      ? Math.round(Number(capturedPayment.amount) / 100)
+      : Number(notes.total) || (isPartialCod ? 150 : 0);
+    const parsedTotal = Number(notes.total) || paidAmountRupees;
+    const parsedSubtotal = Number(notes.subtotal) || parsedTotal;
+    const parsedDiscount = Number(notes.discount) || 0;
+    const parsedShipping = Number(notes.shipping_fee) || 0;
+    const itemsSummary = notes.items_summary || 'Motorcycle Spare Parts';
+    const customerName = notes.customer_name || 'Razorpay Customer';
+    const customerPhone =
+      notes.customer_phone || capturedPayment?.contact || '+91 9548984717';
+
+    // Persist confirmed order to Firestore (compliant with firestore.rules)
+    try {
+      await persistConfirmedOrderToFirestoreRest({
+        orderId: storeOrderId,
+        paymentId: razorpayPaymentId,
+        razorpayOrderId,
+        amountRupees: paidAmountRupees,
+        isPartialCod,
+        customer: {
+          fullName: customerName,
+          phone: customerPhone,
+          email: notes.customer_email || capturedPayment?.email || '',
+          street: notes.customer_address || 'Confirmed via Razorpay Mobile Checkout',
+          city: notes.customer_city || 'India',
+          state: notes.customer_state || 'India',
+          pincode: notes.customer_pincode || '201016',
+        },
+        items: [
+          {
+            partId: 'rzp-callback-item',
+            name: itemsSummary.slice(0, 180),
+            partNumber: razorpayOrderId.slice(0, 40),
+            price: parsedTotal,
+            quantity: 1,
+            imageUrl: '',
+          },
+        ],
+        subtotal: parsedSubtotal,
+        discount: parsedDiscount,
+        shippingFee: parsedShipping,
+        total: parsedTotal,
+        sourceNote: 'Razorpay Mobile Redirect Callback',
+      });
+    } catch (persistErr) {
+      console.error('[RazorpayCallback] Firestore persist notice:', persistErr);
+    }
+
+    // Fire background SMS alert via configured Make.com webhook (if set)
+    const webhookUrl = getValidatedWebhookUrlGlobal();
+    const customerPhoneE164 = normalizeServerPhoneToE164Global(customerPhone);
+    if (webhookUrl && customerPhoneE164) {
+      void dispatchServerOrderSms({
+        webhookUrl,
+        orderNumber: storeOrderId,
+        phone: customerPhoneE164,
+        customerName,
+        orderAmount: String(Math.round(parsedTotal)),
+        itemName: itemsSummary,
+        paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
+        advancePaid: String(isPartialCod ? 150 : Math.round(parsedTotal)),
+        codBalanceDue: String(isPartialCod ? Math.max(0, Math.round(parsedTotal) - 150) : 0),
+      });
+    }
+
+    res.redirect(
+      303,
+      `${redirectOrigin}/?order_confirmed=${encodeURIComponent(storeOrderId)}&payment_id=${encodeURIComponent(razorpayPaymentId)}`
+    );
+  };
+
+  app.post('/api/razorpay/callback', handleRazorpayRedirectCallback);
+  app.get('/api/razorpay/callback', handleRazorpayRedirectCallback);
 
   // --------------------------------------------------------------------------
   // Razorpay Orders API, Recovery & HMAC-SHA256 Payment Verification Routes

@@ -908,7 +908,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     });
 
     try {
-      const rzp = new RazorpayCtor({
+      const isMobileRedirectMode = typeof window !== 'undefined' && window.innerWidth < 768;
+      const currentOrigin =
+        typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+      const isProductionCustomDomain =
+        currentOrigin === 'https://sahajcapitalautomobile.com' ||
+        currentOrigin === 'https://www.sahajcapitalautomobile.com';
+      const callbackUrl = isProductionCustomDomain
+        ? `${API_BASE}/api/razorpay/callback`
+        : `${API_BASE}/api/razorpay/callback?return_origin=${encodeURIComponent(currentOrigin)}`;
+
+      const baseRazorpayOptions: Record<string, unknown> = {
         key: razorpayKeyId,
         amount: amountInPaise,
         currency: razorpayOrderCurrency || 'INR',
@@ -917,7 +927,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         description: isPartialCod
           ? `Partial COD ₹150 Token Advance · ${pendingOrderId}`
           : `Genuine Spare Parts Order · ${pendingOrderId}`,
-        redirect: false,
+        redirect: isMobileRedirectMode,
+        ...(isMobileRedirectMode ? { callback_url: callbackUrl } : {}),
         retry: {
           enabled: true,
           max_count: 4,
@@ -954,7 +965,34 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           },
         },
         theme: { color: '#dc2626' },
-        handler: async (response: RazorpayPaymentSuccessResponse) => {
+        modal: {
+          confirm_close: false,
+          escape: true,
+          handleback: false,
+          backdropclose: false,
+          ondismiss: () => {
+            setIsRazorpayPopupOpen(false);
+            if (paymentHandledRef.current) {
+              setPaymentBusy(false);
+              return;
+            }
+            activeCheckoutSnapshotRef.current = null;
+            clearActiveOrderId();
+            clearPendingRazorpayCheckout();
+            setPaymentBusy(false);
+            setPaymentError(
+              isPartialCod
+                ? '₹150 token advance payment was cancelled. No COD order was placed — please complete the ₹150 token payment or choose Full Prepaid Online.'
+                : 'Payment was cancelled before completion. No order was placed — you can retry or select Partial COD (₹150 advance).'
+            );
+          },
+        },
+      };
+
+      // On mobile (< 768px), omit `handler` so Razorpay performs full-page redirect + POST to `callback_url`
+      // instead of holding the heavy storefront DOM + Razorpay iframe in Android Chrome RAM during UPI app switching.
+      if (!isMobileRedirectMode) {
+        baseRazorpayOptions.handler = async (response: RazorpayPaymentSuccessResponse) => {
           const paymentId = (response?.razorpay_payment_id || '').trim();
           const returnedOrderId = (response?.razorpay_order_id || razorpayOrderId || '').trim();
           const signature = (response?.razorpay_signature || '').trim();
@@ -1025,30 +1063,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 'Your payment succeeded, but your browser experienced a brief sync hiccup. Please save your Payment ID below or tap WhatsApp Support — your order is safe with us.',
             });
           }
-        },
-        modal: {
-          confirm_close: false,
-          escape: true,
-          handleback: false,
-          backdropclose: false,
-          ondismiss: () => {
-            setIsRazorpayPopupOpen(false);
-            if (paymentHandledRef.current) {
-              setPaymentBusy(false);
-              return;
-            }
-            activeCheckoutSnapshotRef.current = null;
-            clearActiveOrderId();
-            clearPendingRazorpayCheckout();
-            setPaymentBusy(false);
-            setPaymentError(
-              isPartialCod
-                ? '₹150 token advance payment was cancelled. No COD order was placed — please complete the ₹150 token payment or choose Full Prepaid Online.'
-                : 'Payment was cancelled before completion. No order was placed — you can retry or select Partial COD (₹150 advance).'
-            );
-          },
-        },
-      });
+        };
+      }
+
+      const rzp = new RazorpayCtor(baseRazorpayOptions);
 
       // NOTE: Do NOT mark paymentHandledRef = true or clear the snapshot on payment.failed,
       // because Razorpay keeps the modal open so the customer can retry UPI/Paytm immediately
