@@ -1,5 +1,6 @@
 import { Order } from '../types';
 import { BUSINESS_DETAILS } from '../data/policiesData';
+import { API_BASE, apiUrl } from './apiBase';
 
 export const DEFAULT_MAKE_WEBHOOK_URL =
   'https://hook.eu1.make.com/igoo943i0yc629xfi7r67rasefgb24o3';
@@ -177,10 +178,23 @@ export function buildOrderWebhookPayload(order: Order): OrderWebhookPayload | nu
   };
 }
 
+function shouldTryBackendNotify(): boolean {
+  if (API_BASE) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  const isStatic =
+    host === 'sahajcapitalautomobile.com' ||
+    host === 'www.sahajcapitalautomobile.com' ||
+    host.endsWith('.sahajcapitalautomobile.com') ||
+    host.endsWith('.github.io') ||
+    host === 'github.io';
+  return !isStatic;
+}
+
 /**
- * Fires an automatic, non-blocking JSON POST request directly to the Make.com SMS webhook
- * strictly once per confirmed order so it works reliably on both dev servers and static
- * GitHub Pages deployments without blocking checkout on failure.
+ * Fires an automatic, non-blocking JSON POST request to `${API_BASE}/api/notify-order`
+ * (with fallback to direct Make.com webhook if backend notify is unconfigured/unreachable),
+ * strictly once per confirmed order so slow networks never block checkout.
  */
 export async function triggerOrderSmsWebhook(order: Order): Promise<void> {
   try {
@@ -197,37 +211,50 @@ export async function triggerOrderSmsWebhook(order: Order): Promise<void> {
     }
     dispatchedOrderNumbers.add(payload.orderNumber);
 
+    const postWithTimeout = async (url: string, timeoutMs: number): Promise<Response> => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        return await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          keepalive: true,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+      } finally {
+        if (timeoutId !== null) clearTimeout(timeoutId);
+      }
+    };
+
+    if (shouldTryBackendNotify()) {
+      try {
+        const backendRes = await postWithTimeout(apiUrl('/api/notify-order'), 6000);
+        if (backendRes.ok) {
+          console.log('[OrderWebhook] Backend /api/notify-order triggered successfully:', payload.orderNumber);
+          return;
+        }
+        console.warn('[OrderWebhook] Backend /api/notify-order returned non-OK, attempting fallback:', {
+          status: backendRes.status,
+          orderNumber: payload.orderNumber,
+        });
+      } catch (backendErr) {
+        console.warn('[OrderWebhook] Backend /api/notify-order unreachable, attempting fallback:', {
+          orderNumber: payload.orderNumber,
+          error: backendErr instanceof Error ? backendErr.message : String(backendErr),
+        });
+      }
+    }
+
     const webhookUrl = MAKE_WEBHOOK_URL;
     if (!webhookUrl) {
       console.warn('[OrderWebhook] Skipped SMS webhook: Make.com webhook URL is not configured.');
       return;
     }
 
-    const WEBHOOK_TIMEOUT_MS = 5000;
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller
-      ? setTimeout(() => {
-          controller.abort();
-        }, WEBHOOK_TIMEOUT_MS)
-      : null;
-
-    let res: Response;
-    try {
-      res = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        keepalive: true,
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-    } finally {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-      }
-    }
-
+    const res = await postWithTimeout(webhookUrl, 5000);
     if (!res.ok) {
       const detail = await res.text().catch(() => res.statusText);
       console.warn('[OrderWebhook] Make.com SMS webhook returned non-OK status:', {
@@ -240,7 +267,7 @@ export async function triggerOrderSmsWebhook(order: Order): Promise<void> {
 
     console.log('[OrderWebhook] Make.com SMS webhook triggered successfully:', payload);
   } catch (error) {
-    console.warn('[OrderWebhook] Make.com SMS webhook failed (non-blocking):', {
+    console.warn('[OrderWebhook] Order notification webhook failed (non-blocking):', {
       orderNumber: order?.id,
       error: error instanceof Error ? error.message : String(error),
     });

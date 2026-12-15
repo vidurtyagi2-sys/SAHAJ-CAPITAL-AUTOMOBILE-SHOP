@@ -5,6 +5,7 @@ import {
   DelhiveryTrackResult,
   DelhiveryTrackScan,
 } from './delhiveryApi';
+import { API_BASE, apiUrl } from './apiBase';
 
 export interface FshipClientOptions {
   env?: FshipEnvironment;
@@ -72,6 +73,7 @@ export interface FshipActionResult {
 }
 
 const isKnownStaticHost = (): boolean => {
+  if (API_BASE) return false;
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
   return (
@@ -164,7 +166,7 @@ export async function checkFshipPincodeServiceability(
   }
 
   try {
-    const res = await fetch('/api/fship/pincode', {
+    const res = await fetch(apiUrl('/api/fship/pincode'), {
       method: 'POST',
       headers: buildFshipHeaders(undefined, options.clientKey),
       body: JSON.stringify({
@@ -235,7 +237,7 @@ export async function calculateFshipRates(
   }
 
   try {
-    const res = await fetch('/api/fship/rates', {
+    const res = await fetch(apiUrl('/api/fship/rates'), {
       method: 'POST',
       headers: buildFshipHeaders(undefined, options.clientKey),
       body: JSON.stringify({
@@ -303,7 +305,7 @@ export async function createFshipForwardOrder(
   }
 
   try {
-    const res = await fetch('/api/fship/create-order', {
+    const res = await fetch(apiUrl('/api/fship/create-order'), {
       method: 'POST',
       headers: buildFshipHeaders(adminToken, options.clientKey),
       body: JSON.stringify({
@@ -360,7 +362,7 @@ export async function registerFshipPickup(
   }
 
   try {
-    const res = await fetch('/api/fship/register-pickup', {
+    const res = await fetch(apiUrl('/api/fship/register-pickup'), {
       method: 'POST',
       headers: buildFshipHeaders(adminToken, options.clientKey),
       body: JSON.stringify({
@@ -413,7 +415,7 @@ export async function trackFshipShipment(
   }
 
   try {
-    const res = await fetch('/api/fship/track', {
+    const res = await fetch(apiUrl('/api/fship/track'), {
       method: 'POST',
       headers: buildFshipHeaders(undefined, options.clientKey),
       body: JSON.stringify({
@@ -464,7 +466,7 @@ export async function cancelFshipOrder(
   }
 
   try {
-    const res = await fetch('/api/fship/cancel', {
+    const res = await fetch(apiUrl('/api/fship/cancel'), {
       method: 'POST',
       headers: buildFshipHeaders(adminToken, options.clientKey),
       body: JSON.stringify({

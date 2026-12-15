@@ -9,6 +9,7 @@ import {
   normalizePhoneToE164,
   formatPhoneForCheckoutInput,
 } from '../utils/orderWebhook';
+import { API_BASE } from '../utils/apiBase';
 import { AlertTriangle, CheckCircle2, Copy, X } from 'lucide-react';
 import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
 import { CheckoutAddressStep, LocalPincodeCheckResult } from './checkout/CheckoutAddressStep';
@@ -142,6 +143,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     resolveEnabledMethod(preferredPaymentType)
   );
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isRazorpayPopupOpen, setIsRazorpayPopupOpen] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const paymentHandledRef = useRef(false);
   const razorpayActiveRef = useRef(false);
@@ -170,6 +172,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       clearBeforeUnloadHandlers();
       setRazorpayCheckoutPaused(true);
     } else {
+      setIsRazorpayPopupOpen(false);
       unlockMobileScrollAfterRazorpay();
     }
     onRazorpayActiveChange?.(active);
@@ -675,6 +678,121 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     });
   };
 
+  const createBackendRazorpayOrder = async (params: {
+    amountInPaise: number;
+    receipt: string;
+    notes: Record<string, string>;
+  }): Promise<{ ok: true; id: string; amount: number; currency: string } | { ok: false; error: string }> => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 15000) : null;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/razorpay/create-order`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          amount: params.amountInPaise,
+          currency: 'INR',
+          receipt: params.receipt,
+          notes: params.notes,
+        }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('application/json')) {
+        return {
+          ok: false,
+          error:
+            'Payment server is unreachable. Please verify VITE_API_URL or contact support at 95489 84717.',
+        };
+      }
+
+      const data = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        amount?: number;
+        currency?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data?.id) {
+        return {
+          ok: false,
+          error: data?.error || `Could not initialize Razorpay order (HTTP ${res.status}). Please retry.`,
+        };
+      }
+
+      return {
+        ok: true,
+        id: data.id,
+        amount: typeof data.amount === 'number' ? data.amount : params.amountInPaise,
+        currency: data.currency || 'INR',
+      };
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      return {
+        ok: false,
+        error: isAbort
+          ? 'Payment server took too long to respond (waking up). Please tap Pay again in a few seconds.'
+          : 'Could not connect to the payment server. Please check your internet connection and retry.',
+      };
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
+  };
+
+  const verifyBackendRazorpayPayment = async (params: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  }): Promise<{ verified: boolean; networkError?: boolean; error?: string }> => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 15000) : null;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/razorpay/verify-payment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(params),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('application/json')) {
+        return {
+          verified: false,
+          networkError: true,
+          error: 'Payment verification server returned an unexpected response.',
+        };
+      }
+
+      const data = (await res.json().catch(() => ({}))) as { verified?: boolean; error?: string };
+      if (res.ok && data?.verified === true) {
+        return { verified: true };
+      }
+
+      return {
+        verified: false,
+        networkError: res.status >= 500,
+        error: data?.error || 'Payment signature could not be verified.',
+      };
+    } catch {
+      return {
+        verified: false,
+        networkError: true,
+        error: 'Unable to reach payment verification server.',
+      };
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
+  };
+
   const launchRazorpayCheckout = (
     RazorpayCtor: NonNullable<RazorpayWindow['Razorpay']>,
     params: {
@@ -683,6 +801,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       payableNowInRupees: number;
       contactNumber: string;
       pendingOrderId: string;
+      razorpayOrderId: string;
+      razorpayOrderCurrency: string;
       normalizedCustomerSnapshot: ShippingAddress;
       cartSnapshot: typeof cart;
       appliedDiscountSnapshot: number;
@@ -696,6 +816,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       payableNowInRupees,
       contactNumber,
       pendingOrderId,
+      razorpayOrderId,
+      razorpayOrderCurrency,
       normalizedCustomerSnapshot,
       cartSnapshot,
       appliedDiscountSnapshot,
@@ -731,7 +853,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const rzp = new RazorpayCtor({
         key: razorpayKeyId,
         amount: amountInPaise,
-        currency: 'INR',
+        currency: razorpayOrderCurrency || 'INR',
+        order_id: razorpayOrderId,
         name: 'SAHAJ CAPITAL AUTOMOBILE',
         description: isPartialCod
           ? `Partial COD ₹150 Token Advance · ${pendingOrderId}`
@@ -779,18 +902,47 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         theme: { color: '#dc2626' },
         handler: async (response: RazorpayPaymentSuccessResponse) => {
           const paymentId = (response?.razorpay_payment_id || '').trim();
+          const returnedOrderId = (response?.razorpay_order_id || razorpayOrderId || '').trim();
+          const signature = (response?.razorpay_signature || '').trim();
           const snap = activeCheckoutSnapshotRef.current;
           const finalOrderId = snap?.orderId || pendingOrderId;
           try {
+            setIsRazorpayPopupOpen(false);
             unlockMobileScrollAfterRazorpay();
             if (paymentHandledRef.current) return;
-            if (!paymentId) {
+            if (!paymentId || !returnedOrderId || !signature) {
               setPaymentBusy(false);
               setPaymentError(
-                'Payment verification failed because no Razorpay payment ID was returned. Please try again.'
+                'Payment verification failed because Razorpay did not return complete verification details. Please try again.'
               );
               return;
             }
+
+            // Verify Razorpay HMAC-SHA256 signature on backend BEFORE saving confirmed order & firing /api/notify-order
+            const verification = await verifyBackendRazorpayPayment({
+              razorpay_order_id: returnedOrderId,
+              razorpay_payment_id: paymentId,
+              razorpay_signature: signature,
+            });
+
+            if (!verification.verified) {
+              setPaymentBusy(false);
+              if (verification.networkError) {
+                setPaymentFallbackAlert({
+                  paymentId,
+                  orderId: finalOrderId,
+                  message:
+                    'Your payment was captured by Razorpay, but our verification server had a brief network hiccup. Please save your Payment ID below or tap WhatsApp Support — your payment is safe.',
+                });
+              } else {
+                setPaymentError(
+                  verification.error ||
+                    'Payment signature verification failed. Please contact support with your Payment ID if money was deducted.'
+                );
+              }
+              return;
+            }
+
             paymentHandledRef.current = true;
             const finalMethod = snap?.method || resolvedMethod;
             const finalIsPartial = snap ? snap.isPartialCod : isPartialCod;
@@ -809,6 +961,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             });
           } catch (err) {
             console.error('[RazorpayHandler] Error finalizing order:', err);
+            setIsRazorpayPopupOpen(false);
             unlockMobileScrollAfterRazorpay();
             setPaymentBusy(false);
             setPaymentFallbackAlert({
@@ -825,6 +978,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           handleback: false,
           backdropclose: false,
           ondismiss: () => {
+            setIsRazorpayPopupOpen(false);
             if (paymentHandledRef.current) {
               setPaymentBusy(false);
               return;
@@ -857,8 +1011,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       // Immediately clear any active beforeunload handler right before calling rzp.open()
       clearBeforeUnloadHandlers();
+      setIsRazorpayPopupOpen(true);
       rzp.open();
     } catch {
+      setIsRazorpayPopupOpen(false);
       activeCheckoutSnapshotRef.current = null;
       clearActiveOrderId();
       clearPendingRazorpayCheckout();
@@ -908,30 +1064,48 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       : 'Online (Razorpay)';
 
     // Step A (Pre-Save Draft Order): Save sanitized 'Pending Payment' document to Firestore
-    // and persist `sca_active_order_id` in safeStorage BEFORE opening Razorpay.
-    // Capped at 2.2s so slow mobile networks never block Razorpay from opening.
-    try {
-      await Promise.race([
-        createDraftOrderRef.current({
-          orderId: pendingOrderId,
-          customer: normalizedCustomerSnapshot,
-          paymentMethod: resolvedMethod,
-          shippingFeeOverride: shippingFeeSnapshot,
-          discountOverride: appliedDiscountSnapshot,
-          cartOverride: cartSnapshot,
-        }),
-        new Promise((resolve) => window.setTimeout(resolve, 2200)),
-      ]);
-    } catch (draftErr) {
+    // and create a server-side Razorpay Order (payment_capture: 1) in parallel BEFORE opening Razorpay.
+    const draftPromise = Promise.race([
+      createDraftOrderRef.current({
+        orderId: pendingOrderId,
+        customer: normalizedCustomerSnapshot,
+        paymentMethod: resolvedMethod,
+        shippingFeeOverride: shippingFeeSnapshot,
+        discountOverride: appliedDiscountSnapshot,
+        cartOverride: cartSnapshot,
+      }),
+      new Promise((resolve) => window.setTimeout(resolve, 2200)),
+    ]).catch((draftErr) => {
       console.warn('[Checkout] Draft pre-save notice (continuing to Razorpay):', draftErr);
+    });
+
+    const razorpayOrderPromise = createBackendRazorpayOrder({
+      amountInPaise,
+      receipt: pendingOrderId.slice(0, 40),
+      notes: {
+        order_id: pendingOrderId,
+        order_doc_id: pendingOrderId,
+        customer_phone: contactNumber,
+      },
+    });
+
+    const [, razorpayOrderRes] = await Promise.all([draftPromise, razorpayOrderPromise]);
+
+    if (!razorpayOrderRes.ok) {
+      clearActiveOrderId();
+      setPaymentBusy(false);
+      setPaymentError(razorpayOrderRes.error);
+      return;
     }
 
     const launchParams = {
       isPartialCod,
-      amountInPaise,
+      amountInPaise: razorpayOrderRes.amount,
       payableNowInRupees,
       contactNumber,
       pendingOrderId,
+      razorpayOrderId: razorpayOrderRes.id,
+      razorpayOrderCurrency: razorpayOrderRes.currency,
       normalizedCustomerSnapshot,
       cartSnapshot,
       appliedDiscountSnapshot,
@@ -958,7 +1132,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     launchRazorpayCheckout(RazorpayCtor, launchParams);
   };
 
-  const isRazorpayOverlayActive = isProcessing && step === 'payment';
+  const isRazorpayOverlayActive = isRazorpayPopupOpen && step === 'payment';
 
   return (
     <div

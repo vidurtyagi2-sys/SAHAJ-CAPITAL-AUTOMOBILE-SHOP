@@ -1,15 +1,23 @@
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+const ALLOWED_CORS_ORIGINS = new Set([
+  'https://sahajcapitalautomobile.com',
+  'https://www.sahajcapitalautomobile.com',
+  'http://localhost:5173',
+]);
+
+const RAZORPAY_ORDERS_API_URL = 'https://api.razorpay.com/v1/orders';
 
 // Allowlisted Courier API hosts only (prevents SSRF)
 const FSHIP_HOSTS = {
@@ -215,7 +223,174 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+
+  // Strict allowlisted CORS middleware for split frontend (GitHub Pages) + backend (Render) hosting
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-fship-signature');
+      res.setHeader('Access-Control-Max-Age', '86400');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
+    next();
+  });
+
   app.use(express.json({ limit: '1mb' }));
+
+  // --------------------------------------------------------------------------
+  // Razorpay Orders API & HMAC-SHA256 Payment Verification Routes
+  // --------------------------------------------------------------------------
+  const razorpayOrderRateLimit = new Map<string, { count: number; resetAt: number }>();
+
+  app.post('/api/razorpay/create-order', async (req: Request, res: Response) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const bucket = razorpayOrderRateLimit.get(ip);
+    if (!bucket || bucket.resetAt < now) {
+      razorpayOrderRateLimit.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    } else if (bucket.count >= 30) {
+      res.status(429).json({ error: 'Too many order requests. Please wait a moment and try again.' });
+      return;
+    } else {
+      bucket.count += 1;
+    }
+
+    const keyId = cleanSecret(process.env.RAZORPAY_KEY_ID);
+    const keySecret = cleanSecret(process.env.RAZORPAY_KEY_SECRET);
+    if (!keyId || !keySecret) {
+      res.status(503).json({
+        configured: false,
+        error: 'Razorpay server credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.',
+      });
+      return;
+    }
+
+    const rawAmount = Number(req.body?.amount);
+    if (!Number.isFinite(rawAmount) || !Number.isInteger(rawAmount) || rawAmount < 100 || rawAmount > 50000000) {
+      res.status(400).json({
+        error: 'Valid integer amount in paise (between 100 and 50000000) is required.',
+      });
+      return;
+    }
+
+    const rawReceipt = typeof req.body?.receipt === 'string' ? req.body.receipt.trim() : '';
+    const sanitizedReceipt = rawReceipt.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || `rcpt_${Date.now()}`;
+
+    const sanitizedNotes: Record<string, string> = {};
+    if (req.body?.notes && typeof req.body.notes === 'object' && !Array.isArray(req.body.notes)) {
+      const entries = Object.entries(req.body.notes as Record<string, unknown>).slice(0, 10);
+      for (const [k, v] of entries) {
+        const cleanKey = String(k).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+        const cleanVal = String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200);
+        if (cleanKey && cleanVal) {
+          sanitizedNotes[cleanKey] = cleanVal;
+        }
+      }
+    }
+
+    const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    try {
+      const upstream = await fetch(RAZORPAY_ORDERS_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: authHeader,
+        },
+        body: JSON.stringify({
+          amount: rawAmount,
+          currency: 'INR',
+          receipt: sanitizedReceipt,
+          payment_capture: 1,
+          ...(Object.keys(sanitizedNotes).length > 0 ? { notes: sanitizedNotes } : {}),
+        }),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+
+      const data = (await upstream.json().catch(() => ({}))) as {
+        id?: string;
+        amount?: number;
+        currency?: string;
+        error?: { description?: string; reason?: string };
+      };
+
+      if (!upstream.ok || !data?.id) {
+        const errMsg = data?.error?.description || `Razorpay order creation failed (HTTP ${upstream.status}).`;
+        res.status(upstream.status === 401 ? 502 : 400).json({ error: errMsg });
+        return;
+      }
+
+      res.json({
+        id: data.id,
+        amount: typeof data.amount === 'number' ? data.amount : rawAmount,
+        currency: data.currency || 'INR',
+      });
+    } catch (err) {
+      console.error('Razorpay create-order error:', err);
+      res.status(502).json({ error: 'Unable to reach Razorpay Orders API right now.' });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/razorpay/verify-payment', (req: Request, res: Response) => {
+    const keySecret = cleanSecret(process.env.RAZORPAY_KEY_SECRET);
+    if (!keySecret) {
+      res.status(503).json({
+        verified: false,
+        configured: false,
+        error: 'RAZORPAY_KEY_SECRET is not configured on the server.',
+      });
+      return;
+    }
+
+    const razorpayOrderId =
+      typeof req.body?.razorpay_order_id === 'string' ? req.body.razorpay_order_id.trim() : '';
+    const razorpayPaymentId =
+      typeof req.body?.razorpay_payment_id === 'string' ? req.body.razorpay_payment_id.trim() : '';
+    const razorpaySignature =
+      typeof req.body?.razorpay_signature === 'string' ? req.body.razorpay_signature.trim() : '';
+
+    if (
+      !/^[a-zA-Z0-9_]{6,64}$/.test(razorpayOrderId) ||
+      !/^[a-zA-Z0-9_]{6,64}$/.test(razorpayPaymentId) ||
+      !/^[a-fA-F0-9]{64}$/.test(razorpaySignature)
+    ) {
+      res.status(400).json({
+        verified: false,
+        error: 'Valid razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.',
+      });
+      return;
+    }
+
+    const expectedSignature = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+      .digest('hex');
+
+    if (!safeEqualHex(expectedSignature.toLowerCase(), razorpaySignature.toLowerCase())) {
+      res.status(400).json({
+        verified: false,
+        error: 'Payment signature verification failed.',
+      });
+      return;
+    }
+
+    res.json({ verified: true });
+  });
 
   // --------------------------------------------------------------------------
   // Admin Auth Routes (for authorizing live courier shipment creation)
@@ -1515,9 +1690,27 @@ async function startServer() {
         ? req.body.rtoAddress.trim().slice(0, 400)
         : `${defaultWarehouseAddress}, Pincode: 201016`;
 
+    const paymentMode =
+      typeof req.body?.paymentMode === 'string' && req.body.paymentMode.trim()
+        ? req.body.paymentMode.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 60)
+        : '';
+    const advancePaid =
+      typeof req.body?.advancePaid === 'string' || typeof req.body?.advancePaid === 'number'
+        ? String(req.body.advancePaid).trim().slice(0, 20)
+        : '';
+    const codBalanceDue =
+      typeof req.body?.codBalanceDue === 'string' || typeof req.body?.codBalanceDue === 'number'
+        ? String(req.body.codBalanceDue).trim().slice(0, 20)
+        : '';
+    const refundDueIfAny =
+      typeof req.body?.refundDueIfAny === 'string' || typeof req.body?.refundDueIfAny === 'number'
+        ? String(req.body.refundDueIfAny).trim().slice(0, 20)
+        : '';
+
     // JSON payload for Make.com / Traccar SMS webhook with labeled store addresses
     const payload = {
       phone,
+      customerPhone: phone,
       customerName,
       orderNumber,
       orderAmount,
@@ -1527,6 +1720,10 @@ async function startServer() {
       rtoAddress,
       pickupPincode: '201016',
       storePhone: '+91 95489 84717',
+      ...(paymentMode ? { paymentMode } : {}),
+      ...(advancePaid ? { advancePaid } : {}),
+      ...(codBalanceDue ? { codBalanceDue } : {}),
+      ...(refundDueIfAny ? { refundDueIfAny } : {}),
     };
 
     const controller = new AbortController();
@@ -1563,9 +1760,10 @@ async function startServer() {
   app.post('/api/order-webhook', handleOrderNotifyWebhook);
 
   // --------------------------------------------------------------------------
-  // Frontend Mounting (Vite middleware in dev, dist static in production)
+  // Frontend Mounting (Vite middleware in dev, dist static or API health in production)
   // --------------------------------------------------------------------------
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
@@ -1573,10 +1771,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    if (fs.existsSync(indexHtmlPath)) {
+      app.use(express.static(distPath));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(indexHtmlPath);
+      });
+    } else {
+      app.get('/', (_req: Request, res: Response) => {
+        res.json({ status: 'ok', service: 'Sahaj Capital Automobile API' });
+      });
+    }
   }
 
   app.listen(PORT, '0.0.0.0', () => {

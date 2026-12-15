@@ -1,4 +1,5 @@
 import { estimateDeliveryByPincode } from './shippingEstimator';
+import { API_BASE, apiUrl } from './apiBase';
 
 export interface DelhiveryStatus {
   configured: boolean;
@@ -82,6 +83,7 @@ let cachedBackendUnavailable = false;
  */
 export function isStaticHostingEnvironment(): boolean {
   if (cachedBackendUnavailable) return true;
+  if (API_BASE) return false;
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
   return (
@@ -102,7 +104,7 @@ async function safeApiFetch<T = Record<string, unknown>>(
   }
 
   try {
-    const res = await fetch(url, init);
+    const res = await fetch(apiUrl(url), init);
     const contentType = res.headers.get('content-type') || '';
     const isJson = contentType.toLowerCase().includes('application/json');
 
