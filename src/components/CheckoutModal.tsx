@@ -286,13 +286,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       return;
     }
 
-    // If opened to display a recovered post-UPI-redirect order, go straight to Order Placed Successfully screen
-    if (recoveredOrder) {
+    // Once an order is confirmed or recovered, lock the modal on the payment confirmation slip
+    // regardless of empty cart or auth/store re-renders until the user explicitly closes it.
+    if (recoveredOrder || createdOrder) {
       wasOpenRef.current = true;
       setPaymentBusy(false);
       setPaymentError(null);
       setPaymentFallbackAlert(null);
-      setCreatedOrder(recoveredOrder);
+      if (recoveredOrder && createdOrder?.id !== recoveredOrder.id) {
+        setCreatedOrder(recoveredOrder);
+      }
       setStep('success');
       return;
     }
@@ -562,6 +565,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     resumedDraftOrderIdRef.current = null;
     setPaymentBusy(false);
     setPaymentFallbackAlert(null);
+    setCreatedOrder(null);
+    setStep('details');
     if (recoveredOrder) {
       onClearRecoveredOrder?.();
     }
@@ -1300,7 +1305,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     launchRazorpayCheckout(RazorpayCtor, launchParams);
   };
 
-  const isRazorpayOverlayActive = isRazorpayPopupOpen && step === 'payment';
+  const activeConfirmedOrder = createdOrder || recoveredOrder;
+  const effectiveStep: 'auth' | 'details' | 'payment' | 'success' = activeConfirmedOrder
+    ? 'success'
+    : step;
+  const isRazorpayOverlayActive = isRazorpayPopupOpen && effectiveStep === 'payment';
 
   return (
     <div
@@ -1317,16 +1326,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             <BrandLogo size="sm" />
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 leading-tight truncate">
-                {step === 'auth' && 'Customer Login for Booking'}
-                {step === 'details' && 'Step 1: Shipping & Delivery Details'}
-                {step === 'payment' && 'Step 2: Payment & Booking Confirmation'}
-                {step === 'success' && 'Order Placed Successfully'}
+                {effectiveStep === 'auth' && 'Customer Login for Booking'}
+                {effectiveStep === 'details' && 'Step 1: Shipping & Delivery Details'}
+                {effectiveStep === 'payment' && 'Step 2: Payment & Booking Confirmation'}
+                {effectiveStep === 'success' && 'Payment Successful · Order Confirmed'}
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 truncate">
-                {step === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}
-                {step === 'details' && 'Confirm your shipping address in Ghaziabad or across India'}
-                {step === 'payment' && 'Full Prepaid Online (Recommended) or Partial COD (₹150 Token Advance)'}
-                {step === 'success' && `Order ID: ${createdOrder?.id} · Track anytime in your account`}
+                {effectiveStep === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}
+                {effectiveStep === 'details' && 'Confirm your shipping address in Ghaziabad or across India'}
+                {effectiveStep === 'payment' && 'Full Prepaid Online (Recommended) or Partial COD (₹150 Token Advance)'}
+                {effectiveStep === 'success' && `Order ID: ${activeConfirmedOrder?.id} · Track anytime in your account`}
               </p>
             </div>
           </div>
@@ -1407,7 +1416,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           )}
 
           {/* STEP 0: CUSTOMER LOGIN / GUEST MOBILE CHECKOUT */}
-          {step === 'auth' && (
+          {effectiveStep === 'auth' && (
             <CheckoutAuthStep
               onGoogleLogin={signInFirebaseWithGoogle}
               onGuestMobileLogin={handleCheckoutGuestMobileLogin}
@@ -1419,7 +1428,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           )}
 
           {/* STEP 1: SHIPPING ADDRESS & PINCODE ESTIMATOR */}
-          {step === 'details' && (
+          {effectiveStep === 'details' && (
             <CheckoutAddressStep
               currentUser={currentUser}
               cart={effectiveCart}
@@ -1452,7 +1461,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           )}
 
           {/* STEP 2: PAYMENT METHOD & CONFIRMATION */}
-          {step === 'payment' && (
+          {effectiveStep === 'payment' && (
             <CheckoutPaymentStep
               customer={customer}
               paymentMethod={paymentMethod}
@@ -1476,9 +1485,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           )}
 
           {/* STEP 3: ORDER SUCCESS SCREEN */}
-          {step === 'success' && createdOrder && (
+          {effectiveStep === 'success' && activeConfirmedOrder && (
             <CheckoutSuccessView
-              order={createdOrder}
+              order={activeConfirmedOrder}
               settings={settings}
               onClose={handleCloseModal}
               onOpenCustomerPortal={onOpenCustomerPortal}

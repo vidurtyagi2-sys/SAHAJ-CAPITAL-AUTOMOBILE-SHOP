@@ -149,8 +149,14 @@ export function policyTabToPath(tab: PolicyTab): string {
 
 export function pushCleanPath(pathname: string): void {
   if (typeof window === 'undefined' || !window.history?.pushState) return;
-  // Never disturb Razorpay payment callback query params
-  if (window.location.search.includes('razorpay_payment_id')) return;
+  // Never disturb Razorpay payment callback or order confirmation query params
+  if (
+    window.location.search.includes('razorpay_payment_id') ||
+    window.location.search.includes('order_confirmed') ||
+    window.location.search.includes('payment_failed')
+  ) {
+    return;
+  }
   const target = pathname.startsWith('/') ? pathname : `/${pathname}`;
   const current = window.location.pathname.replace(/\/+$/, '') || '/';
   const normalizedTarget = target.replace(/\/+$/, '') || '/';

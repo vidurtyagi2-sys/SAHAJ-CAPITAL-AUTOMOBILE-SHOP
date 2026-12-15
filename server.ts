@@ -1636,24 +1636,42 @@ async function startServer() {
         ? `&#8377;${escapeHtml(Math.round(displayTotal).toLocaleString('en-IN'))}`
         : 'Paid';
 
+    const displayCustomer = confirmedOrder?.customer || pendingOrderSnapshot?.customer || null;
+    const customerNameLine = displayCustomer
+      ? [displayCustomer.fullName, displayCustomer.phone].filter(Boolean).join(' · ')
+      : '';
+    const customerAddressLine = displayCustomer
+      ? [
+          displayCustomer.street,
+          [displayCustomer.city, displayCustomer.state].filter(Boolean).join(', '),
+          displayCustomer.pincode ? `PIN ${displayCustomer.pincode}` : '',
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : '';
+    const deliveryMetaHtml =
+      customerNameLine || customerAddressLine
+        ? `${customerNameLine ? `<div class="meta-row"><span class="label">Customer</span><span class="val">${escapeHtml(customerNameLine)}</span></div>` : ''}${customerAddressLine ? `<div class="meta-row"><span class="label">Delivery</span><span class="val">${escapeHtml(customerAddressLine)}</span></div>` : ''}`
+        : '';
+
     const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Payment Successful - Sahaj Capital Automobile</title>
+<title>Payment Successful · Order Confirmed - Sahaj Capital Automobile</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#f4f6f8;color:#111827;min-height:100vh;display:flex;align-items:center;justify-content:center}
 .card{width:100%;max-width:460px;background:#ffffff;border-radius:16px;border:1px solid #e5e7eb;padding:24px 20px}
 .icon{width:56px;height:56px;border-radius:9999px;background:#dcfce7;color:#15803d;display:flex;align-items:center;justify-content:center;margin:0 auto 14px;font-size:28px;font-weight:700}
-h1{margin:0 0 6px;text-align:center;font-size:22px;color:#111827}
+h1{margin:0 0 6px;text-align:center;font-size:21px;color:#111827}
 .sub{margin:0 0 18px;text-align:center;font-size:14px;color:#4b5563}
 .meta{background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px}
 .meta-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0}
 .meta-row+.meta-row{border-top:1px solid #e5e7eb}
 .label{color:#6b7280;flex-shrink:0}
-.val{color:#111827;font-weight:600;text-align:right;word-break:break-all}
+.val{color:#111827;font-weight:600;text-align:right;word-break:break-word}
 .section-title{margin:0 0 8px;font-size:13px;font-weight:700;color:#374151;text-transform:uppercase;letter-spacing:.03em}
 .items{list-style:none;margin:0 0 14px;padding:0;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden}
 .item-row{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;font-size:13px;background:#fff}
@@ -1668,16 +1686,17 @@ h1{margin:0 0 6px;text-align:center;font-size:22px;color:#111827}
 <body>
 <main class="card">
 <div class="icon" aria-hidden="true">&#10003;</div>
-<h1>Payment Successful</h1>
+<h1>Payment Successful &middot; Order Confirmed</h1>
 <p class="sub">Thank you for shopping with Sahaj Capital Automobile. Your order has been confirmed.</p>
 <div class="meta">
 <div class="meta-row"><span class="label">Order ID</span><span class="val">${escapeHtml(displayOrderId)}</span></div>
 <div class="meta-row"><span class="label">Payment ID</span><span class="val">${escapeHtml(razorpayPaymentId)}</span></div>
 <div class="meta-row"><span class="label">Payment Mode</span><span class="val">${escapeHtml(displayPaymentMethod)}</span></div>
+${deliveryMetaHtml}
 </div>
 <p class="section-title">Order Summary</p>
 <ul class="items">${itemsListHtml}</ul>
-<div class="total-row"><span>Total Amount</span><span>${totalDisplayHtml}</span></div>
+<div class="total-row"><span>Total Paid / Order Total</span><span>${totalDisplayHtml}</span></div>
 <a class="btn" href="${escapeHtml(receiptUrl)}">View Full Receipt &amp; Back to Store</a>
 <p class="note">SMS &amp; email confirmation will arrive shortly.</p>
 </main>

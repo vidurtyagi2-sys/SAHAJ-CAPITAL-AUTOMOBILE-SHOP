@@ -125,7 +125,10 @@ function StorefrontApp() {
   );
   const isApplyingPopStateRef = useRef(false);
   const inFlightRecoveryOrderIdRef = useRef<string | null>(null);
+  const inFlightConfirmedOrderIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
+  const recoveredOrderRef = useRef<Order | null>(recoveredOrder);
+  recoveredOrderRef.current = recoveredOrder;
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
@@ -194,6 +197,21 @@ function StorefrontApp() {
     };
   }, []);
 
+  // Clean up URL query params ONLY AFTER recoveredOrder & isCheckoutOpen have been committed to React state
+  useEffect(() => {
+    if (isCheckoutOpen && recoveredOrder) {
+      if (extractOrderConfirmedFromUrl() || extractRazorpayPaymentIdFromUrl()) {
+        stripRazorpayParamsFromUrl();
+      }
+    }
+  }, [isCheckoutOpen, recoveredOrder]);
+
+  useEffect(() => {
+    if (paymentFailedNotice && extractPaymentFailedFromUrl()) {
+      stripRazorpayParamsFromUrl();
+    }
+  }, [paymentFailedNotice]);
+
   // Step C: Mobile Tab Reload Recovery & Post-Redirect Payment Reconciliation
   useEffect(() => {
     let cancelled = false;
@@ -204,20 +222,26 @@ function StorefrontApp() {
         setRazorpayCheckoutPaused(false);
       }
 
+      // Never interfere with an already-open Payment Confirmation Slip
+      if (isCheckoutOpenRef.current && recoveredOrderRef.current) {
+        return;
+      }
+
       const urlConfirmedOrder = extractOrderConfirmedFromUrl();
       const urlPaymentFailed = extractPaymentFailedFromUrl();
       const urlPaymentId = extractRazorpayPaymentIdFromUrl();
       const pending = loadPendingRazorpayCheckout();
       const activeOrderId = getActiveOrderId();
 
-      if (urlConfirmedOrder || urlPaymentFailed || urlPaymentId) {
-        stripRazorpayParamsFromUrl();
-      }
-
       // 0. Razorpay Mobile Hosted Redirect Callback Return (`?order_confirmed=<order_id>&payment_id=<razorpay_payment_id>`)
       if (urlConfirmedOrder?.orderId) {
         const confirmedId = urlConfirmedOrder.orderId;
+        if (inFlightConfirmedOrderIdRef.current === confirmedId) {
+          return;
+        }
+        inFlightConfirmedOrderIdRef.current = confirmedId;
         const returnedPaymentId = urlConfirmedOrder.paymentId || '';
+        try {
 
         let serverOrder: Order | null = null;
         let serverNotifications: { smsSent?: boolean; emailSent?: boolean } = {};
@@ -261,12 +285,18 @@ function StorefrontApp() {
           returnedPaymentId,
           confirmedId
         );
-        const fetchedFromDb =
-          serverOrder ||
-          existingLocal ||
-          (await fetchOrderByIdRef.current(confirmedId)) ||
-          (await fetchOrderByIdRef.current(`${confirmedId}-RZP`)) ||
-          getActiveOrderSnapshot();
+        let fetchedFromDb: Order | null = serverOrder || existingLocal;
+        if (!fetchedFromDb) {
+          try {
+            fetchedFromDb =
+              (await fetchOrderByIdRef.current(confirmedId)) ||
+              (await fetchOrderByIdRef.current(`${confirmedId}-RZP`)) ||
+              getActiveOrderSnapshot();
+          } catch (dbFetchErr) {
+            console.warn('[OrderConfirmed] Firestore order lookup fallback:', dbFetchErr);
+            fetchedFromDb = getActiveOrderSnapshot();
+          }
+        }
 
         let finalConfirmedOrder: Order | null = fetchedFromDb;
 
@@ -293,17 +323,21 @@ function StorefrontApp() {
               finalConfirmedOrder?.razorpay_payment_id ||
               `RZP-${confirmedId}`;
             const isPartial = pending.paymentMethod === 'Partial COD';
-            const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
-              orderId: confirmedId,
-              razorpayPaymentId: resolvedPid,
-              customer: pending.customer,
-              paymentMethod: pending.paymentMethod,
-              shippingFeeOverride: pending.shippingFee,
-              discountOverride: pending.discount,
-              cartOverride: pending.cart,
-              transactionRef: isPartial ? `RZP-ADV: ${resolvedPid}` : `RZP: ${resolvedPid}`,
-            });
-            finalConfirmedOrder = savedOrder;
+            try {
+              const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
+                orderId: confirmedId,
+                razorpayPaymentId: resolvedPid,
+                customer: pending.customer,
+                paymentMethod: pending.paymentMethod,
+                shippingFeeOverride: pending.shippingFee,
+                discountOverride: pending.discount,
+                cartOverride: pending.cart,
+                transactionRef: isPartial ? `RZP-ADV: ${resolvedPid}` : `RZP: ${resolvedPid}`,
+              });
+              finalConfirmedOrder = savedOrder;
+            } catch (confirmErr) {
+              console.warn('[OrderConfirmed] Local/Firestore draft confirmation fallback:', confirmErr);
+            }
           }
         }
 
@@ -376,6 +410,11 @@ function StorefrontApp() {
           setRecoveredOrder(finalConfirmedOrder);
           setIsCheckoutOpen(true);
         }
+        } finally {
+          if (inFlightConfirmedOrderIdRef.current === confirmedId) {
+            inFlightConfirmedOrderIdRef.current = null;
+          }
+        }
         return;
       }
 
@@ -408,7 +447,7 @@ function StorefrontApp() {
         if (alreadySaved) {
           clearActiveOrderId();
           clearPendingRazorpayCheckout();
-          if (!cancelled) {
+          if (isMountedRef.current) {
             setActiveRecoveryBannerOrder(null);
             setIsRazorpayActive(false);
             setRazorpayCheckoutPaused(false);
@@ -420,22 +459,26 @@ function StorefrontApp() {
 
         if (pending && pending.cart.length > 0) {
           const isPartial = pending.paymentMethod === 'Partial COD';
-          const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
-            orderId: activeOrderId || pending.pendingOrderId || pending.orderId,
-            razorpayPaymentId: capturedPaymentId,
-            customer: pending.customer,
-            paymentMethod: pending.paymentMethod,
-            shippingFeeOverride: pending.shippingFee,
-            discountOverride: pending.discount,
-            cartOverride: pending.cart,
-            transactionRef: isPartial ? `RZP-ADV: ${capturedPaymentId}` : `RZP: ${capturedPaymentId}`,
-          });
-          if (!cancelled) {
-            setActiveRecoveryBannerOrder(null);
-            setIsRazorpayActive(false);
-            setRazorpayCheckoutPaused(false);
-            setRecoveredOrder(savedOrder);
-            setIsCheckoutOpen(true);
+          try {
+            const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
+              orderId: activeOrderId || pending.pendingOrderId || pending.orderId,
+              razorpayPaymentId: capturedPaymentId,
+              customer: pending.customer,
+              paymentMethod: pending.paymentMethod,
+              shippingFeeOverride: pending.shippingFee,
+              discountOverride: pending.discount,
+              cartOverride: pending.cart,
+              transactionRef: isPartial ? `RZP-ADV: ${capturedPaymentId}` : `RZP: ${capturedPaymentId}`,
+            });
+            if (isMountedRef.current) {
+              setActiveRecoveryBannerOrder(null);
+              setIsRazorpayActive(false);
+              setRazorpayCheckoutPaused(false);
+              setRecoveredOrder(savedOrder);
+              setIsCheckoutOpen(true);
+            }
+          } catch (confirmErr) {
+            console.warn('[CapturedPaymentRecovery] Confirmation error:', confirmErr);
           }
           return;
         }
@@ -497,7 +540,7 @@ function StorefrontApp() {
               clearPendingRazorpayCheckout();
               clearCartRef.current();
 
-              if (!cancelled) {
+              if (isMountedRef.current) {
                 setActiveRecoveryBannerOrder(null);
                 setIsRazorpayActive(false);
                 setRazorpayCheckoutPaused(false);
@@ -520,7 +563,7 @@ function StorefrontApp() {
       // fetch that order from Firestore (with graceful fallback to local snapshot) so customer can resume or view status smoothly.
       if (activeOrderId && !isRazorpayActiveRef.current && !isCheckoutOpenRef.current) {
         const fetched = (await fetchOrderByIdRef.current(activeOrderId)) || getActiveOrderSnapshot();
-        if (cancelled) return;
+        if (!isMountedRef.current) return;
 
         if (fetched) {
           const isAlreadyPaid =
@@ -1081,10 +1124,15 @@ function StorefrontApp() {
       <CheckoutModal
         isOpen={isCheckoutOpen}
         onClose={() => {
+          const wasShowingConfirmedReceipt = Boolean(recoveredOrder);
           setIsCheckoutOpen(false);
           setRecoveredOrder(null);
           setResumedDraftOrder(null);
           setIsRazorpayActive(false);
+          if (wasShowingConfirmedReceipt) {
+            setActivePage('home');
+            pushCleanPath('/');
+          }
         }}
         onOrderSuccess={() => {
           setActiveRecoveryBannerOrder(null);

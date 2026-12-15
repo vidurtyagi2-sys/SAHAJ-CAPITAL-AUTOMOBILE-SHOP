@@ -32,6 +32,15 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
       : 0;
   const refundDueIfAny = isPartialCod ? order.refundDueIfAny ?? Math.max(0, 150 - order.total) : 0;
 
+  const resolvedPaymentId = (order.razorpayPaymentId || order.razorpay_payment_id || '').trim();
+  const formattedAddress = [
+    order.customer.street?.trim(),
+    [order.customer.city?.trim(), order.customer.state?.trim()].filter(Boolean).join(', '),
+    order.customer.pincode?.trim() ? `PIN ${order.customer.pincode.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   return (
     <div className="p-6 sm:p-8 text-center space-y-6">
       <div className="w-16 h-16 bg-emerald-50 border-2 border-emerald-500 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
@@ -39,7 +48,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
       </div>
 
       <div>
-        <h3 className="text-2xl font-black text-slate-900">Order Placed Successfully</h3>
+        <h3 className="text-2xl font-black text-slate-900">Payment Successful · Order Confirmed</h3>
         <p className="text-sm text-slate-600 mt-1">
           Thank you for shopping with Sahaj Capital Automobile. Your order has been confirmed and saved.
         </p>
@@ -47,9 +56,9 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
           <div className="inline-block px-3 py-1 bg-red-50 border border-red-200 rounded-lg text-red-700 font-mono text-xs sm:text-sm font-bold">
             Order ID: {order.id}
           </div>
-          {order.razorpayPaymentId && (
+          {resolvedPaymentId && (
             <div className="inline-block px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 font-mono text-xs sm:text-sm font-bold">
-              Payment ID: {order.razorpayPaymentId}
+              Payment ID: {resolvedPaymentId}
             </div>
           )}
         </div>
@@ -59,13 +68,14 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
           <span className="text-slate-500 shrink-0">Customer:</span>
           <span className="text-slate-900 font-bold text-right">
-            {order.customer.fullName} ({order.customer.phone})
+            {order.customer.fullName}
+            {order.customer.phone ? ` (${order.customer.phone})` : ''}
           </span>
         </div>
         <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
           <span className="text-slate-500 shrink-0">Delivery Address:</span>
           <span className="text-slate-900 font-medium text-right max-w-xs">
-            {order.customer.street}, {order.customer.city} - {order.customer.pincode}
+            {formattedAddress || 'Confirmed via Razorpay Checkout'}
           </span>
         </div>
         <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
@@ -74,10 +84,10 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
             {order.paymentStatus} · {order.paymentMode || order.paymentMethod}
           </span>
         </div>
-        {order.razorpayPaymentId && (
+        {resolvedPaymentId && (
           <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
             <span className="text-slate-500 shrink-0">Payment ID:</span>
-            <span className="text-slate-900 font-mono font-bold text-right">{order.razorpayPaymentId}</span>
+            <span className="text-slate-900 font-mono font-bold text-right">{resolvedPaymentId}</span>
           </div>
         )}
 
@@ -203,10 +213,11 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         </button>
 
         <button
+          type="button"
           onClick={onClose}
-          className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl transition-colors"
+          className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
         >
-          Continue Shopping
+          Back to Home / Continue Shopping
         </button>
       </div>
     </div>
