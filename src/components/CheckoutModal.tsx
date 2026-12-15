@@ -683,11 +683,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     receipt: string;
     notes: Record<string, string>;
   }): Promise<{ ok: true; id: string; amount: number; currency: string } | { ok: false; error: string }> => {
+    const endpoint = `${API_BASE}/api/razorpay/create-order`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? window.setTimeout(() => controller.abort(), 15000) : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 25000) : null;
 
     try {
-      const res = await fetch(`${API_BASE}/api/razorpay/create-order`, {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -704,6 +705,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.toLowerCase().includes('application/json')) {
+        const bodySnippet = await res.text().catch(() => '');
+        console.error('[Checkout] Razorpay create-order non-JSON response:', {
+          endpoint,
+          status: res.status,
+          statusText: res.statusText,
+          contentType,
+          bodySnippet: bodySnippet.slice(0, 300),
+        });
         return {
           ok: false,
           error:
@@ -719,6 +728,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       };
 
       if (!res.ok || !data?.id) {
+        console.error('[Checkout] Razorpay create-order failed:', {
+          endpoint,
+          status: res.status,
+          statusText: res.statusText,
+          data,
+        });
         return {
           ok: false,
           error: data?.error || `Could not initialize Razorpay order (HTTP ${res.status}). Please retry.`,
@@ -733,6 +748,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       };
     } catch (err) {
       const isAbort = err instanceof Error && err.name === 'AbortError';
+      console.error('[Checkout] Razorpay create-order fetch error:', {
+        endpoint,
+        isAbort,
+        name: err instanceof Error ? err.name : 'UnknownError',
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
       return {
         ok: false,
         error: isAbort
@@ -749,11 +771,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     razorpay_payment_id: string;
     razorpay_signature: string;
   }): Promise<{ verified: boolean; networkError?: boolean; error?: string }> => {
+    const endpoint = `${API_BASE}/api/razorpay/verify-payment`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? window.setTimeout(() => controller.abort(), 15000) : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 25000) : null;
 
     try {
-      const res = await fetch(`${API_BASE}/api/razorpay/verify-payment`, {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -765,6 +788,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.toLowerCase().includes('application/json')) {
+        const bodySnippet = await res.text().catch(() => '');
+        console.error('[Checkout] Razorpay verify-payment non-JSON response:', {
+          endpoint,
+          status: res.status,
+          statusText: res.statusText,
+          contentType,
+          orderId: params.razorpay_order_id,
+          paymentId: params.razorpay_payment_id,
+          bodySnippet: bodySnippet.slice(0, 300),
+        });
         return {
           verified: false,
           networkError: true,
@@ -777,12 +810,30 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         return { verified: true };
       }
 
+      console.error('[Checkout] Razorpay verify-payment rejected:', {
+        endpoint,
+        status: res.status,
+        statusText: res.statusText,
+        orderId: params.razorpay_order_id,
+        paymentId: params.razorpay_payment_id,
+        data,
+      });
       return {
         verified: false,
         networkError: res.status >= 500,
         error: data?.error || 'Payment signature could not be verified.',
       };
-    } catch {
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      console.error('[Checkout] Razorpay verify-payment fetch error:', {
+        endpoint,
+        isAbort,
+        orderId: params.razorpay_order_id,
+        paymentId: params.razorpay_payment_id,
+        name: err instanceof Error ? err.name : 'UnknownError',
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
       return {
         verified: false,
         networkError: true,
