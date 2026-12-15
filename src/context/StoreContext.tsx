@@ -99,7 +99,12 @@ import {
   recordCompletedRazorpayPayment,
   saveActiveOrderId,
 } from '../utils/pendingRazorpayOrder';
-import { safeLocalGet, safeLocalRemove, safeLocalSet } from '../utils/safeStorage';
+import {
+  safeLocalGet,
+  safeLocalRemove,
+  safeLocalSet,
+  stripLargeBase64ForStorage,
+} from '../utils/safeStorage';
 import {
   loadInitialTeamMembers,
   saveLocalTeamMembers,
@@ -225,6 +230,7 @@ interface StoreContextType {
   updateCustomerProfile: (data: Partial<CustomerUser>) => void;
   addProduct: (part: Omit<SparePart, 'id' | 'createdAt' | 'rating' | 'reviewCount'>) => SparePart;
   updateProduct: (id: string, part: Partial<SparePart>) => void;
+  updateProductAndSync: (id: string, part: Partial<SparePart>) => Promise<boolean>;
   deleteProduct: (id: string) => void;
   updateStock: (id: string, delta: number) => void;
   addToCart: (part: SparePart, quantity?: number) => void;
@@ -428,15 +434,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     safeLocalSet('sahaj_moto_pincode', clean);
   };
 
-  // Safe localStorage mirror persistence (Incognito-proof with in-memory fallback)
+  // Safe localStorage mirror persistence (Incognito-proof; strips heavy Base64 blobs so mobile Chrome RAM & storage never overflow)
   useEffect(() => {
     try { safeLocalSet('sahaj_moto_categories', JSON.stringify(effectiveCategories)); } catch { /* ignore */ }
   }, [effectiveCategories]);
   useEffect(() => {
-    try { safeLocalSet('sahaj_moto_products', JSON.stringify(products)); } catch { /* ignore */ }
+    // Do NOT cache large Base64 product images inside localStorage (Firestore is the source of truth)
+    try {
+      const lightweightProducts = stripLargeBase64ForStorage(products);
+      safeLocalSet('sahaj_moto_products', JSON.stringify(lightweightProducts));
+    } catch { /* ignore */ }
   }, [products]);
   useEffect(() => {
-    try { safeLocalSet('sahaj_moto_orders', JSON.stringify(orders)); } catch { /* ignore */ }
+    try {
+      safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(orders)));
+    } catch { /* ignore */ }
   }, [orders]);
   useEffect(() => {
     try { safeLocalSet('sahaj_moto_settings', JSON.stringify(settings)); } catch { /* ignore */ }
@@ -448,7 +460,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try { safeLocalSet('sahaj_customer_accounts', JSON.stringify(customerAccounts)); } catch { /* ignore */ }
   }, [customerAccounts]);
   useEffect(() => {
-    try { safeLocalSet('sahaj_moto_cart', JSON.stringify(cart)); } catch { /* ignore */ }
+    try {
+      safeLocalSet('sahaj_moto_cart', JSON.stringify(stripLargeBase64ForStorage(cart)));
+    } catch { /* ignore */ }
   }, [cart]);
   useEffect(() => {
     try { safeLocalSet('sahaj_moto_wishlist', JSON.stringify(wishlist)); } catch { /* ignore */ }
@@ -629,7 +643,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           );
           setOrders(nextOrders);
           try {
-            safeLocalSet('sahaj_moto_orders', JSON.stringify(nextOrders));
+            safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(nextOrders)));
           } catch {
             // ignore
           }
@@ -1353,11 +1367,53 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const updateProductAndSync = async (
+    id: string,
+    updatedFields: Partial<SparePart>
+  ): Promise<boolean> => {
+    const existing = productsRef.current.find((p) => p.id === id);
+    if (!existing) return false;
+
+    const nextImages =
+      updatedFields.images !== undefined || updatedFields.imageUrl !== undefined
+        ? getValidProductImages(
+            updatedFields.imageUrl !== undefined ? updatedFields.imageUrl : existing.imageUrl,
+            updatedFields.images !== undefined ? updatedFields.images : existing.images
+          )
+        : existing.images || [existing.imageUrl];
+    const nextCategory =
+      updatedFields.category !== undefined ? updatedFields.category.trim() || existing.category : existing.category;
+    const finalPart: SparePart = {
+      ...existing,
+      ...updatedFields,
+      category: nextCategory,
+      images: nextImages,
+      imageUrl: nextImages[0],
+    };
+
+    setProducts((prev) => prev.map((p) => (p.id === id ? finalPart : p)));
+    setCart((prev) => prev.map((item) => (item.part.id === id ? { ...item, part: finalPart } : item)));
+    setCategories((prev) => mergeCategoriesWithProducts(prev, [finalPart]));
+
+    if (isFirebaseAdmin) {
+      const ok = await persistProductDoc(finalPart, true, productCreatedAtRef.current);
+      if (ok) markSyncedNow();
+      return ok;
+    }
+
+    const pending = readPendingLocalProducts();
+    pending.upserts[finalPart.id] = finalPart;
+    pending.deletes = pending.deletes.filter((delId) => delId !== finalPart.id);
+    writePendingLocalProducts(pending);
+    refreshPendingCounter();
+    return false;
+  };
+
   const deleteProduct = (id: string) => {
     setProducts((prev) => {
       const next = prev.filter((p) => p.id !== id);
       try {
-        safeLocalSet('sahaj_moto_products', JSON.stringify(next));
+        safeLocalSet('sahaj_moto_products', JSON.stringify(stripLargeBase64ForStorage(next)));
       } catch {
         // ignore
       }
@@ -1672,7 +1728,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders((prev) => {
       const next = [confirmedOrder, ...prev.filter((o) => o.id !== confirmedOrder.id)];
       try {
-        safeLocalSet('sahaj_moto_orders', JSON.stringify(next));
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
       } catch {
         // ignore storage quota errors
       }
@@ -1767,7 +1823,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders((prev) => {
       const next = [newOrder, ...prev.filter((o) => o.id !== newOrder.id)];
       try {
-        safeLocalSet('sahaj_moto_orders', JSON.stringify(next));
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
       } catch {
         // ignore storage quota errors
       }
@@ -1827,7 +1883,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders((prev) => {
       const next = prev.filter((o) => o.id !== orderId);
       try {
-        safeLocalSet('sahaj_moto_orders', JSON.stringify(next));
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
       } catch {
         // ignore
       }
@@ -2435,6 +2491,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateCustomerProfile,
         addProduct,
         updateProduct,
+        updateProductAndSync,
         deleteProduct,
         updateStock,
         addToCart,

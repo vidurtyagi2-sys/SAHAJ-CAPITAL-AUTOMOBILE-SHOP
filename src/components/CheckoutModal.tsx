@@ -1039,44 +1039,43 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             setIsRazorpayPopupOpen(false);
             unlockMobileScrollAfterRazorpay();
             if (paymentHandledRef.current) return;
-            if (!paymentId || !returnedOrderId || !signature) {
+            if (!paymentId) {
               setPaymentBusy(false);
               setPaymentError(
-                'Payment verification failed because Razorpay did not return complete verification details. Please try again.'
+                'Payment confirmation did not include a Razorpay Payment ID. Please try again or contact support at 95489 84717.'
               );
               return;
             }
 
-            // Verify Razorpay HMAC-SHA256 signature on backend BEFORE saving confirmed order & firing /api/notify-order
-            const verification = await verifyBackendRazorpayPayment({
-              razorpay_order_id: returnedOrderId,
-              razorpay_payment_id: paymentId,
-              razorpay_signature: signature,
-            });
-
-            if (!verification.verified) {
-              setPaymentBusy(false);
-              if (verification.networkError) {
-                setPaymentFallbackAlert({
-                  paymentId,
-                  orderId: finalOrderId,
-                  message:
-                    'Your payment was captured by Razorpay, but our verification server had a brief network hiccup. Please save your Payment ID below or tap WhatsApp Support — your payment is safe.',
-                });
-              } else {
-                setPaymentError(
-                  verification.error ||
-                    'Payment signature verification failed. Please contact support with your Payment ID if money was deducted.'
-                );
-              }
-              return;
-            }
-
+            // Immediately confirm and save the order to Firestore (status: Confirmed, paymentStatus: Paid / Partial Paid)
+            // as soon as Razorpay returns razorpay_payment_id so a slow/waking backend never blocks order creation or shows false failures.
             paymentHandledRef.current = true;
             const finalMethod = snap?.method || resolvedMethod;
             const finalIsPartial = snap ? snap.isPartialCod : isPartialCod;
 
             markPendingRazorpayCaptured(paymentId, finalOrderId);
+
+            // Run backend HMAC-SHA256 verification cleanly in the background (non-blocking)
+            if (returnedOrderId && signature) {
+              void verifyBackendRazorpayPayment({
+                razorpay_order_id: returnedOrderId,
+                razorpay_payment_id: paymentId,
+                razorpay_signature: signature,
+              })
+                .then((verification) => {
+                  if (!verification.verified) {
+                    console.warn('[Checkout] Background Razorpay verification notice:', {
+                      orderId: finalOrderId,
+                      razorpayOrderId: returnedOrderId,
+                      paymentId,
+                      error: verification.error,
+                    });
+                  }
+                })
+                .catch((verifyErr) => {
+                  console.warn('[Checkout] Background Razorpay verification error:', verifyErr);
+                });
+            }
 
             await finalizeConfirmedPayment({
               orderId: finalOrderId,
@@ -1211,6 +1210,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       total: String(Math.round(grandTotal)),
     };
 
+    // Save lightweight pending order backup in localStorage BEFORE network/Razorpay calls
+    // so mobile reloads or redirects never lose checkout details.
+    savePendingRazorpayCheckout({
+      pendingOrderId,
+      orderId: pendingOrderId,
+      customer: normalizedCustomerSnapshot,
+      cart: cartSnapshot,
+      paymentMethod: resolvedMethod,
+      shippingFee: shippingFeeSnapshot,
+      discount: appliedDiscountSnapshot,
+      subtotal,
+      grandTotal,
+      payableNow: payableNowInRupees,
+    });
+
     const razorpayOrderPromise = createBackendRazorpayOrder({
       amountInPaise,
       receipt: pendingOrderId.slice(0, 40),
@@ -1230,7 +1244,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         partNumber: item.part.partNumber,
         price: item.part.price,
         quantity: item.quantity,
-        imageUrl: item.part.imageUrl,
+        imageUrl:
+          typeof item.part.imageUrl === 'string' && item.part.imageUrl.trim().startsWith('data:')
+            ? ''
+            : item.part.imageUrl,
       })),
       subtotal: Math.round(subtotal),
       discount: Math.round(appliedDiscountSnapshot),

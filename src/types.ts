@@ -139,6 +139,7 @@ export type FshipPaymentModeAllowance = 'cod_only' | 'cod_and_prepaid';
 export interface StoreSettings {
   storeName: string;
   tagline: string;
+  logoUrl?: string;
   phone: string;
   secondaryPhone?: string;
   whatsapp: string;

@@ -573,11 +573,11 @@ export function buildNewOrderRecord(params: {
     ? 'pending'
     : isPartialCod
       ? codBalanceDue === 0
-        ? 'paid'
+        ? 'Paid'
         : 'Partial Paid'
       : paymentMethod === 'cod'
         ? 'pending'
-        : 'paid';
+        : 'Paid';
 
   const resolvedOrderStatus: Order['orderStatus'] = isDraft
     ? 'pending'
@@ -633,7 +633,10 @@ export function buildNewOrderRecord(params: {
       partNumber: item.part.partNumber,
       price: item.part.price,
       quantity: item.quantity,
-      imageUrl: item.part.imageUrl,
+      imageUrl:
+        typeof item.part.imageUrl === 'string' && item.part.imageUrl.trim().startsWith('data:')
+          ? ''
+          : item.part.imageUrl,
     })),
     subtotal,
     discount,

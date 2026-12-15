@@ -7,6 +7,11 @@ import { AdminInlineCategoryPicker } from './AdminInlineCategoryPicker';
 import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 import { getValidProductImages, normalizeImageUrl } from '../../utils/imageUrl';
 import { extractCompatibleBikesFromText } from '../../utils/bikeCompatibility';
+import {
+  compressImageDataUrl,
+  getDataUrlByteSize,
+  PRODUCT_PHOTO_COMPRESS_OPTIONS,
+} from '../../utils/photoCompress';
 
 export interface PartFormPayload {
   name: string;
@@ -127,7 +132,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
     }));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPart.name.trim() || !newPart.partNumber.trim()) {
       onValidationError(
@@ -137,7 +142,22 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
       return;
     }
 
-    const cleanedImages = getValidProductImages(newPart.imageUrl, newPart.images);
+    const rawCleanedImages = getValidProductImages(newPart.imageUrl, newPart.images);
+    // Guarantee every uploaded Base64 image (including gallery images) is strictly compressed via photoCompress.ts
+    const compressedImages = await Promise.all(
+      rawCleanedImages.map(async (imgUrl) => {
+        if (imgUrl.startsWith('data:image/') && getDataUrlByteSize(imgUrl) > 45 * 1024) {
+          try {
+            const compressed = await compressImageDataUrl(imgUrl, PRODUCT_PHOTO_COMPRESS_OPTIONS);
+            return compressed.dataUrl;
+          } catch {
+            return imgUrl;
+          }
+        }
+        return imgUrl;
+      })
+    );
+
     const detectedFromText = extractCompatibleBikesFromText(newPart.name, newPart.description);
     const mergedBikes = Array.from(
       new Set([...newPart.compatibleBikes, ...detectedFromText].map((b) => b.trim()).filter(Boolean))
@@ -145,8 +165,8 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
     const payload: PartFormPayload = {
       ...newPart,
       compatibleBikes: mergedBikes,
-      imageUrl: cleanedImages[0],
-      images: cleanedImages,
+      imageUrl: compressedImages[0],
+      images: compressedImages,
     };
 
     saveFeedback.runSave(() => {

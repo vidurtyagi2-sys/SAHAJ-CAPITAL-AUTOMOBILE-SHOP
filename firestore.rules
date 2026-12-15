@@ -76,9 +76,9 @@ service cloud.firestore {
         && data.price is number && data.price >= 0 && data.price <= 10000000
         && data.mrp is number && data.mrp >= 0 && data.mrp <= 10000000
         && data.stock is number && data.stock >= 0 && data.stock <= 1000000
-        && data.imageUrl is string && data.imageUrl.size() <= 1000
+        && data.imageUrl is string && data.imageUrl.size() <= 120000
         && data.images is list && data.images.size() <= 10
-        && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 1000))
+        && (data.images.size() == 0 || (data.images[0] is string && data.images[0].size() <= 120000))
         && data.description is string && data.description.size() <= 2000
         && data.specs is map && data.specs.keys().size() <= 10
         && data.isGenuineOem is bool
@@ -164,7 +164,7 @@ service cloud.firestore {
           'announcement', 'categories', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'storeName', 'tagline', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
+          'storeName', 'tagline', 'logoUrl', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
           'address', 'warehouseAddress', 'rtoAddress',
           'upiId', 'merchantName', 'freeShippingAbove', 'standardShippingFee',
           'prepaidDiscountEnabled', 'prepaidDiscountPercent',
@@ -175,6 +175,7 @@ service cloud.firestore {
         ])
         && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 150
         && data.tagline is string && data.tagline.size() <= 200
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 45000))
         && data.phone is string && data.phone.size() <= 40
         && (!('secondaryPhone' in data) || (data.secondaryPhone is string && data.secondaryPhone.size() <= 40))
         && data.whatsapp is string && data.whatsapp.size() <= 40

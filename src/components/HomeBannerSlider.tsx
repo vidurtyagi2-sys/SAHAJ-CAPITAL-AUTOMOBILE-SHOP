@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { resolvePublicAssetUrl } from '../utils/imageUrl';
+import {
+  BANNER_COMPRESS_OPTIONS,
+  compressImageDataUrl,
+  getDataUrlByteSize,
+} from '../utils/photoCompress';
 
 interface BannerSlide {
   id: number;
@@ -38,14 +43,60 @@ const HOME_BANNERS: BannerSlide[] = [
 
 interface HomeBannerSliderProps {
   paused?: boolean;
+  banners?: BannerSlide[];
 }
 
-export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({ paused = false }) => {
+export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
+  paused = false,
+  banners = HOME_BANNERS,
+}) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const [optimizedBanners, setOptimizedBanners] = useState<BannerSlide[]>(banners);
   const touchStartX = useRef<number | null>(null);
 
-  const totalSlides = HOME_BANNERS.length;
+  // Auto-compress any Base64/uploaded slider banners to max 1000px WebP (quality 0.70, under 120 KB)
+  useEffect(() => {
+    let cancelled = false;
+    const optimizeBase64Slides = async () => {
+      const hasHeavyBase64 = banners.some(
+        (b) => b.imageUrl.startsWith('data:image/') && getDataUrlByteSize(b.imageUrl) > 120 * 1024
+      );
+      if (!hasHeavyBase64) {
+        setOptimizedBanners(banners);
+        return;
+      }
+
+      const next = await Promise.all(
+        banners.map(async (slide) => {
+          if (
+            slide.imageUrl.startsWith('data:image/') &&
+            getDataUrlByteSize(slide.imageUrl) > 120 * 1024
+          ) {
+            try {
+              const compressed = await compressImageDataUrl(
+                slide.imageUrl,
+                BANNER_COMPRESS_OPTIONS
+              );
+              return { ...slide, imageUrl: compressed.dataUrl };
+            } catch {
+              return slide;
+            }
+          }
+          return slide;
+        })
+      );
+      if (!cancelled) {
+        setOptimizedBanners(next);
+      }
+    };
+    void optimizeBase64Slides();
+    return () => {
+      cancelled = true;
+    };
+  }, [banners]);
+
+  const totalSlides = optimizedBanners.length;
 
   useEffect(() => {
     if (isPaused || paused) return;
@@ -109,8 +160,9 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({ paused = fal
             className={`flex h-full ${paused ? '' : 'transition-transform duration-700 ease-in-out'}`}
             style={{ transform: `translateX(-${currentIndex * 100}%)` }}
           >
-            {HOME_BANNERS.map((banner, idx) => {
-              const shouldRenderImage = !paused || idx === currentIndex;
+            {optimizedBanners.map((banner, idx) => {
+              const isActive = idx === currentIndex;
+              const shouldRenderImage = !paused || isActive;
               return (
                 <div
                   key={banner.id}
@@ -120,10 +172,10 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({ paused = fal
                     <img
                       src={banner.imageUrl}
                       alt={banner.alt}
-                      loading={idx === 0 ? 'eager' : 'lazy'}
+                      loading={isActive ? 'eager' : 'lazy'}
                       decoding="async"
                       draggable={false}
-                      fetchPriority={idx === 0 ? 'high' : 'auto'}
+                      fetchPriority={isActive ? 'high' : 'auto'}
                       className="w-full h-full object-cover object-center select-none"
                     />
                   )}
@@ -154,7 +206,7 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({ paused = fal
 
           {/* Bottom Slide Indicators */}
           <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/55 backdrop-blur-xs px-3 py-1.5 rounded-full">
-            {HOME_BANNERS.map((banner, idx) => (
+            {optimizedBanners.map((banner, idx) => (
               <button
                 key={banner.id}
                 type="button"

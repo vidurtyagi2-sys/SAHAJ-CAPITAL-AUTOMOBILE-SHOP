@@ -5,6 +5,11 @@ import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from 
 import { getEffectiveCompatibleBikes } from '../../utils/bikeCompatibility';
 import { AdminSaveButton, SaveVisualState } from './AdminSaveButton';
 import {
+  compressImageDataUrl,
+  getDataUrlByteSize,
+  PRODUCT_PHOTO_COMPRESS_OPTIONS,
+} from '../../utils/photoCompress';
+import {
   Search,
   FileSpreadsheet,
   Database,
@@ -15,6 +20,9 @@ import {
   Link2,
   Edit3,
   FlaskConical,
+  Minimize2,
+  Loader2,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface RowDraft {
@@ -44,6 +52,8 @@ interface AdminProductsTabProps {
   onDeletePartRequest: (part: SparePart) => void;
   onUpdateStock: (id: string, delta: number) => void;
   onQuickSaveProduct: (id: string, updates: Partial<SparePart>, partName: string) => void;
+  onCompressProductPhotos: (id: string, updates: Partial<SparePart>) => Promise<boolean>;
+  onNotify?: (message: string, subText?: string) => void;
   activeTestProduct: SparePart | null;
   onToggleTestProduct: () => void;
 }
@@ -68,11 +78,22 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   onOpenEditModal,
   onDeletePartRequest,
   onQuickSaveProduct,
+  onCompressProductPhotos,
+  onNotify,
   activeTestProduct,
   onToggleTestProduct,
 }) => {
   const [rowDrafts, setRowDrafts] = useState<Record<string, RowDraft>>({});
   const [rowSaveStates, setRowSaveStates] = useState<Record<string, SaveVisualState>>({});
+  const [bulkCompressing, setBulkCompressing] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{
+    current: number;
+    total: number;
+    compressedProducts: number;
+    compressedPhotos: number;
+    savedKb: number;
+  } | null>(null);
+  const [bulkSummary, setBulkSummary] = useState<string | null>(null);
   const timersRef = useRef<number[]>([]);
 
   useEffect(() => {
@@ -80,6 +101,153 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       timersRef.current.forEach((id) => window.clearTimeout(id));
     };
   }, []);
+
+  const HEAVY_PHOTO_THRESHOLD_BYTES = 50 * 1024; // 50 KB
+
+  const heavyProductsCount = products.filter((p) => {
+    const primaryHeavy =
+      typeof p.imageUrl === 'string' &&
+      p.imageUrl.startsWith('data:image/') &&
+      getDataUrlByteSize(p.imageUrl) > HEAVY_PHOTO_THRESHOLD_BYTES;
+    const galleryHeavy =
+      Array.isArray(p.images) &&
+      p.images.some(
+        (img) =>
+          typeof img === 'string' &&
+          img.startsWith('data:image/') &&
+          getDataUrlByteSize(img) > HEAVY_PHOTO_THRESHOLD_BYTES
+      );
+    return primaryHeavy || galleryHeavy;
+  }).length;
+
+  const handleCompressAllExistingPhotos = async () => {
+    if (bulkCompressing) return;
+    const snapshotProducts = [...products];
+    if (snapshotProducts.length === 0) return;
+
+    setBulkCompressing(true);
+    setBulkSummary(null);
+
+    let compressedProducts = 0;
+    let compressedPhotos = 0;
+    let totalSavedBytes = 0;
+    let syncedToFirestore = 0;
+
+    setBulkProgress({
+      current: 0,
+      total: snapshotProducts.length,
+      compressedProducts: 0,
+      compressedPhotos: 0,
+      savedKb: 0,
+    });
+
+    for (let i = 0; i < snapshotProducts.length; i++) {
+      const product = snapshotProducts[i];
+      setBulkProgress({
+        current: i + 1,
+        total: snapshotProducts.length,
+        compressedProducts,
+        compressedPhotos,
+        savedKb: Math.round(totalSavedBytes / 1024),
+      });
+
+      // Yield briefly to browser paint loop so the live counter renders smoothly
+      await new Promise((r) => window.setTimeout(r, 15));
+
+      let productChanged = false;
+      let nextImageUrl = product.imageUrl || '';
+      const sourceImages =
+        Array.isArray(product.images) && product.images.length > 0
+          ? [...product.images]
+          : nextImageUrl
+            ? [nextImageUrl]
+            : [];
+      const nextImages = [...sourceImages];
+
+      // Compress primary imageUrl if Base64 > 50 KB
+      if (
+        typeof nextImageUrl === 'string' &&
+        nextImageUrl.startsWith('data:image/') &&
+        getDataUrlByteSize(nextImageUrl) > HEAVY_PHOTO_THRESHOLD_BYTES
+      ) {
+        const beforeBytes = getDataUrlByteSize(nextImageUrl);
+        try {
+          const result = await compressImageDataUrl(nextImageUrl, PRODUCT_PHOTO_COMPRESS_OPTIONS);
+          if (result.byteSize < beforeBytes) {
+            // If images[0] matched the original imageUrl, reuse the compressed string so we don't re-encode twice
+            if (nextImages[0] === nextImageUrl) {
+              nextImages[0] = result.dataUrl;
+            }
+            nextImageUrl = result.dataUrl;
+            totalSavedBytes += beforeBytes - result.byteSize;
+            compressedPhotos += 1;
+            productChanged = true;
+          }
+        } catch (err) {
+          console.warn(`[BulkCompress] Skipped primary image for ${product.id}:`, err);
+        }
+      }
+
+      // Compress every gallery image in `images` array if Base64 > 50 KB
+      for (let imgIdx = 0; imgIdx < nextImages.length; imgIdx++) {
+        const img = nextImages[imgIdx];
+        if (
+          typeof img === 'string' &&
+          img.startsWith('data:image/') &&
+          getDataUrlByteSize(img) > HEAVY_PHOTO_THRESHOLD_BYTES
+        ) {
+          const beforeBytes = getDataUrlByteSize(img);
+          try {
+            const result = await compressImageDataUrl(img, PRODUCT_PHOTO_COMPRESS_OPTIONS);
+            if (result.byteSize < beforeBytes) {
+              nextImages[imgIdx] = result.dataUrl;
+              if (imgIdx === 0 && (!nextImageUrl || nextImageUrl === img)) {
+                nextImageUrl = result.dataUrl;
+              }
+              totalSavedBytes += beforeBytes - result.byteSize;
+              compressedPhotos += 1;
+              productChanged = true;
+            }
+          } catch (err) {
+            console.warn(`[BulkCompress] Skipped gallery image #${imgIdx} for ${product.id}:`, err);
+          }
+        }
+      }
+
+      if (productChanged) {
+        try {
+          const synced = await onCompressProductPhotos(product.id, {
+            imageUrl: nextImageUrl || nextImages[0] || product.imageUrl,
+            images: nextImages.length > 0 ? nextImages : [nextImageUrl || product.imageUrl],
+          });
+          compressedProducts += 1;
+          if (synced) syncedToFirestore += 1;
+        } catch (err) {
+          console.warn(`[BulkCompress] Failed updating product ${product.id}:`, err);
+        }
+      }
+    }
+
+    const totalSavedKb = Math.round(totalSavedBytes / 1024);
+    const summaryText =
+      compressedPhotos > 0
+        ? `Compressed ${compressedPhotos} heavy photo(s) across ${compressedProducts} product(s) and saved ${totalSavedKb.toLocaleString('en-IN')} KB (${
+            syncedToFirestore > 0
+              ? `${syncedToFirestore} updated in Firestore`
+              : 'saved locally — sign in as Admin to push to Firestore'
+          }).`
+        : `Scanned all ${snapshotProducts.length} products — all Base64 product photos are already optimized under 50 KB!`;
+
+    setBulkSummary(summaryText);
+    setBulkCompressing(false);
+    setBulkProgress(null);
+    onNotify?.(
+      compressedPhotos > 0
+        ? `Optimized ${compressedPhotos} Product Photo(s)!`
+        : 'All Product Photos Already Optimized',
+      summaryText
+    );
+  };
 
   const getRowValues = (product: SparePart): RowDraft =>
     rowDrafts[product.id] ?? {
@@ -227,6 +395,31 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
           <button
             type="button"
+            disabled={bulkCompressing || products.length === 0}
+            onClick={() => void handleCompressAllExistingPhotos()}
+            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 whitespace-nowrap transition-all cursor-pointer"
+            title="Compress all existing Firestore Base64 product photos (> 50 KB) into compact ≤480px WebP without losing any product details"
+          >
+            {bulkCompressing && bulkProgress ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>
+                  Compressing {bulkProgress.current}/{bulkProgress.total}...
+                </span>
+              </>
+            ) : (
+              <>
+                <Minimize2 className="w-4 h-4" />
+                <span>
+                  Compress All Existing Photos
+                  {heavyProductsCount > 0 ? ` (${heavyProductsCount})` : ''}
+                </span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenAddPartModal}
             className="flex-1 sm:flex-initial px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 whitespace-nowrap transition-colors"
           >
@@ -235,6 +428,39 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Live Bulk Photo Compression Progress / Summary Banner */}
+      {(bulkProgress || bulkSummary) && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            bulkProgress
+              ? 'bg-amber-950/40 border-amber-500/50 text-amber-200'
+              : 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {bulkProgress ? (
+              <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            <span className="font-semibold">
+              {bulkProgress
+                ? `Compressing ${bulkProgress.current}/${bulkProgress.total}... (${bulkProgress.compressedPhotos} photo(s) optimized · ${bulkProgress.savedKb} KB saved so far)`
+                : bulkSummary}
+            </span>
+          </div>
+          {!bulkProgress && bulkSummary && (
+            <button
+              type="button"
+              onClick={() => setBulkSummary(null)}
+              className="text-[11px] font-bold text-emerald-300 hover:text-white underline shrink-0"
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Dedicated ₹1 Test Product (Free Shipping) Toggle Banner */}
       <div

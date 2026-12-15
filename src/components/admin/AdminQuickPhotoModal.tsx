@@ -4,6 +4,11 @@ import { Link2, X, CheckCircle2 } from 'lucide-react';
 import { PartPhotoUrlEditor } from '../PartPhotoUrlEditor';
 import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 import { getValidProductImages } from '../../utils/imageUrl';
+import {
+  compressImageDataUrl,
+  getDataUrlByteSize,
+  PRODUCT_PHOTO_COMPRESS_OPTIONS,
+} from '../../utils/photoCompress';
 
 interface AdminQuickPhotoModalProps {
   part: SparePart;
@@ -24,11 +29,24 @@ export const AdminQuickPhotoModal: React.FC<AdminQuickPhotoModalProps> = ({
   });
   const saveFeedback = useSaveFeedback();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = getValidProductImages(quickPhotoUrls[0], quickPhotoUrls);
+    const rawCleaned = getValidProductImages(quickPhotoUrls[0], quickPhotoUrls);
+    const compressedImages = await Promise.all(
+      rawCleaned.map(async (imgUrl) => {
+        if (imgUrl.startsWith('data:image/') && getDataUrlByteSize(imgUrl) > 45 * 1024) {
+          try {
+            const compressed = await compressImageDataUrl(imgUrl, PRODUCT_PHOTO_COMPRESS_OPTIONS);
+            return compressed.dataUrl;
+          } catch {
+            return imgUrl;
+          }
+        }
+        return imgUrl;
+      })
+    );
     saveFeedback.runSave(() => {
-      onSave(part.id, part.name, cleaned);
+      onSave(part.id, part.name, compressedImages);
     });
   };
 

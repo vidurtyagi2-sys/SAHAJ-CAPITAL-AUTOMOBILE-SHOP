@@ -37,11 +37,15 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
     categories,
   } = useStore();
 
+  const INITIAL_VISIBLE_PRODUCTS = 12;
+  const LOAD_MORE_STEP = 12;
+
   const [inStockOnly, setInStockOnly] = useState(false);
   const [hideNonCompatible, setHideNonCompatible] = useState(true);
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'rating'>('featured');
   const [pickerBrand, setPickerBrand] = useState<string>(selectedBike?.brand || '');
   const [isBikeBarHidden, setIsBikeBarHidden] = useState(false);
+  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_PRODUCTS);
 
   const bikeBarRef = useRef<HTMLDivElement | null>(null);
   const lastScrollYRef = useRef<number>(0);
@@ -189,6 +193,26 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
     inStockOnly,
     sortBy,
   ]);
+
+  // Reset pagination to 12 items whenever filters, search, category, bike, or sort changes
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_PRODUCTS);
+  }, [
+    selectedCategory,
+    searchQuery,
+    selectedBike,
+    pickerBrand,
+    includeUniversalParts,
+    hideNonCompatible,
+    inStockOnly,
+    sortBy,
+  ]);
+
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice(0, visibleCount),
+    [filteredProducts, visibleCount]
+  );
+  const remainingProductsCount = Math.max(0, filteredProducts.length - visibleProducts.length);
 
   const exactMatchCount = useMemo(() => {
     if (!selectedBike) return 0;
@@ -442,7 +466,9 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
           <span className="text-slate-300">|</span>
 
           <span>
-            Showing <strong className="text-slate-900 tabular-nums">{filteredProducts.length}</strong> parts
+            Showing{' '}
+            <strong className="text-slate-900 tabular-nums">{visibleProducts.length}</strong> of{' '}
+            <strong className="text-slate-900 tabular-nums">{filteredProducts.length}</strong> parts
           </span>
         </div>
 
@@ -461,16 +487,33 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
         </div>
       </div>
 
-      {/* Product Grid */}
+      {/* Product Grid (12 items initially + Load More to protect mobile Chrome RAM) */}
       {filteredProducts.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-          {filteredProducts.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              onSelect={onSelectProduct}
-            />
-          ))}
+        <div className="space-y-8">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            {visibleProducts.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                onSelect={onSelectProduct}
+              />
+            ))}
+          </div>
+
+          {remainingProductsCount > 0 && (
+            <div className="flex flex-col items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + LOAD_MORE_STEP)}
+                className="px-7 py-3 bg-slate-900 hover:bg-red-600 text-white text-xs sm:text-sm font-extrabold rounded-xl shadow-md transition-colors cursor-pointer"
+              >
+                Load More ({remainingProductsCount} more part{remainingProductsCount === 1 ? '' : 's'})
+              </button>
+              <span className="text-[11px] text-slate-500 tabular-nums">
+                Showing {visibleProducts.length} of {filteredProducts.length} spare parts
+              </span>
+            </div>
+          )}
         </div>
       ) : (
         <div className="py-16 text-center bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-sm">

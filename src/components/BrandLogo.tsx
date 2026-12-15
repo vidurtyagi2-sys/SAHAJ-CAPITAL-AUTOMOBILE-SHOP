@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { resolvePublicAssetUrl } from '../utils/imageUrl';
+import { useStore } from '../context/StoreContext';
 
 interface BrandLogoProps {
   className?: string;
@@ -12,11 +13,20 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 'md',
   showText = false,
 }) => {
+  const { settings } = useStore();
   const [imgError, setImgError] = useState(false);
+
+  const logoSrc =
+    (settings.logoUrl && settings.logoUrl.trim()) ||
+    resolvePublicAssetUrl('assets/aistudio/logo-transparent-png_2e6cd935.png');
+
+  useEffect(() => {
+    setImgError(false);
+  }, [logoSrc]);
 
   const sizeMap = {
     sm: { img: 'h-9 w-auto max-w-[110px]', box: 'w-9 h-9', font1: 'text-[8px]', font2: 'text-[6px]', font3: 'text-[5px]' },
-    md: { img: 'h-12 sm:h-14 w-auto max-w-[140px]', box: 'w-10 h-10', font1: 'text-[10px]', font2: 'text-[8px]', font3: 'text-[6.5px]' },
+    md: { img: 'h-11 sm:h-12 w-auto max-w-[140px]', box: 'w-10 h-10', font1: 'text-[10px]', font2: 'text-[8px]', font3: 'text-[6.5px]' },
     lg: { img: 'h-16 w-auto max-w-[180px]', box: 'w-14 h-14', font1: 'text-[14px]', font2: 'text-[11px]', font3: 'text-[9px]' },
     xl: { img: 'h-24 w-auto max-w-[260px]', box: 'w-24 h-24', font1: 'text-[22px]', font2: 'text-[17px]', font3: 'text-[14px]' },
   };
@@ -28,8 +38,10 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       {/* Authentic Sahaj Capital Automobile Logo Asset */}
       {!imgError ? (
         <img
-          src={resolvePublicAssetUrl('assets/aistudio/logo-transparent-png_2e6cd935.png')}
+          src={logoSrc}
           alt="Sahaj Capital Automobile Logo"
+          width={140}
+          height={44}
           decoding="async"
           draggable={false}
           onError={() => setImgError(true)}

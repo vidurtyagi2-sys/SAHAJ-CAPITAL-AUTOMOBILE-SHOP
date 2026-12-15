@@ -128,7 +128,7 @@ export function sanitizeProductForFirestore(
     .slice(0, 50);
 
   const images = (Array.isArray(part.images) ? part.images : [])
-    .map((img) => clampStr(img, 1000))
+    .map((img) => clampStr(img, 100000))
     .filter(Boolean)
     .slice(0, 10);
 
@@ -152,7 +152,7 @@ export function sanitizeProductForFirestore(
     price: Math.max(0, Math.min(10000000, Number(part.price) || 0)),
     mrp: Math.max(0, Math.min(10000000, Number(part.mrp) || 0)),
     stock: Math.max(0, Math.min(1000000, Math.floor(Number(part.stock) || 0))),
-    imageUrl: clampStr(part.imageUrl || images[0] || '', 1000),
+    imageUrl: clampStr(part.imageUrl || images[0] || '', 100000),
     images,
     description: clampStr(part.description, 2000),
     specs,
@@ -206,7 +206,10 @@ export function sanitizeOrderForFirestore(
       partNumber: clampStr(item.partNumber, 80, 'OEM'),
       price: Math.max(0, Math.min(10000000, Number(item.price) || 0)),
       quantity: Math.max(1, Math.min(1000, Math.floor(Number(item.quantity) || 1))),
-      imageUrl: clampStr(item.imageUrl, 1000),
+      imageUrl:
+        typeof item.imageUrl === 'string' && item.imageUrl.trim().startsWith('data:')
+          ? ''
+          : clampStr(item.imageUrl, 1000),
     }));
 
   const paymentMethod = (
@@ -331,9 +334,9 @@ export function buildOrderPaymentConfirmUpdate(params: {
   const cleanPid = clampStr(params.razorpayPaymentId, 100);
   const paymentStatus: Order['paymentStatus'] = params.isPartialCod
     ? (params.codBalanceDue ?? 1) === 0
-      ? 'paid'
+      ? 'Paid'
       : 'Partial Paid'
-    : 'paid';
+    : 'Paid';
 
   const payload: Record<string, unknown> = {
     status: 'Confirmed',
@@ -379,6 +382,7 @@ export function sanitizeSettingsForFirestore(
   const payload: Record<string, unknown> = {
     storeName: clampStr(settings.storeName, 150, 'Sahaj Capital Automobile'),
     tagline: clampStr(settings.tagline, 200),
+    ...(settings.logoUrl ? { logoUrl: clampStr(settings.logoUrl, 45000) } : {}),
     phone: clampStr(settings.phone, 40),
     whatsapp: clampStr(settings.whatsapp, 40),
     email: clampStr(settings.email, 120),

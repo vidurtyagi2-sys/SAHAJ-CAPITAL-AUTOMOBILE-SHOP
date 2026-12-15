@@ -10,8 +10,15 @@ import {
   ClipboardPaste,
   Star,
   Sparkles,
+  Loader2,
 } from 'lucide-react';
 import { normalizeImageUrl, DEFAULT_PART_IMAGE, resolvePublicAssetUrl } from '../utils/imageUrl';
+import {
+  compressImageDataUrl,
+  compressImageFileToDataUrl,
+  getDataUrlByteSize,
+  PRODUCT_PHOTO_COMPRESS_OPTIONS,
+} from '../utils/photoCompress';
 
 interface PartPhotoUrlEditorProps {
   images: string[];
@@ -35,6 +42,8 @@ const HD_PRESETS = [
 export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, onChange }) => {
   // Track load state per slot index: 'idle' | 'loaded' | 'error'
   const [slotStatus, setSlotStatus] = useState<Record<number, 'idle' | 'loaded' | 'error'>>({});
+  const [compressingSlots, setCompressingSlots] = useState<Record<number, boolean>>({});
+  const [compressionNotice, setCompressionNotice] = useState<string | null>(null);
 
   // Ensure at least 4 slots are rendered
   const slots = images.length >= 4 ? images : [...images, ...Array(4 - images.length).fill('')];
@@ -56,6 +65,33 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
 
   const updateSlot = (index: number, rawValue: string) => {
     const normalized = normalizeImageUrl(rawValue);
+    if (
+      normalized.startsWith('data:image/') &&
+      getDataUrlByteSize(normalized) > 45 * 1024
+    ) {
+      setCompressingSlots((prev) => ({ ...prev, [index]: true }));
+      void compressImageDataUrl(normalized, PRODUCT_PHOTO_COMPRESS_OPTIONS)
+        .then((compressed) => {
+          const updated = [...slots];
+          updated[index] = compressed.dataUrl;
+          setSlotStatus((prev) => ({ ...prev, [index]: 'loaded' }));
+          setCompressionNotice(
+            `Photo ${index + 1} auto-compressed to ${compressed.sizeKb} KB WebP (${compressed.width}×${compressed.height}px)`
+          );
+          onChange(updated);
+        })
+        .catch(() => {
+          const updated = [...slots];
+          updated[index] = normalized;
+          setSlotStatus((prev) => ({ ...prev, [index]: 'idle' }));
+          onChange(updated);
+        })
+        .finally(() => {
+          setCompressingSlots((prev) => ({ ...prev, [index]: false }));
+        });
+      return;
+    }
+
     const updated = [...slots];
     updated[index] = normalized;
     setSlotStatus((prev) => ({ ...prev, [index]: normalized ? 'idle' : 'idle' }));
@@ -75,19 +111,46 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
     }
   };
 
-  const handleFileUpload = (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        const updated = [...slots];
-        updated[index] = reader.result;
-        setSlotStatus((prev) => ({ ...prev, [index]: 'loaded' }));
-        onChange(updated);
+  const handleFileUpload = async (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const updated = [...slots];
+    const nextStatus = { ...slotStatus };
+    const summaryParts: string[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const targetIdx = i === 0 ? index : updated.findIndex((u, slotIdx) => slotIdx !== index && !u.trim());
+      const resolvedIdx = targetIdx !== -1 ? targetIdx : Math.min(7, index + i);
+      if (resolvedIdx >= updated.length && updated.length < 8) {
+        updated.push('');
       }
-    };
-    reader.readAsDataURL(file);
+      if (resolvedIdx >= updated.length) break;
+
+      setCompressingSlots((prev) => ({ ...prev, [resolvedIdx]: true }));
+      try {
+        const compressed = await compressImageFileToDataUrl(file, PRODUCT_PHOTO_COMPRESS_OPTIONS);
+        updated[resolvedIdx] = compressed.dataUrl;
+        nextStatus[resolvedIdx] = 'loaded';
+        summaryParts.push(`Photo ${resolvedIdx + 1}: ${compressed.sizeKb} KB`);
+      } catch (err) {
+        setCompressionNotice(
+          err instanceof Error
+            ? err.message
+            : `Could not compress ${file.name}. Please choose a JPG, PNG, or WebP image.`
+        );
+      } finally {
+        setCompressingSlots((prev) => ({ ...prev, [resolvedIdx]: false }));
+      }
+    }
+
+    setSlotStatus(nextStatus);
+    if (summaryParts.length > 0) {
+      setCompressionNotice(`Auto-compressed to WebP (≤480px): ${summaryParts.join(' · ')}`);
+    }
+    onChange(updated);
   };
 
   const handleMakeMain = (index: number) => {
@@ -211,8 +274,13 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
             </li>
           </ol>
           <p className="text-[10px] text-slate-400">
-            ✓ Direct Image URL (JPG / PNG / WEBP) · ✓ Google Images · ✓ Google Drive Share Link · ✓ Dropbox · ✓ Phone/PC Upload — सभी सपोर्टेड हैं।
+            ✓ Direct Image URL (JPG / PNG / WEBP) · ✓ Google Images · ✓ Google Drive Share Link · ✓ Phone/PC Upload (auto-compressed ≤480px WebP under ~45 KB).
           </p>
+          {compressionNotice && (
+            <p className="text-[10.5px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1">
+              {compressionNotice}
+            </p>
+          )}
         </div>
       </div>
 
@@ -334,15 +402,26 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
                     </button>
 
                     <label className="cursor-pointer inline-flex items-center gap-1 px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-semibold text-[10px] rounded-md transition-colors">
-                      <Upload className="w-3 h-3" />
-                      <span>Upload File</span>
+                      {compressingSlots[idx] ? (
+                        <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
+                      ) : (
+                        <Upload className="w-3 h-3" />
+                      )}
+                      <span>{compressingSlots[idx] ? 'Compressing...' : 'Upload File'}</span>
                       <input
                         type="file"
                         accept="image/*"
-                        onChange={(e) => handleFileUpload(idx, e)}
+                        multiple
+                        disabled={Boolean(compressingSlots[idx])}
+                        onChange={(e) => void handleFileUpload(idx, e)}
                         className="hidden"
                       />
                     </label>
+                    {cleanUrl.startsWith('data:image/') && (
+                      <span className="text-[9.5px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
+                        {Math.max(1, Math.round(getDataUrlByteSize(cleanUrl) / 1024))} KB
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

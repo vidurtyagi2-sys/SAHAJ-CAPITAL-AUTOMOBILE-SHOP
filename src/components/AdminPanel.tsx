@@ -51,6 +51,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     deleteCategory,
     addProduct,
     updateProduct,
+    updateProductAndSync,
     deleteProduct,
     bulkDeleteProducts,
     updateStock,
@@ -391,6 +392,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onDeletePartRequest={setPartToDelete}
             onUpdateStock={updateStock}
             onQuickSaveProduct={handleQuickSaveProduct}
+            onCompressProductPhotos={updateProductAndSync}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 6000)}
             activeTestProduct={activeTestProduct}
             onToggleTestProduct={handleToggleTestProduct}
           />

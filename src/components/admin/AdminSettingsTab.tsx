@@ -3,6 +3,8 @@ import { StoreSettings } from '../../types';
 import { GooglePayQrCard } from '../GooglePayQrCard';
 import { DelhiveryStatus, DelhiveryServiceabilityResult } from '../../utils/delhiveryApi';
 import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
+import { compressImageFileToDataUrl, LOGO_COMPRESS_OPTIONS } from '../../utils/photoCompress';
+import { resolvePublicAssetUrl } from '../../utils/imageUrl';
 import {
   Truck,
   ShieldCheck,
@@ -14,6 +16,8 @@ import {
   Store,
   MapPin,
   Percent,
+  Upload,
+  X,
 } from 'lucide-react';
 
 interface AdminSettingsTabProps {
@@ -49,6 +53,8 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
 }) => {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [draft, setDraft] = useState<StoreSettings>(() => ({ ...settings }));
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoStatus, setLogoStatus] = useState<string | null>(null);
 
   const paymentSave = useSaveFeedback();
   const storeDetailsSave = useSaveFeedback();
@@ -65,6 +71,23 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
     setDraft((prev) => ({ ...prev, ...patch }));
   };
 
+  const handleLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLogoUploading(true);
+    setLogoStatus(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, LOGO_COMPRESS_OPTIONS);
+      patchDraft({ logoUrl: compressed.dataUrl });
+      setLogoStatus(`Optimized logo ready (${compressed.width}x${compressed.height}px · ${compressed.sizeKb} KB). Click Save Store Details to publish.`);
+    } catch (err) {
+      setLogoStatus(err instanceof Error ? err.message : 'Could not optimize logo image.');
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
   const codEnabled = draft.enableCod !== false;
   const upiQrEnabled = draft.enableUpiQr !== false;
 
@@ -78,6 +101,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
   const isStoreDetailsDirty = useMemo(
     () =>
       draft.storeName !== settings.storeName ||
+      (draft.logoUrl || '') !== (settings.logoUrl || '') ||
       draft.upiId !== settings.upiId ||
       draft.phone !== settings.phone ||
       draft.whatsapp !== settings.whatsapp ||
@@ -127,15 +151,17 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
     storeDetailsSave.runSave(() => {
       updateSettings({
         storeName: draft.storeName.trim() || settings.storeName,
+        logoUrl: (draft.logoUrl || '').trim(),
         upiId: draft.upiId.trim(),
         phone: draft.phone.trim(),
         whatsapp: draft.whatsapp.trim(),
         email: draft.email.trim(),
         gstin: (draft.gstin || '09BJDPT6746B1Z0').trim().toUpperCase(),
       });
+      setLogoStatus(null);
       onNotify?.(
         'Saved successfully! Store & Contact Details updated',
-        'Store Name, UPI ID, Phone, WhatsApp, Email & GSTIN saved to Store & Firestore.'
+        'Store Name, Logo, UPI ID, Phone, WhatsApp, Email & GSTIN saved to Store & Firestore.'
       );
     });
   };
@@ -451,6 +477,68 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               onChange={(e) => patchDraft({ storeName: e.target.value })}
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-amber-500"
             />
+          </div>
+
+          {/* Store Brand Logo (Auto-compressed to max 300px WebP/PNG under 30 KB) */}
+          <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-slate-200 font-bold text-xs block">
+                  Store Brand Logo (Auto-Compressed ≤ 300px · Under 30 KB)
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Any uploaded custom logo is automatically resized &amp; compressed for fast mobile loading.
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 border border-sky-500/40 rounded-lg text-[11px] font-bold transition-colors">
+                  {logoUploading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>{logoUploading ? 'Compressing...' : 'Upload Custom Logo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={logoUploading}
+                    onChange={handleLogoFileUpload}
+                    className="hidden"
+                  />
+                </label>
+                {draft.logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      patchDraft({ logoUrl: '' });
+                      setLogoStatus('Reverted to default brand logo. Click Save Store Details to apply.');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Default Logo</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-3 pt-1">
+              <div className="h-12 px-3 rounded-lg bg-white border border-slate-700 flex items-center justify-center shrink-0">
+                <img
+                  src={
+                    (draft.logoUrl && draft.logoUrl.trim()) ||
+                    resolvePublicAssetUrl('assets/aistudio/logo-transparent-png_2e6cd935.png')
+                  }
+                  alt="Store Logo Preview"
+                  width={140}
+                  height={44}
+                  decoding="async"
+                  className="h-10 w-auto max-w-[140px] object-contain"
+                />
+              </div>
+              <span className="text-[11px] text-slate-400">
+                {logoStatus || (draft.logoUrl ? 'Using custom compressed logo.' : 'Using default brand logo asset.')}
+              </span>
+            </div>
           </div>
 
           <div>

@@ -5,6 +5,7 @@ import {
   safeDualGet,
   safeDualRemove,
   safeDualSet,
+  stripLargeBase64ForStorage,
 } from './safeStorage';
 
 export const PENDING_RAZORPAY_ORDER_KEY = 'pending_razorpay_order';
@@ -84,7 +85,10 @@ export function saveActiveOrderId(orderDocId: string, orderSnapshot?: Order): vo
   if (orderSnapshot) {
     inMemoryActiveOrderSnapshot = orderSnapshot;
     try {
-      safeDualSet(SCA_ACTIVE_ORDER_SNAPSHOT_KEY, JSON.stringify(orderSnapshot));
+      safeDualSet(
+        SCA_ACTIVE_ORDER_SNAPSHOT_KEY,
+        JSON.stringify(stripLargeBase64ForStorage(orderSnapshot))
+      );
     } catch {
       // ignore serialization issues
     }
@@ -156,7 +160,7 @@ export function savePendingRazorpayCheckout(
     status: 'awaiting_payment',
   };
   inMemoryPendingCheckout = record;
-  safeDualSet(PENDING_RAZORPAY_ORDER_KEY, JSON.stringify(record));
+  safeDualSet(PENDING_RAZORPAY_ORDER_KEY, JSON.stringify(stripLargeBase64ForStorage(record)));
   safeDualRemove(LEGACY_PENDING_RAZORPAY_KEY);
   return record;
 }
@@ -218,7 +222,7 @@ export function markPendingRazorpayCaptured(
     ...(savedOrderId ? { savedOrderId } : {}),
   };
   inMemoryPendingCheckout = updated;
-  safeDualSet(PENDING_RAZORPAY_ORDER_KEY, JSON.stringify(updated));
+  safeDualSet(PENDING_RAZORPAY_ORDER_KEY, JSON.stringify(stripLargeBase64ForStorage(updated)));
   return updated;
 }
 
