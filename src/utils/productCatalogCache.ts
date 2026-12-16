@@ -1,4 +1,9 @@
 import { SparePart } from '../types';
+import {
+  FALLBACK_PRODUCT_IMAGE,
+  getBase64ImageSizeKb,
+  isHeavyBase64Image,
+} from './imageUrl';
 
 const IDB_NAME = 'sahaj_moto_catalog_idb';
 const IDB_VERSION = 1;
@@ -45,30 +50,41 @@ function openCatalogDb(): Promise<IDBDatabase | null> {
 }
 
 /**
- * Strips any abnormally large inline Base64 data URIs (>80 KB) from cached copies only,
+ * Strips any inline Base64 data:image URIs (>40 KB) from cached copies only,
  * keeping all regular image URLs and compact thumbnails completely intact.
  */
 function sanitizeProductForIdbCache(part: SparePart): SparePart {
-  const MAX_DATA_URI_CHARS = 80_000;
+  let flaggedHeavy = Boolean(part.hasHeavyBase64Image);
+  let maxHeavyKb = part.heavyBase64SizeKb || 0;
+
   const cleanUrl = (url: unknown): string => {
     if (typeof url !== 'string') return '';
-    if (url.startsWith('data:') && url.length > MAX_DATA_URI_CHARS) return '';
+    if (isHeavyBase64Image(url)) {
+      flaggedHeavy = true;
+      maxHeavyKb = Math.max(maxHeavyKb, getBase64ImageSizeKb(url));
+      return FALLBACK_PRODUCT_IMAGE;
+    }
     return url;
   };
 
-  const nextImageUrl = cleanUrl(part.imageUrl);
+  const nextImageUrl = cleanUrl(part.imageUrl) || FALLBACK_PRODUCT_IMAGE;
   const nextImages = Array.isArray(part.images)
     ? part.images.map(cleanUrl).filter(Boolean)
     : undefined;
 
-  if (nextImageUrl === part.imageUrl && (!nextImages || nextImages.length === part.images?.length)) {
+  if (
+    nextImageUrl === part.imageUrl &&
+    (!nextImages || nextImages.every((img, idx) => img === part.images?.[idx])) &&
+    flaggedHeavy === Boolean(part.hasHeavyBase64Image)
+  ) {
     return part;
   }
 
   return {
     ...part,
     imageUrl: nextImageUrl,
-    ...(nextImages ? { images: nextImages } : {}),
+    ...(nextImages ? { images: nextImages.length > 0 ? nextImages : [FALLBACK_PRODUCT_IMAGE] } : {}),
+    ...(flaggedHeavy ? { hasHeavyBase64Image: true, heavyBase64SizeKb: maxHeavyKb } : {}),
   };
 }
 

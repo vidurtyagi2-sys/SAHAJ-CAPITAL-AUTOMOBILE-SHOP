@@ -3465,13 +3465,33 @@ ${deliveryMetaHtml}
   app.post('/api/order-webhook', handleOrderNotifyWebhook);
 
   // --------------------------------------------------------------------------
-  // 7. Automatic Server-Side Product Image Optimization (Resize + WebP)
+  // 7. Automatic Server-Side Product Image Optimization (Resize + WebP + LRU)
   // --------------------------------------------------------------------------
-  const IMAGE_OPT_CACHE_MAX_ENTRIES = 120;
-  const IMAGE_OPT_CACHE_MAX_BYTES = 8 * 1024 * 1024; // 8 MB RAM ceiling
+  const IMAGE_OPT_CACHE_MAX_ENTRIES = 300;
+  const IMAGE_OPT_CACHE_MAX_BYTES = 18 * 1024 * 1024; // 18 MB ceiling (~300 x 30-45 KB WebP buffers)
   const IMAGE_OPT_MAX_INPUT_BYTES = 12 * 1024 * 1024; // 12 MB max source download
-  const IMAGE_OPT_FETCH_TIMEOUT_MS = 8000;
-  const IMAGE_OPT_CACHE_CONTROL = 'public, max-age=2592000';
+  const IMAGE_OPT_FETCH_TIMEOUT_MS = 4000; // Strict 4000ms AbortController timeout
+  const IMAGE_OPT_CACHE_CONTROL = 'public, max-age=2592000, immutable';
+  const FALLBACK_WEBP_CANDIDATES = [
+    path.resolve(__dirname, 'public', 'assets', 'aistudio', 'fallback_engine_piston.webp'),
+    path.resolve(__dirname, 'dist', 'assets', 'aistudio', 'fallback_engine_piston.webp'),
+  ];
+  let cachedFallbackWebpBuffer: Buffer | null | undefined = undefined;
+  const getFallbackWebpBuffer = (): Buffer | null => {
+    if (cachedFallbackWebpBuffer !== undefined) return cachedFallbackWebpBuffer;
+    for (const candidate of FALLBACK_WEBP_CANDIDATES) {
+      try {
+        if (fs.existsSync(candidate)) {
+          cachedFallbackWebpBuffer = fs.readFileSync(candidate);
+          return cachedFallbackWebpBuffer;
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+    cachedFallbackWebpBuffer = null;
+    return null;
+  };
   const SAFE_RASTER_MIME_TYPES = new Set([
     'image/jpeg',
     'image/jpg',
@@ -3595,7 +3615,7 @@ ${deliveryMetaHtml}
 
   const fetchExternalImageSafely = async (
     initialUrl: URL
-  ): Promise<{ buffer: Buffer; contentType: string } | null> => {
+  ): Promise<{ buffer: Buffer; contentType: string; timedOut?: false } | { timedOut: true } | null> => {
     let currentUrl = initialUrl;
 
     for (let hop = 0; hop <= 3; hop += 1) {
@@ -3659,6 +3679,11 @@ ${deliveryMetaHtml}
 
         if (totalBytes === 0) return null;
         return { buffer: Buffer.concat(chunks, totalBytes), contentType: rawCt };
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return { timedOut: true };
+        }
+        return null;
       } finally {
         clearTimeout(timeout);
       }
@@ -3678,7 +3703,7 @@ ${deliveryMetaHtml}
     const targetWidth =
       Number.isFinite(requestedWidth) && requestedWidth > 0
         ? Math.max(80, Math.min(1200, Math.round(requestedWidth)))
-        : 400;
+        : 320;
 
     const validatedUrl = await validateSafeExternalImageUrl(rawUrl);
     if (!validatedUrl) {
@@ -3694,19 +3719,37 @@ ${deliveryMetaHtml}
 
     const cached = optimizedImageCache.get(cacheKey);
     if (cached) {
-      // Refresh LRU position
+      // Refresh LRU position for instant <50ms repeat loads
       optimizedImageCache.delete(cacheKey);
       optimizedImageCache.set(cacheKey, cached);
       res.setHeader('Content-Type', cached.contentType);
       res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+      res.setHeader('X-Image-Cache', 'HIT');
       res.status(200).send(cached.buffer);
       return;
     }
 
+    const sendFallbackOrRedirect = (preferPlaceholder: boolean) => {
+      if (preferPlaceholder) {
+        const fallbackBuf = getFallbackWebpBuffer();
+        if (fallbackBuf) {
+          res.setHeader('Content-Type', 'image/webp');
+          res.setHeader('Cache-Control', 'public, max-age=300');
+          res.status(200).send(fallbackBuf);
+          return;
+        }
+      }
+      res.redirect(302, normalizedSourceUrl);
+    };
+
     try {
       const fetched = await fetchExternalImageSafely(validatedUrl);
       if (!fetched) {
-        res.redirect(302, normalizedSourceUrl);
+        sendFallbackOrRedirect(false);
+        return;
+      }
+      if ('timedOut' in fetched && fetched.timedOut) {
+        sendFallbackOrRedirect(true);
         return;
       }
 
@@ -3716,12 +3759,13 @@ ${deliveryMetaHtml}
           const webpBuffer: Buffer = await sharpFn(fetched.buffer)
             .rotate()
             .resize({ width: targetWidth, withoutEnlargement: true })
-            .webp({ quality: 72 })
+            .webp({ quality: 70 })
             .toBuffer();
 
           setOptimizedImageCache(cacheKey, { buffer: webpBuffer, contentType: 'image/webp' });
           res.setHeader('Content-Type', 'image/webp');
           res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+          res.setHeader('X-Image-Cache', 'MISS');
           res.status(200).send(webpBuffer);
           return;
         } catch {
@@ -3735,9 +3779,10 @@ ${deliveryMetaHtml}
       });
       res.setHeader('Content-Type', fetched.contentType);
       res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+      res.setHeader('X-Image-Cache', 'MISS');
       res.status(200).send(fetched.buffer);
     } catch {
-      res.redirect(302, normalizedSourceUrl);
+      sendFallbackOrRedirect(false);
     }
   });
 

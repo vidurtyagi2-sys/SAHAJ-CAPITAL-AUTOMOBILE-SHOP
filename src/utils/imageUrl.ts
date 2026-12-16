@@ -47,6 +47,43 @@ const LEGACY_LOCAL_ASSET_MAP: Record<string, string> = {
 export const FALLBACK_PRODUCT_IMAGE = ENGINE_PISTON_WEBP;
 export const DEFAULT_PART_IMAGE = FALLBACK_PRODUCT_IMAGE;
 
+/** 40 KB ceiling for inline Base64 data:image strings in runtime memory */
+export const MAX_INLINE_BASE64_IMAGE_BYTES = 40 * 1024;
+
+/**
+ * Returns true when an image string is an inline `data:image` Base64 string exceeding 40 KB.
+ */
+export function isHeavyBase64Image(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!/^data:image\//i.test(trimmed)) return false;
+  return trimmed.length > MAX_INLINE_BASE64_IMAGE_BYTES;
+}
+
+/**
+ * Estimates the size in KB of a `data:image` Base64 string (0 for non-Base64 strings).
+ */
+export function getBase64ImageSizeKb(rawUrl: unknown): number {
+  if (typeof rawUrl !== 'string') return 0;
+  const trimmed = rawUrl.trim();
+  if (!/^data:image\//i.test(trimmed)) return 0;
+  return Math.round(trimmed.length / 1024);
+}
+
+/**
+ * Replaces any >40 KB Base64 `data:image` string with the lightweight local WebP fallback
+ * in runtime memory only (never modifies Firestore documents).
+ */
+export function sanitizeRuntimeProductImage(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (isHeavyBase64Image(trimmed)) {
+    return FALLBACK_PRODUCT_IMAGE;
+  }
+  return trimmed;
+}
+
 /**
  * Normalizes any pasted image address / URL so it loads cleanly in <img> tags.
  * Supports:
@@ -171,8 +208,9 @@ export function normalizeImageUrl(rawUrl: string | undefined | null): string {
  */
 export function getOptimizedProductImageUrl(
   rawUrl: string | undefined | null,
-  width: number = 400
+  width: number = 320
 ): string {
+  if (isHeavyBase64Image(rawUrl)) return FALLBACK_PRODUCT_IMAGE;
   const normalized = normalizeImageUrl(rawUrl);
   if (!normalized) return FALLBACK_PRODUCT_IMAGE;
 
@@ -185,7 +223,7 @@ export function getOptimizedProductImageUrl(
   }
 
   const safeWidth =
-    Number.isFinite(width) && width > 0 ? Math.max(80, Math.min(1200, Math.round(width))) : 400;
+    Number.isFinite(width) && width > 0 ? Math.max(80, Math.min(1200, Math.round(width))) : 320;
 
   return `${API_BASE}/api/optimize-image?url=${encodeURIComponent(normalized)}&w=${safeWidth}`;
 }

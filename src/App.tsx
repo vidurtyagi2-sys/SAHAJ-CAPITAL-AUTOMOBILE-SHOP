@@ -43,23 +43,52 @@ import {
   updateDocumentSeo,
 } from './utils/seoRoutes';
 import {
+  buildOrderFromLastPaidSnapshot,
   buildRecoveredOrderLookup,
   clearActiveOrderId,
+  clearLastPaidOrderFromSession,
+  clearPaymentSuccessUrlParams,
   clearPendingRazorpayCheckout,
   disableBeforeUnloadOnMobile,
   extractOrderConfirmedFromUrl,
   extractPaymentFailedFromUrl,
+  extractPaymentSuccessFromUrl,
   extractRazorpayPaymentIdFromUrl,
   getActiveOrderId,
   getActiveOrderSnapshot,
   getCompletedOrderIdForPayment,
+  loadLastPaidOrderFromSession,
   loadPendingRazorpayCheckout,
+  saveLastPaidOrderToSession,
+  setPaymentSuccessUrlParams,
   setRazorpayCheckoutPaused,
+  snapshotFromConfirmedOrder,
   stripRazorpayParamsFromUrl,
 } from './utils/pendingRazorpayOrder';
 import { API_BASE } from './utils/apiBase';
 import { markOrderEmailSent, sendOrderConfirmationEmail } from './utils/orderEmail';
 import { triggerOrderSmsWebhook } from './utils/orderWebhook';
+
+function getInitialPaymentSuccessOrder(): Order | null {
+  if (typeof window === 'undefined') return null;
+  const sessionSnap = loadLastPaidOrderFromSession();
+  if (sessionSnap) {
+    return buildOrderFromLastPaidSnapshot(sessionSnap);
+  }
+  const urlSuccess = extractPaymentSuccessFromUrl();
+  if (urlSuccess.isSuccess) {
+    const orderId = urlSuccess.orderId || 'CONFIRMED-ORDER';
+    return buildOrderFromLastPaidSnapshot({
+      orderId,
+      paymentId: extractRazorpayPaymentIdFromUrl() || '',
+      amount: 0,
+      customerName: 'Valued Customer',
+      items: [],
+      timestamp: Date.now(),
+    });
+  }
+  return null;
+}
 
 export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog';
 
@@ -96,9 +125,13 @@ function StorefrontApp() {
   const [pendingRouteProductSlug, setPendingRouteProductSlug] = useState<string | null>(null);
   const [pendingRouteCategorySlug, setPendingRouteCategorySlug] = useState<string | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [recoveredOrder, setRecoveredOrder] = useState<Order | null>(() =>
+    getInitialPaymentSuccessOrder()
+  );
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(() =>
+    Boolean(getInitialPaymentSuccessOrder())
+  );
   const [isRazorpayActive, setIsRazorpayActive] = useState(false);
-  const [recoveredOrder, setRecoveredOrder] = useState<Order | null>(null);
   const [resumedDraftOrder, setResumedDraftOrder] = useState<Order | null>(null);
   const [activeRecoveryBannerOrder, setActiveRecoveryBannerOrder] = useState<Order | null>(null);
   const ordersRef = useRef(orders);
@@ -131,9 +164,15 @@ function StorefrontApp() {
   recoveredOrderRef.current = recoveredOrder;
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
+  const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive || Boolean(recoveredOrder);
   const isMobileAnimationsPaused = isCheckoutMediaPaused || isMobileViewport;
-  const isMobileCheckoutLiteMode = (isCheckoutOpen || isRazorpayActive) && isMobileViewport;
+  // Completely unmount heavy catalog, hero, marquees, blog & footer whenever CheckoutModal,
+  // Razorpay popup, CheckoutSuccessView, or ?payment_success=1 is active so Chrome holds zero catalog DOM in RAM.
+  const isCheckoutIsolated =
+    isCheckoutOpen ||
+    isRazorpayActive ||
+    Boolean(recoveredOrder) ||
+    extractPaymentSuccessFromUrl().isSuccess;
 
   useEffect(() => {
     const updateViewport = () => {
@@ -220,6 +259,42 @@ function StorefrontApp() {
       if (isInitialLoad) {
         disableBeforeUnloadOnMobile();
         setRazorpayCheckoutPaused(false);
+      }
+
+      // If ?payment_success=1 or sahaj_last_paid_order is active, guarantee CheckoutSuccessView stays mounted
+      // and hydrate full order details if we only have a minimal URL placeholder.
+      const urlPaymentSuccess = extractPaymentSuccessFromUrl();
+      const sessionLastPaid = loadLastPaidOrderFromSession();
+      if (urlPaymentSuccess.isSuccess || sessionLastPaid) {
+        const targetId = sessionLastPaid?.orderId || urlPaymentSuccess.orderId;
+        if (!recoveredOrderRef.current || !isCheckoutOpenRef.current) {
+          const restored = sessionLastPaid
+            ? buildOrderFromLastPaidSnapshot(sessionLastPaid)
+            : getInitialPaymentSuccessOrder();
+          if (restored && isMountedRef.current) {
+            setRecoveredOrder(restored);
+            setIsCheckoutOpen(true);
+            setIsRazorpayActive(false);
+          }
+        }
+        if (targetId && (!sessionLastPaid || sessionLastPaid.amount === 0)) {
+          const existingLocal = buildRecoveredOrderLookup(ordersRef.current, undefined, targetId);
+          if (existingLocal && isMountedRef.current) {
+            saveLastPaidOrderToSession(snapshotFromConfirmedOrder(existingLocal));
+            setRecoveredOrder(existingLocal);
+          } else {
+            try {
+              const fromDb = await fetchOrderByIdRef.current(targetId);
+              if (fromDb && isMountedRef.current) {
+                saveLastPaidOrderToSession(snapshotFromConfirmedOrder(fromDb));
+                setRecoveredOrder(fromDb);
+              }
+            } catch {
+              // Keep displaying current CheckoutSuccessView slip cleanly
+            }
+          }
+        }
+        return;
       }
 
       // Never interfere with an already-open Payment Confirmation Slip
@@ -401,6 +476,8 @@ function StorefrontApp() {
         clearActiveOrderId();
         clearPendingRazorpayCheckout();
         clearCartRef.current();
+        saveLastPaidOrderToSession(snapshotFromConfirmedOrder(finalConfirmedOrder));
+        setPaymentSuccessUrlParams(finalConfirmedOrder.id);
 
         if (isMountedRef.current) {
           setPaymentFailedNotice(null);
@@ -539,6 +616,8 @@ function StorefrontApp() {
               clearActiveOrderId();
               clearPendingRazorpayCheckout();
               clearCartRef.current();
+              saveLastPaidOrderToSession(snapshotFromConfirmedOrder(savedOrder));
+              setPaymentSuccessUrlParams(savedOrder.id);
 
               if (isMountedRef.current) {
                 setActiveRecoveryBannerOrder(null);
@@ -577,6 +656,8 @@ function StorefrontApp() {
             clearActiveOrderId();
             clearPendingRazorpayCheckout();
             clearCartRef.current();
+            saveLastPaidOrderToSession(snapshotFromConfirmedOrder(fetched));
+            setPaymentSuccessUrlParams(fetched.id);
             setActiveRecoveryBannerOrder(null);
             setRecoveredOrder(fetched);
             setIsCheckoutOpen(true);
@@ -984,9 +1065,9 @@ function StorefrontApp() {
         </div>
       )}
 
-      {/* Main Content: Unmount heavy storefront sliders, marquees & catalog on mobile whenever CheckoutModal or Razorpay is open to prevent Android Chrome OOM ("Aw, Snap!") */}
+      {/* Main Content: Completely unmount heavy HeroSection, HomeBannerSlider, CatalogSection, BikeBrandMarquee, OemBrandsMarquee, BlogSection & Footer whenever CheckoutModal, Razorpay, CheckoutSuccessView, or ?payment_success=1 is active */}
       <main className="flex-1">
-        {isMobileCheckoutLiteMode ? (
+        {isCheckoutIsolated ? (
           isRazorpayActive ? (
             <div className="min-h-[60vh] flex flex-col items-center justify-center px-6 py-16 text-center bg-white">
               <div className="w-12 h-12 rounded-full border-4 border-red-200 border-t-red-600 animate-spin mb-4" />
@@ -1070,8 +1151,8 @@ function StorefrontApp() {
         )}
       </main>
 
-      {/* Footer (Unmounted during mobile Checkout / Razorpay to maximize free RAM) */}
-      {!isMobileCheckoutLiteMode && (
+      {/* Footer & CourierPartnersMarquee (Completely unmounted during Checkout / Razorpay / Payment Success Slip) */}
+      {!isCheckoutIsolated && (
         <Footer
           onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
           onOpenPolicies={(tab) => {
@@ -1128,7 +1209,15 @@ function StorefrontApp() {
       <CheckoutModal
         isOpen={isCheckoutOpen}
         onClose={() => {
-          const wasShowingConfirmedReceipt = Boolean(recoveredOrder);
+          const wasShowingConfirmedReceipt = Boolean(
+            recoveredOrder ||
+              extractPaymentSuccessFromUrl().isSuccess ||
+              loadLastPaidOrderFromSession()
+          );
+          if (wasShowingConfirmedReceipt) {
+            clearLastPaidOrderFromSession();
+            clearPaymentSuccessUrlParams();
+          }
           setIsCheckoutOpen(false);
           setRecoveredOrder(null);
           setResumedDraftOrder(null);
@@ -1138,13 +1227,20 @@ function StorefrontApp() {
             pushCleanPath('/');
           }
         }}
-        onOrderSuccess={() => {
+        onOrderSuccess={(confirmedOrd) => {
+          saveLastPaidOrderToSession(snapshotFromConfirmedOrder(confirmedOrd));
+          setPaymentSuccessUrlParams(confirmedOrd.id);
+          setRecoveredOrder(confirmedOrd);
           setActiveRecoveryBannerOrder(null);
         }}
         onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
         onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
         recoveredOrder={recoveredOrder}
-        onClearRecoveredOrder={() => setRecoveredOrder(null)}
+        onClearRecoveredOrder={() => {
+          clearLastPaidOrderFromSession();
+          clearPaymentSuccessUrlParams();
+          setRecoveredOrder(null);
+        }}
         resumedDraftOrder={resumedDraftOrder}
         onClearResumedDraftOrder={() => setResumedDraftOrder(null)}
         onRazorpayActiveChange={setIsRazorpayActive}
@@ -1193,8 +1289,8 @@ function StorefrontApp() {
         onClose={() => setInvoiceOrder(null)}
       />
 
-      {/* Floating Scroll-to-Top & Action Buttons (Hidden on mobile while Checkout / Razorpay is active) */}
-      {!isMobileCheckoutLiteMode && (
+      {/* Floating Scroll-to-Top & Action Buttons (Unmounted while Checkout / Razorpay / Success Slip is active) */}
+      {!isCheckoutIsolated && (
         <>
           <button
             type="button"

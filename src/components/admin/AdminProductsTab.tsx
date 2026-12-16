@@ -1,7 +1,13 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { SparePart } from '../../types';
 import { exportPartsToExcel } from '../../utils/excelExport';
-import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../../utils/imageUrl';
+import {
+  normalizeImageUrl,
+  handleImageErrorFallback,
+  DEFAULT_PART_IMAGE,
+  isHeavyBase64Image,
+  getBase64ImageSizeKb,
+} from '../../utils/imageUrl';
 import { getEffectiveCompatibleBikes } from '../../utils/bikeCompatibility';
 import { AdminSaveButton, SaveVisualState } from './AdminSaveButton';
 import {
@@ -27,6 +33,7 @@ import {
   RotateCcw,
   Save,
   Package,
+  ImageOff,
 } from 'lucide-react';
 
 interface RowDraft {
@@ -254,6 +261,79 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setPrioritySaveStatus('idle');
   };
 
+  const [showHeavyBrokenOnly, setShowHeavyBrokenOnly] = useState(false);
+  const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
+
+  const markProductImageBroken = (productId: string) => {
+    setBrokenImageIds((prev) => (prev[productId] ? prev : { ...prev, [productId]: true }));
+  };
+
+  const clearProductImageBroken = (productId: string) => {
+    setBrokenImageIds((prev) => {
+      if (!prev[productId]) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+  };
+
+  const getProductImageIssue = (
+    product: SparePart
+  ): { kind: 'heavy-base64' | 'missing' | 'broken'; label: string } | null => {
+    if (
+      product.hasHeavyBase64Image ||
+      isHeavyBase64Image(product.imageUrl) ||
+      (Array.isArray(product.images) && product.images.some((img) => isHeavyBase64Image(img)))
+    ) {
+      const kb =
+        product.heavyBase64SizeKb ||
+        Math.max(
+          getBase64ImageSizeKb(product.imageUrl),
+          ...(Array.isArray(product.images) ? product.images.map(getBase64ImageSizeKb) : [0])
+        );
+      return {
+        kind: 'heavy-base64',
+        label: kb > 0 ? `Heavy Base64 (~${kb} KB)` : 'Heavy Base64 (>40 KB)',
+      };
+    }
+
+    const normalized = normalizeImageUrl(product.imageUrl);
+    if (
+      !normalized ||
+      normalized === DEFAULT_PART_IMAGE ||
+      normalized.includes('fallback_engine_piston.webp')
+    ) {
+      return {
+        kind: 'missing',
+        label: 'Missing / Fallback Image',
+      };
+    }
+
+    if (brokenImageIds[product.id]) {
+      return {
+        kind: 'broken',
+        label: 'Broken Image URL',
+      };
+    }
+
+    return null;
+  };
+
+  const flaggedHeavyBrokenCount = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < filteredProducts.length; i += 1) {
+      if (getProductImageIssue(filteredProducts[i])) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [filteredProducts, brokenImageIds]);
+
+  const displayedProducts = useMemo(() => {
+    if (!showHeavyBrokenOnly) return filteredProducts;
+    return filteredProducts.filter((p) => Boolean(getProductImageIssue(p)));
+  }, [filteredProducts, showHeavyBrokenOnly, brokenImageIds]);
+
   useEffect(() => {
     return () => {
       timersRef.current.forEach((id) => window.clearTimeout(id));
@@ -264,7 +344,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     try {
       const dateStamp = new Date().toISOString().slice(0, 10);
       const fileName = `sahaj-products-backup-${dateStamp}.json`;
-      const jsonContent = JSON.stringify(products, null, 2);
+      const cleanExport = products.map(({ hasHeavyBase64Image: _h, heavyBase64SizeKb: _kb, ...rest }) => rest);
+      const jsonContent = JSON.stringify(cleanExport, null, 2);
       const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -648,6 +729,33 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSubView('products');
+              setShowHeavyBrokenOnly((prev) => !prev);
+            }}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ${
+              showHeavyBrokenOnly && activeSubView === 'products'
+                ? 'bg-rose-600 text-white shadow-sm'
+                : 'bg-slate-900 text-rose-300 hover:bg-slate-800 hover:text-rose-200 border border-rose-500/35'
+            }`}
+            title="Flag products with >40 KB Base64 strings, missing images, or broken URLs"
+          >
+            <ImageOff className="w-3.5 h-3.5" />
+            <span>Find Heavy / Broken Images</span>
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums ${
+                showHeavyBrokenOnly && activeSubView === 'products'
+                  ? 'bg-white/20 text-white'
+                  : flaggedHeavyBrokenCount > 0
+                    ? 'bg-rose-500/20 text-rose-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
+              }`}
+            >
+              {flaggedHeavyBrokenCount}
+            </span>
+          </button>
         </div>
 
         {priorityDirty && (
@@ -909,12 +1017,39 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         </div>
       </div>
 
+      {/* Heavy / Broken Images Active Filter Banner */}
+      {showHeavyBrokenOnly && (
+        <div className="p-3.5 rounded-xl border border-rose-500/50 bg-rose-950/35 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <ImageOff className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-rose-200">
+                Heavy / Broken Images Checker Active ({displayedProducts.length} flagged)
+              </p>
+              <p className="text-[11px] text-rose-200/80">
+                Showing products with large Base64 images (&gt;40 KB), missing/fallback images, or URLs that failed to load. Click <strong className="text-white">Photo</strong> on any row to paste a fast image URL — existing products are untouched.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowHeavyBrokenOnly(false)}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 transition-colors"
+          >
+            Show All Parts ({filteredProducts.length})
+          </button>
+        </div>
+      )}
+
       {/* Inline Edit Hint */}
       <div className="px-3.5 py-2 bg-slate-900/80 border border-slate-800 rounded-xl text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
         <span>
           Quick Inline Edit: Change <strong className="text-slate-200">Price, MRP, or Stock</strong> right inside any row and click its <strong className="text-emerald-400">Save</strong> button to sync instantly without leaving this page.
         </span>
-        <span className="text-slate-500 tabular-nums">Showing {filteredProducts.length} part(s)</span>
+        <span className="text-slate-500 tabular-nums">
+          Showing {displayedProducts.length} part(s)
+          {showHeavyBrokenOnly ? ` of ${filteredProducts.length}` : ''}
+        </span>
       </div>
 
       {/* Active Delete Bar for Selected Spare Parts */}
@@ -981,11 +1116,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
-              {filteredProducts.map((product) => {
+              {displayedProducts.map((product) => {
                 const isSelected = selectedProductIds.includes(product.id);
                 const draft = getRowValues(product);
                 const dirty = isRowDirty(product);
                 const saveState = rowSaveStates[product.id] ?? 'idle';
+                const imageIssue = getProductImageIssue(product);
+                const normalizedAdminThumb = normalizeImageUrl(product.imageUrl) || DEFAULT_PART_IMAGE;
 
                 return (
                   <tr
@@ -1007,15 +1144,31 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenQuickPhotoModal(product)}
-                          className="relative w-12 h-12 rounded-lg bg-white p-1 border border-slate-700 hover:border-red-500 shrink-0 overflow-hidden flex items-center justify-center group transition-colors"
+                          className={`relative w-12 h-12 rounded-lg bg-white p-1 border shrink-0 overflow-hidden flex items-center justify-center group transition-colors ${
+                            imageIssue
+                              ? 'border-rose-500 ring-1 ring-rose-500/40'
+                              : 'border-slate-700 hover:border-red-500'
+                          }`}
                           title="Click to paste or change Image Address (URL)"
                         >
                           <img
-                            src={normalizeImageUrl(product.imageUrl) || DEFAULT_PART_IMAGE}
+                            src={normalizedAdminThumb}
                             alt={product.name}
+                            width={48}
+                            height={48}
                             loading="lazy"
                             decoding="async"
-                            onError={handleImageErrorFallback}
+                            onLoad={() => {
+                              if (normalizedAdminThumb !== DEFAULT_PART_IMAGE) {
+                                clearProductImageBroken(product.id);
+                              }
+                            }}
+                            onError={(e) => {
+                              if (normalizedAdminThumb !== DEFAULT_PART_IMAGE) {
+                                markProductImageBroken(product.id);
+                              }
+                              handleImageErrorFallback(e);
+                            }}
                             className="w-full h-full object-contain"
                             referrerPolicy="no-referrer"
                           />
@@ -1033,6 +1186,17 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                             {product.isTestProduct && (
                               <span className="px-1.5 py-0.5 rounded bg-violet-600/30 border border-violet-400/50 text-violet-200 text-[9px] font-black uppercase whitespace-nowrap">
                                 TEST ₹1 · FREE SHIP
+                              </span>
+                            )}
+                            {imageIssue && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase whitespace-nowrap border ${
+                                  imageIssue.kind === 'heavy-base64'
+                                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                                    : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                                }`}
+                              >
+                                {imageIssue.label}
                               </span>
                             )}
                           </div>
@@ -1198,6 +1362,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                   </tr>
                 );
               })}
+              {displayedProducts.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-10 px-4 text-center text-xs text-slate-400">
+                    {showHeavyBrokenOnly
+                      ? 'Great news! No heavy (>40 KB Base64), missing, or broken product images were found in this view.'
+                      : 'No spare parts match your current search or category filter.'}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

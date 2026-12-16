@@ -21,7 +21,13 @@ import {
   INITIAL_SETTINGS,
   INITIAL_CATEGORIES,
 } from '../data/initialProducts';
-import { getValidProductImages } from './imageUrl';
+import {
+  getValidProductImages,
+  isHeavyBase64Image,
+  getBase64ImageSizeKb,
+  sanitizeRuntimeProductImage,
+  FALLBACK_PRODUCT_IMAGE,
+} from './imageUrl';
 import { estimateDeliveryByPincode } from './shippingEstimator';
 import {
   db,
@@ -337,11 +343,34 @@ export function timestampToIso(val: unknown): string {
 
 export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>): SparePart {
   const recovered = RECOVERED_PRODUCT_IMAGES[docId];
-  const useRecovered = Boolean(recovered && isWipedFallbackImage(d.imageUrl));
-  const validImages = getValidProductImages(
-    useRecovered ? recovered.imageUrl : (typeof d.imageUrl === 'string' ? d.imageUrl : ''),
-    useRecovered ? recovered.images : (Array.isArray(d.images) ? (d.images as string[]) : [])
-  );
+  const rawPrimary =
+    typeof d.imageUrl === 'string' && d.imageUrl.trim()
+      ? d.imageUrl
+      : typeof d.image === 'string'
+        ? d.image
+        : '';
+  const rawGallery = Array.isArray(d.images) ? (d.images as unknown[]) : [];
+
+  let hasHeavyBase64Image = false;
+  let heavyBase64SizeKb = 0;
+
+  const inspectAndSanitize = (val: unknown): string => {
+    if (typeof val !== 'string') return '';
+    if (isHeavyBase64Image(val)) {
+      hasHeavyBase64Image = true;
+      heavyBase64SizeKb = Math.max(heavyBase64SizeKb, getBase64ImageSizeKb(val));
+      return FALLBACK_PRODUCT_IMAGE;
+    }
+    return sanitizeRuntimeProductImage(val);
+  };
+
+  const useRecovered = Boolean(recovered && isWipedFallbackImage(rawPrimary));
+  const safePrimary = useRecovered ? recovered.imageUrl : inspectAndSanitize(rawPrimary);
+  const safeGallery = useRecovered
+    ? recovered.images
+    : rawGallery.map((entry) => inspectAndSanitize(entry)).filter(Boolean);
+
+  const validImages = getValidProductImages(safePrimary, safeGallery);
 
   return {
     id: docId,
@@ -355,7 +384,7 @@ export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>
     price: Number(d.price) || 0,
     mrp: Number(d.mrp) || 0,
     stock: Number(d.stock) || 0,
-    imageUrl: validImages[0] || '',
+    imageUrl: validImages[0] || FALLBACK_PRODUCT_IMAGE,
     images: validImages,
     description: String(d.description || ''),
     specs: (d.specs && typeof d.specs === 'object' ? d.specs : {}) as SparePart['specs'],
@@ -363,6 +392,7 @@ export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>
     rating: Number(d.rating) || 5,
     reviewCount: Number(d.reviewCount) || 1,
     createdAt: timestampToIso(d.createdAt),
+    ...(hasHeavyBase64Image ? { hasHeavyBase64Image: true, heavyBase64SizeKb } : {}),
   };
 }
 

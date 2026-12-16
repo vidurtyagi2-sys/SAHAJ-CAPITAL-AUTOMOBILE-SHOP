@@ -35,10 +35,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   // 0 = optimized URL, 1 = original rawUrl fallback, 2 = local WebP fallback
   const [mainFallbackStage, setMainFallbackStage] = useState<0 | 1 | 2>(0);
+  const [mainImageLoaded, setMainImageLoaded] = useState<boolean>(false);
 
   useEffect(() => {
     setActiveImageIndex(0);
     setMainFallbackStage(0);
+    setMainImageLoaded(false);
     setQuantity(1);
   }, [product?.id, product?.imageUrl]);
 
@@ -149,14 +151,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <div className="space-y-4">
               {/* Main Active Image Box */}
               <div className="relative min-h-[220px] md:aspect-square rounded-2xl overflow-hidden bg-white flex items-center justify-center p-4 border border-slate-200">
+                {!mainImageLoaded && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-4 rounded-xl bg-slate-200/75 animate-pulse"
+                  />
+                )}
                 <img
                   src={activeMainSrc}
                   alt={`${product.name} - View ${safeIndex + 1}`}
-                  width={280}
-                  height={220}
+                  width={360}
+                  height={280}
                   loading="lazy"
                   decoding="async"
                   draggable={false}
+                  onLoad={() => setMainImageLoaded(true)}
                   onError={() => {
                     if (
                       mainFallbackStage === 0 &&
@@ -166,9 +175,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       setMainFallbackStage(1);
                     } else if (mainFallbackStage !== 2) {
                       setMainFallbackStage(2);
+                    } else {
+                      setMainImageLoaded(true);
                     }
                   }}
-                  className="max-h-[220px] w-full object-contain select-none"
+                  className={`max-h-[260px] w-full object-contain select-none transition-opacity duration-200 ${
+                    mainImageLoaded ? 'opacity-100' : 'opacity-0'
+                  }`}
                   referrerPolicy="no-referrer"
                 />
                 {discountPercent > 0 && (
@@ -206,6 +219,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       onClick={() => {
                         setActiveImageIndex(idx);
                         setMainFallbackStage(0);
+                        setMainImageLoaded(false);
                       }}
                       className={`relative aspect-square rounded-xl overflow-hidden border p-1 bg-white transition-colors ${
                         safeIndex === idx
@@ -216,13 +230,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       <img
                         src={getOptimizedProductImageUrl(img, 200)}
                         alt={`Thumbnail ${idx + 1}`}
-                        width={280}
-                        height={220}
+                        width={96}
+                        height={96}
                         loading="lazy"
                         decoding="async"
+                        fetchPriority="low"
                         draggable={false}
                         onError={(e) => handleImageErrorFallback(e, img)}
-                        className="max-h-[220px] w-full h-full object-contain select-none"
+                        className="max-h-[96px] w-full h-full object-contain select-none"
                         referrerPolicy="no-referrer"
                       />
                       <span className="absolute bottom-0.5 right-0.5 bg-slate-900/80 text-[8px] text-white px-1 rounded font-mono font-bold">

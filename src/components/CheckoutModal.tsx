@@ -19,11 +19,16 @@ import { buildNewOrderRecord } from '../utils/storeHelpers';
 import {
   clearActiveOrderId,
   clearBeforeUnloadHandlers,
+  clearLastPaidOrderFromSession,
+  clearPaymentSuccessUrlParams,
   clearPendingRazorpayCheckout,
   generateCheckoutOrderId,
   markPendingRazorpayCaptured,
+  saveLastPaidOrderToSession,
   savePendingRazorpayCheckout,
+  setPaymentSuccessUrlParams,
   setRazorpayCheckoutPaused,
+  snapshotFromConfirmedOrder,
   unlockMobileScrollAfterRazorpay,
 } from '../utils/pendingRazorpayOrder';
 
@@ -563,12 +568,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       );
       if (rzpVisible) return;
     }
+    const closingSuccessSlip = Boolean(createdOrder || recoveredOrder || step === 'success');
     activeCheckoutSnapshotRef.current = null;
     resumedDraftOrderIdRef.current = null;
     setPaymentBusy(false);
     setPaymentFallbackAlert(null);
     setCreatedOrder(null);
     setStep('details');
+    if (closingSuccessSlip) {
+      clearLastPaidOrderFromSession();
+      clearPaymentSuccessUrlParams();
+    }
     if (recoveredOrder) {
       onClearRecoveredOrder?.();
     }
@@ -621,6 +631,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       isDraft: false,
     });
 
+    // Guarantee confirmation slip survives reloads or browser tab discards
+    saveLastPaidOrderToSession(snapshotFromConfirmedOrder(instantOrder));
+    setPaymentSuccessUrlParams(instantOrder.id);
+
     activeCheckoutSnapshotRef.current = null;
     resumedDraftOrderIdRef.current = null;
     setPaymentBusy(false);
@@ -641,6 +655,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       transactionRef: txRef,
     });
 
+    saveLastPaidOrderToSession(snapshotFromConfirmedOrder(finalizedOrder));
+    setPaymentSuccessUrlParams(finalizedOrder.id);
     setCreatedOrder(finalizedOrder);
     onClearResumedDraftOrder?.();
     try {
@@ -1026,6 +1042,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           const signature = (response?.razorpay_signature || '').trim();
           const snap = activeCheckoutSnapshotRef.current;
           const finalOrderId = snap?.orderId || pendingOrderId;
+          const finalMethod = snap?.method || resolvedMethod;
+          const finalIsPartial = snap ? snap.isPartialCod : isPartialCod;
+          const finalCustomer = snap?.customer || normalizedCustomerSnapshot;
+          const finalCart = snap?.cart || cartSnapshot;
+          const finalShipping = snap ? snap.shippingFee : shippingFeeSnapshot;
+          const finalDiscount = snap ? snap.discount : appliedDiscountSnapshot;
+          const finalSubtotal = finalCart.reduce((acc, item) => acc + item.part.price * item.quantity, 0);
+          const finalTotal = Math.max(0, finalSubtotal - finalDiscount + finalShipping);
+          const finalPaidAmount = finalIsPartial ? PARTIAL_COD_ADVANCE_AMOUNT : finalTotal;
+
           try {
             setIsRazorpayPopupOpen(false);
             unlockMobileScrollAfterRazorpay();
@@ -1037,6 +1063,41 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               );
               return;
             }
+
+            // Immediately persist confirmation slip to sessionStorage (`sahaj_last_paid_order`)
+            // and update URL (`?payment_success=1&orderId=...`) BEFORE any async calls
+            // so even an instant mobile browser tab reload still displays CheckoutSuccessView.
+            saveLastPaidOrderToSession({
+              orderId: finalOrderId,
+              paymentId,
+              amount: finalPaidAmount,
+              total: finalTotal,
+              subtotal: finalSubtotal,
+              discount: finalDiscount,
+              shippingFee: finalShipping,
+              paymentMethod: finalMethod,
+              paymentMode: finalIsPartial ? 'Partial COD' : 'Full Prepaid',
+              paymentStatus: finalIsPartial ? 'Partial Paid' : 'Paid',
+              advancePaid: finalPaidAmount,
+              codBalanceDue: finalIsPartial ? Math.max(0, finalTotal - finalPaidAmount) : 0,
+              refundDueIfAny: finalIsPartial ? Math.max(0, finalPaidAmount - finalTotal) : 0,
+              customerName: finalCustomer.fullName || 'Valued Customer',
+              customerPhone: finalCustomer.phone,
+              customerEmail: finalCustomer.email,
+              customerStreet: finalCustomer.street,
+              customerCity: finalCustomer.city,
+              customerState: finalCustomer.state,
+              customerPincode: finalCustomer.pincode,
+              items: finalCart.map((item) => ({
+                id: item.part.id,
+                name: item.part.name,
+                partNumber: item.part.partNumber,
+                price: item.part.price,
+                quantity: item.quantity,
+              })),
+              timestamp: Date.now(),
+            });
+            setPaymentSuccessUrlParams(finalOrderId);
 
             setIsVerifyingPayment(true);
 
@@ -1051,6 +1112,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 6500
               );
               if (!verification.verified && !verification.networkError) {
+                clearLastPaidOrderFromSession();
+                clearPaymentSuccessUrlParams();
                 setPaymentBusy(false);
                 setPaymentError(
                   verification.error ||
@@ -1061,9 +1124,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             }
 
             paymentHandledRef.current = true;
-            const finalMethod = snap?.method || resolvedMethod;
-            const finalIsPartial = snap ? snap.isPartialCod : isPartialCod;
-
             markPendingRazorpayCaptured(paymentId, finalOrderId);
 
             // Save confirmed order in Firestore, clear cart, trigger SMS/email confirmation,
@@ -1073,10 +1133,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               paymentId,
               method: finalMethod,
               isPartialCod: finalIsPartial,
-              customerSnapshot: snap?.customer || normalizedCustomerSnapshot,
-              cartSnapshot: snap?.cart || cartSnapshot,
-              shippingFeeSnapshot: snap ? snap.shippingFee : shippingFeeSnapshot,
-              discountSnapshot: snap ? snap.discount : appliedDiscountSnapshot,
+              customerSnapshot: finalCustomer,
+              cartSnapshot: finalCart,
+              shippingFeeSnapshot: finalShipping,
+              discountSnapshot: finalDiscount,
             });
           } catch (err) {
             console.error('[RazorpayHandler] Error finalizing order:', err);

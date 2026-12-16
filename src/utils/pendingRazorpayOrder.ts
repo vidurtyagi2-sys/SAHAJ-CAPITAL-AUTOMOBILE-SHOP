@@ -5,13 +5,51 @@ import {
   safeDualGet,
   safeDualRemove,
   safeDualSet,
+  safeSessionGet,
+  safeSessionRemove,
+  safeSessionSet,
   stripLargeBase64ForStorage,
 } from './safeStorage';
 
 export const PENDING_RAZORPAY_ORDER_KEY = 'pending_razorpay_order';
+export const SAHAJ_LAST_PAID_ORDER_KEY = 'sahaj_last_paid_order';
 const LEGACY_PENDING_RAZORPAY_KEY = 'sahaj_pending_razorpay_checkout_v1';
 const COMPLETED_PAYMENT_MAP_KEY = 'sahaj_completed_rzp_orders_v1';
 const MAX_PENDING_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
+const MAX_LAST_PAID_AGE_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+export interface LastPaidOrderItem {
+  id: string;
+  name: string;
+  partNumber?: string;
+  price: number;
+  quantity: number;
+}
+
+export interface LastPaidOrderSnapshot {
+  orderId: string;
+  paymentId: string;
+  amount: number;
+  total?: number;
+  subtotal?: number;
+  discount?: number;
+  shippingFee?: number;
+  paymentMethod?: Order['paymentMethod'];
+  paymentMode?: Order['paymentMode'];
+  paymentStatus?: Order['paymentStatus'];
+  advancePaid?: number;
+  codBalanceDue?: number;
+  refundDueIfAny?: number;
+  customerName: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerStreet?: string;
+  customerCity?: string;
+  customerState?: string;
+  customerPincode?: string;
+  items: LastPaidOrderItem[];
+  timestamp: number;
+}
 
 export interface PendingRazorpayCheckout {
   attemptId: string;
@@ -426,4 +464,280 @@ export function buildRecoveredOrderLookup(
     if (byPid) return byPid;
   }
   return null;
+}
+
+// ============================================================================
+// Guaranteed Payment Success Slip Persistence (`sahaj_last_paid_order` + URL)
+// ============================================================================
+
+let inMemoryLastPaidOrder: LastPaidOrderSnapshot | null = null;
+
+export function saveLastPaidOrderToSession(snapshot: LastPaidOrderSnapshot): void {
+  const cleanOrderId = String(snapshot.orderId || '').trim();
+  if (!cleanOrderId) return;
+
+  const lightweight: LastPaidOrderSnapshot = {
+    orderId: cleanOrderId,
+    paymentId: String(snapshot.paymentId || '').trim(),
+    amount: Math.max(0, Number(snapshot.amount) || 0),
+    total: typeof snapshot.total === 'number' ? Math.max(0, snapshot.total) : undefined,
+    subtotal: typeof snapshot.subtotal === 'number' ? Math.max(0, snapshot.subtotal) : undefined,
+    discount: typeof snapshot.discount === 'number' ? Math.max(0, snapshot.discount) : undefined,
+    shippingFee:
+      typeof snapshot.shippingFee === 'number' ? Math.max(0, snapshot.shippingFee) : undefined,
+    paymentMethod: snapshot.paymentMethod,
+    paymentMode: snapshot.paymentMode,
+    paymentStatus: snapshot.paymentStatus,
+    advancePaid:
+      typeof snapshot.advancePaid === 'number' ? Math.max(0, snapshot.advancePaid) : undefined,
+    codBalanceDue:
+      typeof snapshot.codBalanceDue === 'number' ? Math.max(0, snapshot.codBalanceDue) : undefined,
+    refundDueIfAny:
+      typeof snapshot.refundDueIfAny === 'number' ? Math.max(0, snapshot.refundDueIfAny) : undefined,
+    customerName: String(snapshot.customerName || 'Valued Customer').trim().slice(0, 120),
+    customerPhone: snapshot.customerPhone ? String(snapshot.customerPhone).trim().slice(0, 30) : undefined,
+    customerEmail: snapshot.customerEmail ? String(snapshot.customerEmail).trim().slice(0, 120) : undefined,
+    customerStreet: snapshot.customerStreet ? String(snapshot.customerStreet).trim().slice(0, 240) : undefined,
+    customerCity: snapshot.customerCity ? String(snapshot.customerCity).trim().slice(0, 80) : undefined,
+    customerState: snapshot.customerState ? String(snapshot.customerState).trim().slice(0, 80) : undefined,
+    customerPincode: snapshot.customerPincode ? String(snapshot.customerPincode).trim().slice(0, 12) : undefined,
+    items: Array.isArray(snapshot.items)
+      ? snapshot.items.slice(0, 50).map((item) => ({
+          id: String(item.id || ''),
+          name: String(item.name || '').slice(0, 180),
+          ...(item.partNumber ? { partNumber: String(item.partNumber).slice(0, 60) } : {}),
+          price: Math.max(0, Number(item.price) || 0),
+          quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
+        }))
+      : [],
+    timestamp: Number(snapshot.timestamp) || Date.now(),
+  };
+
+  inMemoryLastPaidOrder = lightweight;
+  try {
+    safeSessionSet(
+      SAHAJ_LAST_PAID_ORDER_KEY,
+      JSON.stringify(stripLargeBase64ForStorage(lightweight))
+    );
+  } catch {
+    // in-memory fallback remains intact
+  }
+}
+
+export function loadLastPaidOrderFromSession(): LastPaidOrderSnapshot | null {
+  if (inMemoryLastPaidOrder) {
+    if (Date.now() - inMemoryLastPaidOrder.timestamp <= MAX_LAST_PAID_AGE_MS) {
+      return inMemoryLastPaidOrder;
+    }
+    inMemoryLastPaidOrder = null;
+  }
+
+  try {
+    const raw = safeSessionGet(SAHAJ_LAST_PAID_ORDER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastPaidOrderSnapshot>;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.orderId !== 'string' || !parsed.orderId.trim()) {
+      safeSessionRemove(SAHAJ_LAST_PAID_ORDER_KEY);
+      return null;
+    }
+    const ts = Number(parsed.timestamp) || Date.now();
+    if (Date.now() - ts > MAX_LAST_PAID_AGE_MS) {
+      safeSessionRemove(SAHAJ_LAST_PAID_ORDER_KEY);
+      return null;
+    }
+    const normalized: LastPaidOrderSnapshot = {
+      orderId: parsed.orderId.trim(),
+      paymentId: typeof parsed.paymentId === 'string' ? parsed.paymentId.trim() : '',
+      amount: Math.max(0, Number(parsed.amount) || 0),
+      total: typeof parsed.total === 'number' ? parsed.total : undefined,
+      subtotal: typeof parsed.subtotal === 'number' ? parsed.subtotal : undefined,
+      discount: typeof parsed.discount === 'number' ? parsed.discount : undefined,
+      shippingFee: typeof parsed.shippingFee === 'number' ? parsed.shippingFee : undefined,
+      paymentMethod: parsed.paymentMethod,
+      paymentMode: parsed.paymentMode,
+      paymentStatus: parsed.paymentStatus,
+      advancePaid: typeof parsed.advancePaid === 'number' ? parsed.advancePaid : undefined,
+      codBalanceDue: typeof parsed.codBalanceDue === 'number' ? parsed.codBalanceDue : undefined,
+      refundDueIfAny: typeof parsed.refundDueIfAny === 'number' ? parsed.refundDueIfAny : undefined,
+      customerName:
+        typeof parsed.customerName === 'string' && parsed.customerName.trim()
+          ? parsed.customerName.trim()
+          : 'Valued Customer',
+      customerPhone: typeof parsed.customerPhone === 'string' ? parsed.customerPhone : undefined,
+      customerEmail: typeof parsed.customerEmail === 'string' ? parsed.customerEmail : undefined,
+      customerStreet: typeof parsed.customerStreet === 'string' ? parsed.customerStreet : undefined,
+      customerCity: typeof parsed.customerCity === 'string' ? parsed.customerCity : undefined,
+      customerState: typeof parsed.customerState === 'string' ? parsed.customerState : undefined,
+      customerPincode: typeof parsed.customerPincode === 'string' ? parsed.customerPincode : undefined,
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+      timestamp: ts,
+    };
+    inMemoryLastPaidOrder = normalized;
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLastPaidOrderFromSession(): void {
+  inMemoryLastPaidOrder = null;
+  safeSessionRemove(SAHAJ_LAST_PAID_ORDER_KEY);
+}
+
+export function setPaymentSuccessUrlParams(orderId: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const cleanOrderId = orderId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    if (!cleanOrderId) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('payment_success', '1');
+    url.searchParams.set('orderId', cleanOrderId);
+    window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+  } catch {
+    // ignore history errors
+  }
+}
+
+export function clearPaymentSuccessUrlParams(): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    let changed = false;
+    ['payment_success', 'orderId'].forEach((param) => {
+      if (url.searchParams.has(param)) {
+        url.searchParams.delete(param);
+        changed = true;
+      }
+    });
+    if (changed) {
+      window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+    }
+  } catch {
+    // ignore history errors
+  }
+}
+
+export function extractPaymentSuccessFromUrl(): { isSuccess: boolean; orderId?: string } {
+  try {
+    if (typeof window === 'undefined') return { isSuccess: false };
+    const params = new URLSearchParams(window.location.search);
+    const isSuccess = params.get('payment_success') === '1';
+    const rawOrderId = (params.get('orderId') || '').trim();
+    const safeOrderId =
+      rawOrderId && /^[a-zA-Z0-9_-]{3,64}$/.test(rawOrderId) ? rawOrderId : undefined;
+    return { isSuccess, orderId: safeOrderId };
+  } catch {
+    return { isSuccess: false };
+  }
+}
+
+export function buildOrderFromLastPaidSnapshot(snap: LastPaidOrderSnapshot): Order {
+  const isPartialCod = snap.paymentMethod === 'Partial COD' || snap.paymentMode === 'Partial COD';
+  const total = typeof snap.total === 'number' ? snap.total : snap.amount;
+  const subtotal = typeof snap.subtotal === 'number' ? snap.subtotal : total;
+  const discount = typeof snap.discount === 'number' ? snap.discount : 0;
+  const shippingFee = typeof snap.shippingFee === 'number' ? snap.shippingFee : 0;
+  const advancePaid =
+    typeof snap.advancePaid === 'number' ? snap.advancePaid : isPartialCod ? snap.amount || 150 : total;
+  const codBalanceDue =
+    typeof snap.codBalanceDue === 'number'
+      ? snap.codBalanceDue
+      : isPartialCod
+        ? Math.max(0, total - advancePaid)
+        : 0;
+  const refundDueIfAny =
+    typeof snap.refundDueIfAny === 'number'
+      ? snap.refundDueIfAny
+      : isPartialCod
+        ? Math.max(0, advancePaid - total)
+        : 0;
+  const isoDate = new Date(snap.timestamp || Date.now()).toISOString();
+
+  return {
+    id: snap.orderId,
+    date: isoDate,
+    customer: {
+      fullName: snap.customerName || 'Valued Customer',
+      phone: snap.customerPhone || '',
+      email: snap.customerEmail || '',
+      street: snap.customerStreet || '',
+      city: snap.customerCity || '',
+      state: snap.customerState || '',
+      pincode: snap.customerPincode || '',
+    },
+    items: (snap.items || []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      partNumber: item.partNumber || '',
+      price: item.price,
+      quantity: item.quantity,
+      imageUrl: '',
+    })),
+    subtotal,
+    discount,
+    shippingFee,
+    total,
+    paymentMethod: snap.paymentMethod || (isPartialCod ? 'Partial COD' : 'Online (Razorpay)'),
+    paymentMode: snap.paymentMode || (isPartialCod ? 'Partial COD' : 'Full Prepaid'),
+    paymentStatus: snap.paymentStatus || (isPartialCod ? 'Partial Paid' : 'Paid'),
+    advancePaid,
+    codBalanceDue,
+    refundDueIfAny,
+    orderStatus: 'confirmed',
+    status: 'Confirmed',
+    razorpayPaymentId: snap.paymentId || undefined,
+    razorpay_payment_id: snap.paymentId || undefined,
+    transactionRef: snap.paymentId
+      ? isPartialCod
+        ? `RZP-ADV: ${snap.paymentId}`
+        : `RZP: ${snap.paymentId}`
+      : undefined,
+    paidAt: isoDate,
+    statusHistory: [
+      {
+        status: 'confirmed',
+        title: isPartialCod ? 'Partial COD Confirmed (₹150 Token Paid)' : 'Payment Confirmed',
+        timestamp: isoDate,
+        description: snap.paymentId
+          ? `Payment verified via Razorpay · Payment ID: ${snap.paymentId}`
+          : 'Payment verified and confirmed via Razorpay.',
+        done: true,
+      },
+    ],
+  };
+}
+
+export function snapshotFromConfirmedOrder(order: Order): LastPaidOrderSnapshot {
+  const isPartialCod = order.paymentMethod === 'Partial COD' || order.paymentMode === 'Partial COD';
+  const amountPaid = isPartialCod ? order.advancePaid ?? 150 : order.total;
+  return {
+    orderId: order.id,
+    paymentId: (order.razorpayPaymentId || order.razorpay_payment_id || '').trim(),
+    amount: amountPaid,
+    total: order.total,
+    subtotal: order.subtotal,
+    discount: order.discount,
+    shippingFee: order.shippingFee,
+    paymentMethod: order.paymentMethod,
+    paymentMode: order.paymentMode,
+    paymentStatus: order.paymentStatus,
+    advancePaid: order.advancePaid,
+    codBalanceDue: order.codBalanceDue,
+    refundDueIfAny: order.refundDueIfAny,
+    customerName: order.customer?.fullName || 'Valued Customer',
+    customerPhone: order.customer?.phone,
+    customerEmail: order.customer?.email,
+    customerStreet: order.customer?.street,
+    customerCity: order.customer?.city,
+    customerState: order.customer?.state,
+    customerPincode: order.customer?.pincode,
+    items: (order.items || []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      partNumber: item.partNumber,
+      price: item.price,
+      quantity: item.quantity,
+    })),
+    timestamp: Date.now(),
+  };
 }

@@ -275,7 +275,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
           onClick={onClose}
           className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
         >
-          Continue Shopping / Home
+          Back to Home / Continue Shopping
         </button>
       </div>
     </div>

@@ -612,19 +612,58 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let cancelled = false;
     let unsub: (() => void) | null = null;
 
+    const sanitizeProductInMemory = (part: SparePart): SparePart => {
+      const MAX_B64_CHARS = 40 * 1024;
+      const FALLBACK_IMG = '/assets/aistudio/fallback_engine_piston.webp';
+      let flaggedHeavy = Boolean(part.hasHeavyBase64Image);
+      let heavyKb = part.heavyBase64SizeKb || 0;
+
+      const cleanEntry = (raw: unknown): string => {
+        if (typeof raw !== 'string') return '';
+        const trimmed = raw.trim();
+        if (/^data:image\//i.test(trimmed) && trimmed.length > MAX_B64_CHARS) {
+          flaggedHeavy = true;
+          heavyKb = Math.max(heavyKb, Math.round(trimmed.length / 1024));
+          return FALLBACK_IMG;
+        }
+        return trimmed;
+      };
+
+      const nextImg = cleanEntry(part.imageUrl) || FALLBACK_IMG;
+      const nextImages = Array.isArray(part.images)
+        ? part.images.map(cleanEntry).filter(Boolean)
+        : [nextImg];
+
+      if (
+        nextImg === part.imageUrl &&
+        nextImages.length === part.images?.length &&
+        nextImages.every((v, i) => v === part.images[i]) &&
+        flaggedHeavy === Boolean(part.hasHeavyBase64Image)
+      ) {
+        return part;
+      }
+
+      return {
+        ...part,
+        imageUrl: nextImg,
+        images: nextImages.length > 0 ? nextImages : [FALLBACK_IMG],
+        ...(flaggedHeavy ? { hasHeavyBase64Image: true, heavyBase64SizeKb: heavyKb } : {}),
+      };
+    };
+
     const applyLocalPendingAndCommit = (
       baseProducts: SparePart[],
       cloudCount: number,
       persistToIdb: boolean
     ) => {
       const mergedMap = new Map<string, SparePart>();
-      baseProducts.forEach((item) => mergedMap.set(item.id, item));
+      baseProducts.forEach((item) => mergedMap.set(item.id, sanitizeProductInMemory(item)));
 
       const pending = readPendingLocalProducts();
       const deleteSet = new Set(pending.deletes);
       deleteSet.forEach((delId) => mergedMap.delete(delId));
       Object.values(pending.upserts).forEach((localPart) => {
-        if (!deleteSet.has(localPart.id)) mergedMap.set(localPart.id, localPart);
+        if (!deleteSet.has(localPart.id)) mergedMap.set(localPart.id, sanitizeProductInMemory(localPart));
       });
 
       const nextProducts = sortStoreProducts(Array.from(mergedMap.values()));

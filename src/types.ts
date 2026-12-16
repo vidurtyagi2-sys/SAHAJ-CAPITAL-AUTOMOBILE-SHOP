@@ -29,6 +29,10 @@ export interface SparePart {
   rating: number;
   reviewCount: number;
   createdAt: string;
+  /** Runtime-only flag set when Firestore doc contains a >40 KB Base64 data:image string (never written back to Firestore) */
+  hasHeavyBase64Image?: boolean;
+  /** Runtime-only approximate KB size of the stripped Base64 string for Admin diagnostics */
+  heavyBase64SizeKb?: number;
 }
 
 export interface CustomerUser {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { SparePart } from '../types';
 import { useStore } from '../context/StoreContext';
 import {
@@ -23,13 +23,22 @@ interface ProductCardProps {
 export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) => {
   const { addToCart, selectedBike } = useStore();
   const rawImageUrl = normalizeImageUrl(product.imageUrl) || FALLBACK_PRODUCT_IMAGE;
-  const optimizedImageUrl = getOptimizedProductImageUrl(rawImageUrl, 360);
+  const optimizedImageUrl = getOptimizedProductImageUrl(rawImageUrl, 320);
   const [imgSrc, setImgSrc] = useState<string>(optimizedImageUrl);
+  const [isImageLoaded, setIsImageLoaded] = useState<boolean>(false);
   const [addedAnimation, setAddedAnimation] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setImgSrc(optimizedImageUrl);
+    setIsImageLoaded(false);
   }, [optimizedImageUrl]);
+
+  useEffect(() => {
+    if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      setIsImageLoaded(true);
+    }
+  }, [imgSrc]);
 
   const discountPercent = Math.round(((product.mrp - product.price) / product.mrp) * 100);
   const fitmentStatus = getProductFitmentStatus(product, selectedBike);
@@ -49,25 +58,38 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
       onClick={() => onSelect(product)}
       className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden md:transition-all md:duration-300 flex flex-col h-full md:shadow-sm md:hover:shadow-xl md:hover:shadow-red-950/10 min-w-0 select-none"
     >
-      {/* Product Image Container */}
+      {/* Product Image Container (fixed height prevents layout shifts) */}
       <div className="relative h-[220px] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center p-3">
+        {!isImageLoaded && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-3 rounded-lg bg-slate-200/75 animate-pulse"
+          />
+        )}
         <img
+          ref={imgRef}
           src={imgSrc}
           alt={product.name}
-          width={280}
-          height={220}
+          width={260}
+          height={200}
           loading="lazy"
           decoding="async"
+          fetchPriority="low"
           draggable={false}
+          onLoad={() => setIsImageLoaded(true)}
           onError={() => {
             if (imgSrc !== rawImageUrl && rawImageUrl !== FALLBACK_PRODUCT_IMAGE) {
               setImgSrc(rawImageUrl);
             } else if (imgSrc !== FALLBACK_PRODUCT_IMAGE) {
               setImgSrc(FALLBACK_PRODUCT_IMAGE);
+            } else {
+              setIsImageLoaded(true);
             }
           }}
           referrerPolicy="no-referrer"
-          className="max-h-[220px] w-full object-contain md:group-hover:scale-105 md:transition-transform md:duration-300 select-none"
+          className={`max-h-[200px] w-full object-contain transition-opacity duration-200 md:group-hover:scale-105 md:transition-all md:duration-300 select-none ${
+            isImageLoaded ? 'opacity-100' : 'opacity-0'
+          }`}
         />
 
         {/* Highlighted Test Product or Discount badge */}
