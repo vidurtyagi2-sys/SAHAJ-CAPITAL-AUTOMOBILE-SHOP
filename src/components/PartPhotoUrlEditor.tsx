@@ -12,7 +12,13 @@ import {
   Sparkles,
   Loader2,
 } from 'lucide-react';
-import { normalizeImageUrl, DEFAULT_PART_IMAGE, resolvePublicAssetUrl } from '../utils/imageUrl';
+import {
+  normalizeImageUrl,
+  getOptimizedProductImageUrl,
+  DEFAULT_PART_IMAGE,
+  FALLBACK_PRODUCT_IMAGE,
+  resolvePublicAssetUrl,
+} from '../utils/imageUrl';
 import {
   compressImageDataUrl,
   compressImageFileToDataUrl,
@@ -212,14 +218,30 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
             {mainUrl ? (
               <img
                 key={mainUrl}
-                src={mainUrl}
+                src={getOptimizedProductImageUrl(mainUrl, 360)}
                 alt="Main Website Preview"
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
-                onLoad={() => setSlotStatus((prev) => ({ ...prev, 0: 'loaded' }))}
-                onError={() => setSlotStatus((prev) => ({ ...prev, 0: 'error' }))}
-                className={`w-full h-full object-contain ${mainStatus === 'error' ? 'hidden' : ''}`}
+                onLoad={(e) => {
+                  if (e.currentTarget.dataset.fallbackStage === '2') return;
+                  setSlotStatus((prev) => ({ ...prev, 0: 'loaded' }));
+                }}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  const stage = img.dataset.fallbackStage || '0';
+                  if (stage === '0' && img.src !== mainUrl && img.src.includes('/api/optimize-image')) {
+                    img.dataset.fallbackStage = '1';
+                    img.src = mainUrl;
+                    return;
+                  }
+                  if (stage !== '2') {
+                    img.dataset.fallbackStage = '2';
+                    img.src = FALLBACK_PRODUCT_IMAGE;
+                    setSlotStatus((prev) => ({ ...prev, 0: 'error' }));
+                  }
+                }}
+                className="w-full h-full object-contain"
               />
             ) : (
               <div className="flex flex-col items-center justify-center text-slate-400 text-center p-2">
@@ -229,10 +251,10 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
             )}
 
             {mainUrl && mainStatus === 'error' && (
-              <div className="flex flex-col items-center justify-center text-rose-500 text-center p-2">
-                <AlertCircle className="w-7 h-7 mb-1" />
-                <span className="text-[10px] font-bold">Image Load Error</span>
-              </div>
+              <span className="absolute bottom-1.5 right-1.5 bg-rose-600/95 text-white text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                <AlertCircle className="w-2.5 h-2.5" />
+                <span>Fallback Shown</span>
+              </span>
             )}
 
             <span className="absolute top-1.5 left-1.5 bg-red-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
@@ -343,22 +365,33 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
               <div className="flex items-start gap-2.5">
                 <div className="w-16 h-16 bg-white rounded-lg border border-slate-700 overflow-hidden shrink-0 flex items-center justify-center p-1">
                   {cleanUrl ? (
-                    <>
-                      <img
-                        key={`${idx}-${cleanUrl}`}
-                        src={cleanUrl}
-                        alt={`Slot ${idx + 1}`}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onLoad={() => setSlotStatus((prev) => ({ ...prev, [idx]: 'loaded' }))}
-                        onError={() => setSlotStatus((prev) => ({ ...prev, [idx]: 'error' }))}
-                        className={`w-full h-full object-contain ${status === 'error' ? 'hidden' : ''}`}
-                      />
-                      {status === 'error' && (
-                        <AlertCircle className="w-5 h-5 text-rose-500" />
-                      )}
-                    </>
+                    <img
+                      key={`${idx}-${cleanUrl}`}
+                      src={getOptimizedProductImageUrl(cleanUrl, 360)}
+                      alt={`Slot ${idx + 1}`}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onLoad={(e) => {
+                        if (e.currentTarget.dataset.fallbackStage === '2') return;
+                        setSlotStatus((prev) => ({ ...prev, [idx]: 'loaded' }));
+                      }}
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        const stage = img.dataset.fallbackStage || '0';
+                        if (stage === '0' && img.src !== cleanUrl && img.src.includes('/api/optimize-image')) {
+                          img.dataset.fallbackStage = '1';
+                          img.src = cleanUrl;
+                          return;
+                        }
+                        if (stage !== '2') {
+                          img.dataset.fallbackStage = '2';
+                          img.src = FALLBACK_PRODUCT_IMAGE;
+                          setSlotStatus((prev) => ({ ...prev, [idx]: 'error' }));
+                        }
+                      }}
+                      className="w-full h-full object-contain"
+                    />
                   ) : (
                     <ImageIcon className="w-5 h-5 text-slate-300" />
                   )}

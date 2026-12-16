@@ -2,7 +2,9 @@ import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors, { CorsOptions, CorsOptionsDelegate } from 'cors';
 import crypto from 'crypto';
+import dns from 'dns/promises';
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -3461,6 +3463,283 @@ ${deliveryMetaHtml}
 
   app.post('/api/notify-order', handleOrderNotifyWebhook);
   app.post('/api/order-webhook', handleOrderNotifyWebhook);
+
+  // --------------------------------------------------------------------------
+  // 7. Automatic Server-Side Product Image Optimization (Resize + WebP)
+  // --------------------------------------------------------------------------
+  const IMAGE_OPT_CACHE_MAX_ENTRIES = 120;
+  const IMAGE_OPT_CACHE_MAX_BYTES = 8 * 1024 * 1024; // 8 MB RAM ceiling
+  const IMAGE_OPT_MAX_INPUT_BYTES = 12 * 1024 * 1024; // 12 MB max source download
+  const IMAGE_OPT_FETCH_TIMEOUT_MS = 8000;
+  const IMAGE_OPT_CACHE_CONTROL = 'public, max-age=2592000';
+  const SAFE_RASTER_MIME_TYPES = new Set([
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+    'image/webp',
+    'image/avif',
+    'image/gif',
+    'image/bmp',
+    'image/tiff',
+  ]);
+
+  interface OptimizedImageCacheEntry {
+    buffer: Buffer;
+    contentType: string;
+  }
+
+  const optimizedImageCache = new Map<string, OptimizedImageCacheEntry>();
+  let optimizedImageCacheBytes = 0;
+
+  const setOptimizedImageCache = (key: string, entry: OptimizedImageCacheEntry) => {
+    if (entry.buffer.length > 512 * 1024) return; // Don't cache unusually large buffers
+    const existing = optimizedImageCache.get(key);
+    if (existing) {
+      optimizedImageCacheBytes -= existing.buffer.length;
+      optimizedImageCache.delete(key);
+    }
+    optimizedImageCache.set(key, entry);
+    optimizedImageCacheBytes += entry.buffer.length;
+
+    while (
+      optimizedImageCache.size > IMAGE_OPT_CACHE_MAX_ENTRIES ||
+      optimizedImageCacheBytes > IMAGE_OPT_CACHE_MAX_BYTES
+    ) {
+      const oldestKey = optimizedImageCache.keys().next().value;
+      if (!oldestKey) break;
+      const oldest = optimizedImageCache.get(oldestKey);
+      if (oldest) optimizedImageCacheBytes -= oldest.buffer.length;
+      optimizedImageCache.delete(oldestKey);
+    }
+  };
+
+  let sharpLoaderPromise: Promise<((input: Buffer) => any) | null> | null = null;
+  const getSharpInstance = async (): Promise<((input: Buffer) => any) | null> => {
+    if (!sharpLoaderPromise) {
+      sharpLoaderPromise = import('sharp')
+        .then((mod) => (mod?.default || mod) as (input: Buffer) => any)
+        .catch(() => null);
+    }
+    return sharpLoaderPromise;
+  };
+
+  const isPrivateOrReservedIp = (ip: string): boolean => {
+    const clean = ip.trim().toLowerCase();
+    if (!clean) return true;
+
+    if (net.isIPv4(clean)) {
+      const parts = clean.split('.').map(Number);
+      if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+      const [a, b] = parts;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 169 && b === 254) return true; // link-local / cloud metadata
+      if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+      if (a === 192 && b === 168) return true; // RFC1918
+      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+      if (a >= 224) return true; // multicast / reserved
+      return false;
+    }
+
+    if (net.isIPv6(clean)) {
+      if (clean === '::' || clean === '::1') return true;
+      if (clean.startsWith('fc') || clean.startsWith('fd')) return true; // unique local
+      if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) {
+        return true; // link-local
+      }
+      if (clean.startsWith('ff')) return true; // multicast
+      if (clean.startsWith('::ffff:')) {
+        const mappedV4 = clean.slice('::ffff:'.length);
+        if (net.isIPv4(mappedV4)) return isPrivateOrReservedIp(mappedV4);
+      }
+      return false;
+    }
+
+    return true;
+  };
+
+  const validateSafeExternalImageUrl = async (raw: string): Promise<URL | null> => {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password) return null;
+      if (parsed.pathname.includes('/api/optimize-image')) return null;
+
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host === 'metadata.google.internal'
+      ) {
+        return null;
+      }
+
+      if (net.isIP(host)) {
+        return isPrivateOrReservedIp(host) ? null : parsed;
+      }
+
+      const records = await dns.lookup(host, { all: true }).catch(() => []);
+      if (records.length === 0) return null;
+      for (const rec of records) {
+        if (isPrivateOrReservedIp(rec.address)) {
+          return null;
+        }
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const fetchExternalImageSafely = async (
+    initialUrl: URL
+  ): Promise<{ buffer: Buffer; contentType: string } | null> => {
+    let currentUrl = initialUrl;
+
+    for (let hop = 0; hop <= 3; hop += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), IMAGE_OPT_FETCH_TIMEOUT_MS);
+      try {
+        const upstream = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'SahajCapitalAutomobileImageOptimizer/1.0',
+            Accept: 'image/webp,image/avif,image/jpeg,image/png,image/*;q=0.8',
+          },
+        });
+
+        if (upstream.status >= 300 && upstream.status < 400) {
+          const loc = upstream.headers.get('location');
+          if (!loc) return null;
+          const nextCandidate = new URL(loc, currentUrl).toString();
+          const validatedNext = await validateSafeExternalImageUrl(nextCandidate);
+          if (!validatedNext) return null;
+          currentUrl = validatedNext;
+          continue;
+        }
+
+        if (!upstream.ok) return null;
+
+        const rawCt = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!SAFE_RASTER_MIME_TYPES.has(rawCt)) {
+          return null;
+        }
+
+        const contentLengthHeader = Number(upstream.headers.get('content-length') || 0);
+        if (contentLengthHeader > IMAGE_OPT_MAX_INPUT_BYTES) {
+          return null;
+        }
+
+        if (!upstream.body) {
+          const ab = await upstream.arrayBuffer();
+          if (ab.byteLength === 0 || ab.byteLength > IMAGE_OPT_MAX_INPUT_BYTES) return null;
+          return { buffer: Buffer.from(ab), contentType: rawCt };
+        }
+
+        const reader = upstream.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalBytes += value.byteLength;
+            if (totalBytes > IMAGE_OPT_MAX_INPUT_BYTES) {
+              await reader.cancel().catch(() => {});
+              return null;
+            }
+            chunks.push(value);
+          }
+        }
+
+        if (totalBytes === 0) return null;
+        return { buffer: Buffer.concat(chunks, totalBytes), contentType: rawCt };
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    return null;
+  };
+
+  app.get('/api/optimize-image', async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 2048) {
+      res.status(400).json({ error: 'Valid external image url query parameter is required.' });
+      return;
+    }
+
+    const requestedWidth = Number(req.query.w);
+    const targetWidth =
+      Number.isFinite(requestedWidth) && requestedWidth > 0
+        ? Math.max(80, Math.min(1200, Math.round(requestedWidth)))
+        : 400;
+
+    const validatedUrl = await validateSafeExternalImageUrl(rawUrl);
+    if (!validatedUrl) {
+      res.status(400).json({ error: 'Image URL is invalid or not permitted.' });
+      return;
+    }
+
+    const normalizedSourceUrl = validatedUrl.toString();
+    const cacheKey = `${targetWidth}|${normalizedSourceUrl}`;
+
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const cached = optimizedImageCache.get(cacheKey);
+    if (cached) {
+      // Refresh LRU position
+      optimizedImageCache.delete(cacheKey);
+      optimizedImageCache.set(cacheKey, cached);
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+      res.status(200).send(cached.buffer);
+      return;
+    }
+
+    try {
+      const fetched = await fetchExternalImageSafely(validatedUrl);
+      if (!fetched) {
+        res.redirect(302, normalizedSourceUrl);
+        return;
+      }
+
+      const sharpFn = await getSharpInstance();
+      if (sharpFn) {
+        try {
+          const webpBuffer: Buffer = await sharpFn(fetched.buffer)
+            .rotate()
+            .resize({ width: targetWidth, withoutEnlargement: true })
+            .webp({ quality: 72 })
+            .toBuffer();
+
+          setOptimizedImageCache(cacheKey, { buffer: webpBuffer, contentType: 'image/webp' });
+          res.setHeader('Content-Type', 'image/webp');
+          res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+          res.status(200).send(webpBuffer);
+          return;
+        } catch {
+          // If sharp cannot decode this particular format, stream original safely below
+        }
+      }
+
+      setOptimizedImageCache(cacheKey, {
+        buffer: fetched.buffer,
+        contentType: fetched.contentType,
+      });
+      res.setHeader('Content-Type', fetched.contentType);
+      res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+      res.status(200).send(fetched.buffer);
+    } catch {
+      res.redirect(302, normalizedSourceUrl);
+    }
+  });
 
   // --------------------------------------------------------------------------
   // Frontend Mounting (Vite middleware in dev, dist static or API health in production)

@@ -1,17 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { collection, getDocs, limit, query } from 'firebase/firestore';
-import { db } from '../../firebase';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { SparePart } from '../../types';
 import { exportPartsToExcel } from '../../utils/excelExport';
 import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../../utils/imageUrl';
-import { LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE } from '../../utils/safeStorage';
 import { getEffectiveCompatibleBikes } from '../../utils/bikeCompatibility';
 import { AdminSaveButton, SaveVisualState } from './AdminSaveButton';
-import {
-  compressImageDataUrl,
-  getDataUrlByteSize,
-  PRODUCT_PHOTO_COMPRESS_OPTIONS,
-} from '../../utils/photoCompress';
 import {
   Search,
   FileSpreadsheet,
@@ -23,11 +15,18 @@ import {
   Link2,
   Edit3,
   FlaskConical,
-  Minimize2,
+  Download,
+  Upload,
   Loader2,
   CheckCircle2,
-  ImageOff,
   X,
+  ArrowUp,
+  ArrowDown,
+  Star,
+  ListOrdered,
+  RotateCcw,
+  Save,
+  Package,
 } from 'lucide-react';
 
 interface RowDraft {
@@ -57,7 +56,24 @@ interface AdminProductsTabProps {
   onDeletePartRequest: (part: SparePart) => void;
   onUpdateStock: (id: string, delta: number) => void;
   onQuickSaveProduct: (id: string, updates: Partial<SparePart>, partName: string) => void;
-  onCompressProductPhotos: (id: string, updates: Partial<SparePart>) => Promise<boolean>;
+  onRestoreProductsBackup: (
+    items: Partial<SparePart>[],
+    onProgress?: (done: number, total: number) => void
+  ) => Promise<{
+    success: boolean;
+    restoredCount: number;
+    updatedCount: number;
+    createdCount: number;
+    skippedCount: number;
+    failedCount: number;
+    error?: string;
+  }>;
+  categoryPriorityOrder?: string[];
+  homePriorityCategories?: string[];
+  onSaveCategoryDisplayOrder?: (
+    priorityOrder: string[],
+    homePriorityCategories: string[]
+  ) => Promise<boolean>;
   onNotify?: (message: string, subText?: string) => void;
   activeTestProduct: SparePart | null;
   onToggleTestProduct: () => void;
@@ -83,35 +99,160 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   onOpenEditModal,
   onDeletePartRequest,
   onQuickSaveProduct,
-  onCompressProductPhotos,
+  onRestoreProductsBackup,
+  categoryPriorityOrder = [],
+  homePriorityCategories = [],
+  onSaveCategoryDisplayOrder,
   onNotify,
   activeTestProduct,
   onToggleTestProduct,
 }) => {
+  const [activeSubView, setActiveSubView] = useState<'products' | 'category-priority'>('products');
   const [rowDrafts, setRowDrafts] = useState<Record<string, RowDraft>>({});
   const [rowSaveStates, setRowSaveStates] = useState<Record<string, SaveVisualState>>({});
-  const [bulkCompressing, setBulkCompressing] = useState(false);
-  const [bulkProgress, setBulkProgress] = useState<{
-    current: number;
-    total: number;
-    compressedProducts: number;
-    compressedPhotos: number;
-    savedKb: number;
-  } | null>(null);
-  const [bulkSummary, setBulkSummary] = useState<string | null>(null);
-  const [showClearHeavyConfirm, setShowClearHeavyConfirm] = useState(false);
-  const [bulkClearingHeavy, setBulkClearingHeavy] = useState(false);
-  const [clearHeavyProgress, setClearHeavyProgress] = useState<{
-    current: number;
-    total: number;
-    cleanedCount: number;
-    syncedCount: number;
-  } | null>(null);
-  const [clearHeavyAlert, setClearHeavyAlert] = useState<{
-    title: string;
-    message: string;
-  } | null>(null);
   const timersRef = useRef<number[]>([]);
+  const restoreFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
+  const [restoreFeedback, setRestoreFeedback] = useState<{
+    type: 'success' | 'error';
+    title: string;
+    detail: string;
+  } | null>(null);
+
+  // Category Priority & Home Page Display Order state
+  const mergedInitialCategories = useMemo(() => {
+    const result: string[] = [];
+    const seen = new Set<string>();
+    const addUnique = (raw: string) => {
+      const cleaned = raw.trim();
+      if (!cleaned) return;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push(cleaned);
+    };
+    categoryPriorityOrder.forEach(addUnique);
+    categories.forEach(addUnique);
+    products.forEach((p) => {
+      if (p.category) addUnique(p.category);
+    });
+    return result;
+  }, [categoryPriorityOrder, categories, products]);
+
+  const [orderedCategories, setOrderedCategories] = useState<string[]>(mergedInitialCategories);
+  const [homeFirstCategories, setHomeFirstCategories] = useState<string[]>(homePriorityCategories);
+  const [savingPriority, setSavingPriority] = useState(false);
+  const [priorityDirty, setPriorityDirty] = useState(false);
+  const [prioritySaveStatus, setPrioritySaveStatus] = useState<'idle' | 'saved' | 'local-only'>('idle');
+
+  useEffect(() => {
+    if (!priorityDirty) {
+      setOrderedCategories(mergedInitialCategories);
+    }
+  }, [mergedInitialCategories, priorityDirty]);
+
+  useEffect(() => {
+    if (!priorityDirty) {
+      setHomeFirstCategories(homePriorityCategories);
+    }
+  }, [homePriorityCategories, priorityDirty]);
+
+  const categoryProductCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    products.forEach((p) => {
+      const key = (p.category || '').trim().toLowerCase();
+      if (!key) return;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return counts;
+  }, [products]);
+
+  const homeFirstKeySet = useMemo(
+    () => new Set(homeFirstCategories.map((c) => c.trim().toLowerCase())),
+    [homeFirstCategories]
+  );
+
+  const effectivePreviewOrder = useMemo(() => {
+    const pinned = orderedCategories.filter((c) => homeFirstKeySet.has(c.trim().toLowerCase()));
+    const rest = orderedCategories.filter((c) => !homeFirstKeySet.has(c.trim().toLowerCase()));
+    return [...pinned, ...rest];
+  }, [orderedCategories, homeFirstKeySet]);
+
+  const moveCategory = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= orderedCategories.length) return;
+    setOrderedCategories((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+    setPriorityDirty(true);
+    setPrioritySaveStatus('idle');
+  };
+
+  const setCategoryPriorityNumber = (index: number, rawRank: number) => {
+    if (!Number.isFinite(rawRank)) return;
+    const clampedIndex = Math.max(0, Math.min(orderedCategories.length - 1, Math.floor(rawRank) - 1));
+    if (clampedIndex === index) return;
+    setOrderedCategories((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(clampedIndex, 0, moved);
+      return next;
+    });
+    setPriorityDirty(true);
+    setPrioritySaveStatus('idle');
+  };
+
+  const toggleHomeFirstCategory = (categoryName: string) => {
+    const key = categoryName.trim().toLowerCase();
+    setHomeFirstCategories((prev) => {
+      const exists = prev.some((c) => c.trim().toLowerCase() === key);
+      if (exists) {
+        return prev.filter((c) => c.trim().toLowerCase() !== key);
+      }
+      return [...prev, categoryName];
+    });
+    setPriorityDirty(true);
+    setPrioritySaveStatus('idle');
+  };
+
+  const handleSaveCategoryPriority = async () => {
+    if (!onSaveCategoryDisplayOrder || savingPriority) return;
+    setSavingPriority(true);
+    setPrioritySaveStatus('idle');
+    try {
+      const orderedHomeFirst = orderedCategories.filter((c) =>
+        homeFirstKeySet.has(c.trim().toLowerCase())
+      );
+      const synced = await onSaveCategoryDisplayOrder(orderedCategories, orderedHomeFirst);
+      setPriorityDirty(false);
+      setPrioritySaveStatus(synced ? 'saved' : 'local-only');
+      onNotify?.(
+        synced
+          ? 'Category Display Order Saved to Firestore!'
+          : 'Category Display Order Saved Locally',
+        orderedHomeFirst.length > 0
+          ? `${orderedHomeFirst.length} priority category(s) will appear first on Home Page & Page 1.`
+          : 'Default catalog listing now follows your 1, 2, 3... category order.'
+      );
+      const t = window.setTimeout(() => setPrioritySaveStatus('idle'), 3500);
+      timersRef.current.push(t);
+    } finally {
+      setSavingPriority(false);
+    }
+  };
+
+  const handleResetCategoryPriority = () => {
+    setOrderedCategories(categories);
+    setHomeFirstCategories([]);
+    setPriorityDirty(true);
+    setPrioritySaveStatus('idle');
+  };
 
   useEffect(() => {
     return () => {
@@ -119,267 +260,117 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     };
   }, []);
 
-  const HEAVY_PHOTO_THRESHOLD_BYTES = 50 * 1024; // 50 KB
-
-  const isHeavyOrBase64ImageUrl = (raw: unknown): boolean => {
-    if (typeof raw !== 'string') return false;
-    const trimmed = raw.trim();
-    if (!trimmed) return false;
-    if (trimmed === LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE) return false;
-    if (trimmed.startsWith('data:image/')) return true;
-    if (trimmed.includes('Gemini_Generated_Image')) return true;
-    // Any external http(s) URL or unusually long URL counts as heavy compared to local fallback WebP
-    if (/^https?:\/\//i.test(trimmed) || trimmed.length > 160) return true;
-    return false;
+  const handleDownloadProductsBackup = () => {
+    try {
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const fileName = `sahaj-products-backup-${dateStamp}.json`;
+      const jsonContent = JSON.stringify(products, null, 2);
+      const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      onNotify?.(
+        `Backup downloaded: ${fileName}`,
+        `Exported all ${products.length} product(s) safely as formatted JSON.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to generate backup file.';
+      setRestoreFeedback({
+        type: 'error',
+        title: 'Backup Download Failed',
+        detail: msg,
+      });
+    }
   };
 
-  const handleClearAllHeavyProductImages = async () => {
-    if (bulkClearingHeavy || bulkCompressing) return;
-    setShowClearHeavyConfirm(false);
-    setBulkClearingHeavy(true);
-    setClearHeavyAlert(null);
+  const handleRestoreFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || restoringBackup) return;
 
-    // Fetch raw Firestore product docs directly so even >80 KB Base64 strings stripped in memory are detected & cleaned
-    type RawProductImageRecord = {
-      id: string;
-      rawImageUrl: string;
-      rawLegacyImage: string;
-      rawImages: string[];
-    };
+    setRestoreFeedback(null);
 
-    const recordsMap = new Map<string, RawProductImageRecord>();
-    for (const p of products) {
-      recordsMap.set(p.id, {
-        id: p.id,
-        rawImageUrl: typeof p.imageUrl === 'string' ? p.imageUrl : '',
-        rawLegacyImage: '',
-        rawImages: Array.isArray(p.images) ? p.images : [],
-      });
-    }
-
+    let parsed: unknown;
     try {
-      const snap = await getDocs(query(collection(db, 'products'), limit(500)));
-      snap.forEach((docSnap) => {
-        const d = docSnap.data() as Record<string, unknown>;
-        recordsMap.set(docSnap.id, {
-          id: docSnap.id,
-          rawImageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : '',
-          rawLegacyImage: typeof d.image === 'string' ? d.image : '',
-          rawImages: Array.isArray(d.images) ? d.images.map((x) => String(x || '')) : [],
-        });
+      const text = await file.text();
+      parsed = JSON.parse(text);
+    } catch {
+      const detail = `"${file.name}" is not a valid JSON file. Please select an exported sahaj-products-backup JSON file.`;
+      setRestoreFeedback({
+        type: 'error',
+        title: 'Invalid Backup File',
+        detail,
       });
-    } catch (err) {
-      console.warn('[ClearHeavyImages] Falling back to in-memory product list:', err);
-    }
-
-    const allRecords = Array.from(recordsMap.values());
-    if (allRecords.length === 0) {
-      setBulkClearingHeavy(false);
+      onNotify?.('Invalid JSON backup file', detail);
       return;
     }
 
-    let cleanedCount = 0;
-    let syncedCount = 0;
-    setClearHeavyProgress({
-      current: 0,
-      total: allRecords.length,
-      cleanedCount: 0,
-      syncedCount: 0,
-    });
+    const rawItems: unknown = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { products?: unknown }).products)
+        ? (parsed as { products: unknown[] }).products
+        : null;
 
-    for (let i = 0; i < allRecords.length; i++) {
-      const rec = allRecords[i];
-      setClearHeavyProgress({
-        current: i + 1,
-        total: allRecords.length,
-        cleanedCount,
-        syncedCount,
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+      const detail = 'No products array found inside the selected JSON file.';
+      setRestoreFeedback({
+        type: 'error',
+        title: 'Empty or Unsupported Backup',
+        detail,
       });
-
-      // Yield briefly to keep UI responsive while showing "Cleaning X of Y products..."
-      await new Promise((r) => window.setTimeout(r, 15));
-
-      const needsCleaning =
-        isHeavyOrBase64ImageUrl(rec.rawImageUrl) ||
-        isHeavyOrBase64ImageUrl(rec.rawLegacyImage) ||
-        rec.rawImages.some((img) => isHeavyOrBase64ImageUrl(img));
-
-      if (!needsCleaning) continue;
-
-      try {
-        const synced = await onCompressProductPhotos(rec.id, {
-          imageUrl: LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE,
-          images: [LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE],
-        });
-        cleanedCount += 1;
-        if (synced) syncedCount += 1;
-      } catch (err) {
-        console.warn(`[ClearHeavyImages] Failed cleaning product ${rec.id}:`, err);
-      }
+      onNotify?.('No products found in JSON', detail);
+      return;
     }
 
-    const completionTitle =
-      cleanedCount > 0
-        ? `Cleared Heavy Images on ${cleanedCount} of ${allRecords.length} Products!`
-        : 'All Products Are Already Lightweight!';
-    const completionMessage =
-      cleanedCount > 0
-        ? `Replaced Base64/heavy image URLs with ${LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE} across ${cleanedCount} product(s) (${
-            syncedCount > 0
-              ? `${syncedCount} updated in Firestore`
-              : 'saved locally — sign in as Admin to sync Firestore'
-          }). All product names, prices, SKUs, categories, and stock remain 100% intact.`
-        : `Scanned all ${allRecords.length} products in Firestore — no heavy Base64 or bloated image URLs were found. Zero products were modified or deleted.`;
+    setRestoringBackup(true);
+    setRestoreProgress({ done: 0, total: rawItems.length });
 
-    setClearHeavyProgress(null);
-    setBulkClearingHeavy(false);
-    setClearHeavyAlert({ title: completionTitle, message: completionMessage });
-    onNotify?.(completionTitle, completionMessage);
-  };
-
-  const heavyProductsCount = products.filter((p) => {
-    const primaryHeavy =
-      typeof p.imageUrl === 'string' &&
-      p.imageUrl.startsWith('data:image/') &&
-      getDataUrlByteSize(p.imageUrl) > HEAVY_PHOTO_THRESHOLD_BYTES;
-    const galleryHeavy =
-      Array.isArray(p.images) &&
-      p.images.some(
-        (img) =>
-          typeof img === 'string' &&
-          img.startsWith('data:image/') &&
-          getDataUrlByteSize(img) > HEAVY_PHOTO_THRESHOLD_BYTES
+    try {
+      const result = await onRestoreProductsBackup(
+        rawItems as Partial<SparePart>[],
+        (done, total) => setRestoreProgress({ done, total })
       );
-    return primaryHeavy || galleryHeavy;
-  }).length;
 
-  const handleCompressAllExistingPhotos = async () => {
-    if (bulkCompressing) return;
-    const snapshotProducts = [...products];
-    if (snapshotProducts.length === 0) return;
-
-    setBulkCompressing(true);
-    setBulkSummary(null);
-
-    let compressedProducts = 0;
-    let compressedPhotos = 0;
-    let totalSavedBytes = 0;
-    let syncedToFirestore = 0;
-
-    setBulkProgress({
-      current: 0,
-      total: snapshotProducts.length,
-      compressedProducts: 0,
-      compressedPhotos: 0,
-      savedKb: 0,
-    });
-
-    for (let i = 0; i < snapshotProducts.length; i++) {
-      const product = snapshotProducts[i];
-      setBulkProgress({
-        current: i + 1,
-        total: snapshotProducts.length,
-        compressedProducts,
-        compressedPhotos,
-        savedKb: Math.round(totalSavedBytes / 1024),
+      if (!result.success && result.restoredCount === 0) {
+        const detail = result.error || 'Could not restore products to Firestore.';
+        setRestoreFeedback({
+          type: 'error',
+          title: 'Restore Failed',
+          detail,
+        });
+        onNotify?.('Product restore failed', detail);
+      } else {
+        const summaryParts = [
+          `${result.updatedCount} updated`,
+          `${result.createdCount} created`,
+        ];
+        if (result.skippedCount > 0) summaryParts.push(`${result.skippedCount} skipped`);
+        if (result.failedCount > 0) summaryParts.push(`${result.failedCount} failed`);
+        const detail = `Saved ${result.restoredCount} product(s) to Firestore (${summaryParts.join(', ')}) without deleting any existing products.`;
+        setRestoreFeedback({
+          type: 'success',
+          title: `Restored from ${file.name}`,
+          detail,
+        });
+        onNotify?.(`Restored ${result.restoredCount} product(s) to Firestore`, detail);
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Unexpected error while restoring backup.';
+      setRestoreFeedback({
+        type: 'error',
+        title: 'Restore Error',
+        detail,
       });
-
-      // Yield briefly to browser paint loop so the live counter renders smoothly
-      await new Promise((r) => window.setTimeout(r, 15));
-
-      let productChanged = false;
-      let nextImageUrl = product.imageUrl || '';
-      const sourceImages =
-        Array.isArray(product.images) && product.images.length > 0
-          ? [...product.images]
-          : nextImageUrl
-            ? [nextImageUrl]
-            : [];
-      const nextImages = [...sourceImages];
-
-      // Compress primary imageUrl if Base64 > 50 KB
-      if (
-        typeof nextImageUrl === 'string' &&
-        nextImageUrl.startsWith('data:image/') &&
-        getDataUrlByteSize(nextImageUrl) > HEAVY_PHOTO_THRESHOLD_BYTES
-      ) {
-        const beforeBytes = getDataUrlByteSize(nextImageUrl);
-        try {
-          const result = await compressImageDataUrl(nextImageUrl, PRODUCT_PHOTO_COMPRESS_OPTIONS);
-          if (result.byteSize < beforeBytes) {
-            // If images[0] matched the original imageUrl, reuse the compressed string so we don't re-encode twice
-            if (nextImages[0] === nextImageUrl) {
-              nextImages[0] = result.dataUrl;
-            }
-            nextImageUrl = result.dataUrl;
-            totalSavedBytes += beforeBytes - result.byteSize;
-            compressedPhotos += 1;
-            productChanged = true;
-          }
-        } catch (err) {
-          console.warn(`[BulkCompress] Skipped primary image for ${product.id}:`, err);
-        }
-      }
-
-      // Compress every gallery image in `images` array if Base64 > 50 KB
-      for (let imgIdx = 0; imgIdx < nextImages.length; imgIdx++) {
-        const img = nextImages[imgIdx];
-        if (
-          typeof img === 'string' &&
-          img.startsWith('data:image/') &&
-          getDataUrlByteSize(img) > HEAVY_PHOTO_THRESHOLD_BYTES
-        ) {
-          const beforeBytes = getDataUrlByteSize(img);
-          try {
-            const result = await compressImageDataUrl(img, PRODUCT_PHOTO_COMPRESS_OPTIONS);
-            if (result.byteSize < beforeBytes) {
-              nextImages[imgIdx] = result.dataUrl;
-              if (imgIdx === 0 && (!nextImageUrl || nextImageUrl === img)) {
-                nextImageUrl = result.dataUrl;
-              }
-              totalSavedBytes += beforeBytes - result.byteSize;
-              compressedPhotos += 1;
-              productChanged = true;
-            }
-          } catch (err) {
-            console.warn(`[BulkCompress] Skipped gallery image #${imgIdx} for ${product.id}:`, err);
-          }
-        }
-      }
-
-      if (productChanged) {
-        try {
-          const synced = await onCompressProductPhotos(product.id, {
-            imageUrl: nextImageUrl || nextImages[0] || product.imageUrl,
-            images: nextImages.length > 0 ? nextImages : [nextImageUrl || product.imageUrl],
-          });
-          compressedProducts += 1;
-          if (synced) syncedToFirestore += 1;
-        } catch (err) {
-          console.warn(`[BulkCompress] Failed updating product ${product.id}:`, err);
-        }
-      }
+      onNotify?.('Restore error', detail);
+    } finally {
+      setRestoringBackup(false);
+      setRestoreProgress(null);
     }
-
-    const totalSavedKb = Math.round(totalSavedBytes / 1024);
-    const summaryText =
-      compressedPhotos > 0
-        ? `Compressed ${compressedPhotos} heavy photo(s) across ${compressedProducts} product(s) and saved ${totalSavedKb.toLocaleString('en-IN')} KB (${
-            syncedToFirestore > 0
-              ? `${syncedToFirestore} updated in Firestore`
-              : 'saved locally — sign in as Admin to push to Firestore'
-          }).`
-        : `Scanned all ${snapshotProducts.length} products — all Base64 product photos are already optimized under 50 KB!`;
-
-    setBulkSummary(summaryText);
-    setBulkCompressing(false);
-    setBulkProgress(null);
-    onNotify?.(
-      compressedPhotos > 0
-        ? `Optimized ${compressedPhotos} Product Photo(s)!`
-        : 'All Product Photos Already Optimized',
-      summaryText
-    );
   };
 
   const getRowValues = (product: SparePart): RowDraft =>
@@ -528,49 +519,38 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
           <button
             type="button"
-            disabled={bulkCompressing || bulkClearingHeavy || products.length === 0}
-            onClick={() => void handleCompressAllExistingPhotos()}
-            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 whitespace-nowrap transition-all cursor-pointer"
-            title="Compress all existing Firestore Base64 product photos (> 50 KB) into compact ≤600px WebP without losing any product details"
+            onClick={handleDownloadProductsBackup}
+            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-500 text-cyan-300 hover:text-cyan-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+            title="Download full products catalog as formatted JSON backup"
           >
-            {bulkCompressing && bulkProgress ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>
-                  Compressing {bulkProgress.current}/{bulkProgress.total}...
-                </span>
-              </>
-            ) : (
-              <>
-                <Minimize2 className="w-4 h-4" />
-                <span>
-                  Compress All Existing Photos
-                  {heavyProductsCount > 0 ? ` (${heavyProductsCount})` : ''}
-                </span>
-              </>
-            )}
+            <Download className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Download Products Backup (JSON)</span>
           </button>
 
+          <input
+            ref={restoreFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleRestoreFileSelected}
+            className="hidden"
+          />
           <button
             type="button"
-            disabled={bulkClearingHeavy || bulkCompressing || products.length === 0}
-            onClick={() => setShowClearHeavyConfirm(true)}
-            className="px-3.5 py-2 bg-orange-600 hover:bg-orange-500 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-orange-600/20 whitespace-nowrap transition-all cursor-pointer"
-            title="Replace Base64 or heavy image URLs on all Firestore products with lightweight /assets/aistudio/fallback_engine_piston.webp without deleting any products"
+            disabled={restoringBackup}
+            onClick={() => restoreFileInputRef.current?.click()}
+            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed border border-slate-700 hover:border-emerald-500 text-emerald-300 hover:text-emerald-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+            title="Restore and merge products from a JSON backup file into Firestore"
           >
-            {bulkClearingHeavy && clearHeavyProgress ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>
-                  Cleaning {clearHeavyProgress.current} of {clearHeavyProgress.total} products...
-                </span>
-              </>
+            {restoringBackup ? (
+              <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
             ) : (
-              <>
-                <ImageOff className="w-4 h-4" />
-                <span>Clear All Heavy Product Images</span>
-              </>
+              <Upload className="w-3.5 h-3.5 text-emerald-400" />
             )}
+            <span>
+              {restoringBackup && restoreProgress
+                ? `Restoring ${restoreProgress.done}/${restoreProgress.total}...`
+                : 'Restore Products (JSON)'}
+            </span>
           </button>
 
           <button
@@ -584,80 +564,285 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         </div>
       </div>
 
-      {/* Live "Clear All Heavy Product Images" Progress / Completion Alert Banner */}
-      {(clearHeavyProgress || clearHeavyAlert) && (
+      {/* Backup Restore Progress / Result Banner */}
+      {(restoringBackup || restoreFeedback) && (
         <div
-          role="status"
-          className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-start justify-between gap-2 ${
-            clearHeavyProgress
-              ? 'bg-orange-950/40 border-orange-500/60 text-orange-200'
-              : 'bg-emerald-950/50 border-emerald-500/60 text-emerald-200'
+          className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+            restoringBackup
+              ? 'bg-sky-950/40 border-sky-500/50 text-sky-200'
+              : restoreFeedback?.type === 'success'
+                ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
+                : 'bg-rose-950/40 border-rose-500/50 text-rose-200'
           }`}
         >
-          <div className="flex items-start gap-2.5 min-w-0">
-            {clearHeavyProgress ? (
-              <Loader2 className="w-4 h-4 text-orange-400 animate-spin shrink-0 mt-0.5" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            {restoringBackup ? (
+              <Loader2 className="w-4 h-4 text-sky-400 animate-spin shrink-0" />
+            ) : restoreFeedback?.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
             )}
             <div className="min-w-0">
-              <p className="font-extrabold">
-                {clearHeavyProgress
-                  ? `Cleaning ${clearHeavyProgress.current} of ${clearHeavyProgress.total} products...`
-                  : clearHeavyAlert?.title}
+              <p className="text-xs font-bold">
+                {restoringBackup
+                  ? `Restoring products to Firestore (${restoreProgress?.done ?? 0} of ${restoreProgress?.total ?? 0})...`
+                  : restoreFeedback?.title}
               </p>
-              <p className="text-[11px] opacity-90 mt-0.5">
-                {clearHeavyProgress
-                  ? `${clearHeavyProgress.cleanedCount} cleaned so far (${clearHeavyProgress.syncedCount} synced to Firestore). Product names, prices, SKUs, and stock are untouched.`
-                  : clearHeavyAlert?.message}
+              <p className="text-[11px] opacity-90">
+                {restoringBackup
+                  ? 'Safely merging each product into Firestore while keeping existing unrelated fields intact.'
+                  : restoreFeedback?.detail}
               </p>
             </div>
           </div>
-          {!clearHeavyProgress && clearHeavyAlert && (
+          {!restoringBackup && restoreFeedback && (
             <button
               type="button"
-              onClick={() => setClearHeavyAlert(null)}
-              className="text-[11px] font-bold text-emerald-300 hover:text-white underline shrink-0 cursor-pointer"
+              onClick={() => setRestoreFeedback(null)}
+              className="p-1 rounded-lg hover:bg-white/10 transition-colors shrink-0"
+              aria-label="Dismiss restore message"
             >
-              Dismiss
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
       )}
 
-      {/* Live Bulk Photo Compression Progress / Summary Banner */}
-      {(bulkProgress || bulkSummary) && (
-        <div
-          className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
-            bulkProgress
-              ? 'bg-amber-950/40 border-amber-500/50 text-amber-200'
-              : 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {bulkProgress ? (
-              <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+      {/* Products Sub-Navigation: Spare Parts List vs Category Display Order / Home Page Priority */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#141822] p-2 rounded-xl border border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveSubView('products')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ${
+              activeSubView === 'products'
+                ? 'bg-red-600 text-white shadow-sm'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/80'
+            }`}
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>Spare Parts List ({filteredProducts.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubView('category-priority')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ${
+              activeSubView === 'category-priority'
+                ? 'bg-amber-500 text-slate-950 shadow-sm'
+                : 'bg-slate-900 text-amber-300 hover:bg-slate-800 hover:text-amber-200 border border-amber-500/30'
+            }`}
+          >
+            <ListOrdered className="w-3.5 h-3.5" />
+            <span>Category Display Order / Home Page Priority</span>
+            {homeFirstCategories.length > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                  activeSubView === 'category-priority'
+                    ? 'bg-slate-950/20 text-slate-950'
+                    : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {homeFirstCategories.length} Page 1
+              </span>
             )}
-            <span className="font-semibold">
-              {bulkProgress
-                ? `Compressing ${bulkProgress.current}/${bulkProgress.total}... (${bulkProgress.compressedPhotos} photo(s) optimized · ${bulkProgress.savedKb} KB saved so far)`
-                : bulkSummary}
-            </span>
-          </div>
-          {!bulkProgress && bulkSummary && (
-            <button
-              type="button"
-              onClick={() => setBulkSummary(null)}
-              className="text-[11px] font-bold text-emerald-300 hover:text-white underline shrink-0"
-            >
-              Dismiss
-            </button>
-          )}
+          </button>
         </div>
-      )}
 
+        {priorityDirty && (
+          <span className="text-[11px] font-semibold text-amber-400 px-2">
+            Unsaved category priority changes
+          </span>
+        )}
+      </div>
+
+      {activeSubView === 'category-priority' ? (
+        <div className="bg-[#141822] rounded-xl border border-slate-800 overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                <ListOrdered className="w-4 h-4 text-amber-400" />
+                <span>Category Display Order / Home Page Priority</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Set priority numbers (<strong className="text-slate-200">1, 2, 3...</strong>) or use Up/Down arrows to control which categories appear first on the storefront <strong className="text-slate-200">Home Page &amp; Page 1</strong>. Toggle <strong className="text-amber-300">Show on Home Page / Page 1 First</strong> to pin top-selling categories at the very top of All Products.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleResetCategoryPriority}
+                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Order</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={savingPriority || !onSaveCategoryDisplayOrder}
+                onClick={handleSaveCategoryPriority}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition-colors"
+              >
+                {savingPriority ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : prioritySaveStatus === 'saved' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {savingPriority
+                    ? 'Saving Order...'
+                    : prioritySaveStatus === 'saved'
+                      ? 'Saved to Firestore!'
+                      : prioritySaveStatus === 'local-only'
+                        ? 'Saved Locally!'
+                        : 'Save Priority Order'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Live Customer Page 1 Order Preview */}
+          <div className="px-4 sm:px-5 py-3 bg-slate-900/70 border-b border-slate-800">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+              Live Storefront Page 1 Sequence Preview
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {effectivePreviewOrder.map((cat, idx) => {
+                const isPinned = homeFirstKeySet.has(cat.trim().toLowerCase());
+                return (
+                  <span
+                    key={cat}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                      isPinned
+                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                        : 'bg-slate-800/80 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <span className="opacity-70">{idx + 1}.</span>
+                    <span>{cat}</span>
+                    {isPinned && <Star className="w-3 h-3 fill-amber-400 text-amber-400" />}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Reorderable Category Rows */}
+          <div className="divide-y divide-slate-800/80">
+            {orderedCategories.map((cat, idx) => {
+              const partCount = categoryProductCounts.get(cat.trim().toLowerCase()) || 0;
+              const isHomeFirst = homeFirstKeySet.has(cat.trim().toLowerCase());
+              return (
+                <div
+                  key={cat}
+                  className={`p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                    isHomeFirst ? 'bg-amber-950/15' : 'hover:bg-slate-900/50'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {/* Priority Number Input */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <label
+                        htmlFor={`cat-priority-${idx}`}
+                        className="text-[10px] font-bold uppercase text-slate-500"
+                      >
+                        #
+                      </label>
+                      <input
+                        id={`cat-priority-${idx}`}
+                        type="number"
+                        min={1}
+                        max={orderedCategories.length}
+                        value={idx + 1}
+                        onChange={(e) => setCategoryPriorityNumber(idx, Number(e.target.value))}
+                        className="w-14 bg-slate-900 border border-slate-700 focus:border-amber-500 rounded-lg px-2 py-1.5 text-center text-xs font-extrabold text-white tabular-nums focus:outline-none"
+                        title="Enter priority number (1 = highest priority)"
+                      />
+                    </div>
+
+                    {/* Up / Down Reorder Buttons */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveCategory(idx, -1)}
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed border border-slate-700 text-slate-300 hover:text-white transition-colors"
+                        title="Move category up"
+                        aria-label={`Move ${cat} up`}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === orderedCategories.length - 1}
+                        onClick={() => moveCategory(idx, 1)}
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed border border-slate-700 text-slate-300 hover:text-white transition-colors"
+                        title="Move category down"
+                        aria-label={`Move ${cat} down`}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Category Info */}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs sm:text-sm font-bold text-white truncate">
+                          {cat}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-semibold text-slate-300 tabular-nums">
+                          {partCount} {partCount === 1 ? 'part' : 'parts'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {isHomeFirst
+                          ? 'Pinned to Home Page & Page 1 First ahead of standard categories.'
+                          : `Appears in Priority #${idx + 1} sequence after pinned Home Page categories.`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Show on Home Page / Page 1 First Toggle */}
+                  <div className="flex items-center justify-end shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleHomeFirstCategory(cat)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
+                        isHomeFirst
+                          ? 'bg-amber-500 hover:bg-amber-400 border-amber-400 text-slate-950 shadow-sm'
+                          : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          isHomeFirst ? 'fill-slate-950 text-slate-950' : 'text-amber-400'
+                        }`}
+                      />
+                      <span>
+                        {isHomeFirst
+                          ? 'Home Page / Page 1 First: ON'
+                          : 'Show on Home Page / Page 1 First'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {orderedCategories.length === 0 && (
+              <div className="p-8 text-center text-xs text-slate-400">
+                No categories found yet. Add categories using the Categories button above.
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
       {/* Dedicated ₹1 Test Product (Free Shipping) Toggle Banner */}
       <div
         className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
@@ -1017,67 +1202,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </table>
         </div>
       </div>
-      {/* In-App Confirmation Dialog for "Clear All Heavy Product Images" */}
-      {showClearHeavyConfirm && (
-        <div
-          className="fixed inset-0 z-[120] bg-black/75 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="clear-heavy-images-title"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-[#141822] border border-orange-500/40 p-5 text-white space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400 shrink-0">
-                  <ImageOff className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 id="clear-heavy-images-title" className="text-sm font-extrabold text-white">
-                    Clear All Heavy Product Images?
-                  </h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Fixes mobile Chrome &quot;Aw, Snap!&quot; Out-of-Memory crashes immediately
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowClearHeavyConfirm(false)}
-                aria-label="Close confirmation dialog"
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-3.5 text-xs text-slate-300 space-y-2 leading-relaxed">
-              <p>
-                This will scan all <strong className="text-white">{products.length}</strong> products in Firestore and replace Base64 or heavy image URLs with the lightweight local fallback image (<code className="text-amber-300 text-[11px]">{LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE}</code>).
-              </p>
-              <p className="text-emerald-300 font-semibold">
-                Safe Guarantee: Zero products, categories, or orders will be deleted. All product names, prices, MRPs, SKUs, compatibility, and stock quantities remain 100% intact.
-              </p>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowClearHeavyConfirm(false)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleClearAllHeavyProductImages()}
-                className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-              >
-                <ImageOff className="w-3.5 h-3.5" />
-                <span>Yes, Clear Heavy Images</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        </>
       )}
     </div>
   );

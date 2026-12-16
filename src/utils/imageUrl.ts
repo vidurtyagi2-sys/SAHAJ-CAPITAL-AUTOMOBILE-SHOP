@@ -1,4 +1,5 @@
 import type React from 'react';
+import { API_BASE } from './apiBase';
 
 const LEGACY_SUBPATH_RE = /^\/?SAHAJ-CAPITAL-AUTOMOBILE-SHOP(?=\/|$)/i;
 
@@ -43,7 +44,8 @@ const LEGACY_LOCAL_ASSET_MAP: Record<string, string> = {
   'workshop.webp': WORKSHOP_HERO_WEBP,
 };
 
-export const DEFAULT_PART_IMAGE = DISC_BRAKE_WEBP;
+export const FALLBACK_PRODUCT_IMAGE = ENGINE_PISTON_WEBP;
+export const DEFAULT_PART_IMAGE = FALLBACK_PRODUCT_IMAGE;
 
 /**
  * Normalizes any pasted image address / URL so it loads cleanly in <img> tags.
@@ -162,14 +164,60 @@ export function normalizeImageUrl(rawUrl: string | undefined | null): string {
 }
 
 /**
- * Safe React onError handler that swaps a broken external image to the local
- * fallback image exactly once (preventing infinite error loops).
+ * Routes any external http/https product image URL through the backend image optimizer
+ * (`${API_BASE}/api/optimize-image?url=<encoded>&w=<width>`) so mobile browsers receive
+ * resized WebP thumbnails (~30–50 KB) instead of multi-megabyte originals.
+ * Local assets, data URLs, and already-proxied URLs are returned cleanly as-is.
  */
-export function handleImageErrorFallback(e: React.SyntheticEvent<HTMLImageElement>): void {
+export function getOptimizedProductImageUrl(
+  rawUrl: string | undefined | null,
+  width: number = 400
+): string {
+  const normalized = normalizeImageUrl(rawUrl);
+  if (!normalized) return FALLBACK_PRODUCT_IMAGE;
+
+  if (!/^https?:\/\//i.test(normalized)) {
+    return normalized;
+  }
+
+  if (normalized.includes('/api/optimize-image?')) {
+    return normalized;
+  }
+
+  const safeWidth =
+    Number.isFinite(width) && width > 0 ? Math.max(80, Math.min(1200, Math.round(width))) : 400;
+
+  return `${API_BASE}/api/optimize-image?url=${encodeURIComponent(normalized)}&w=${safeWidth}`;
+}
+
+/**
+ * Safe React onError handler with two-tier fallback:
+ * 1) If the failed image was a proxied `/api/optimize-image` URL, fall back to the original rawUrl.
+ * 2) If that also fails (or no separate rawUrl exists), fall back to the local WebP fallback image.
+ */
+export function handleImageErrorFallback(
+  e: React.SyntheticEvent<HTMLImageElement>,
+  originalRawUrl?: string
+): void {
   const img = e.currentTarget;
+  const normalizedOriginal = normalizeImageUrl(originalRawUrl);
+  const currentStage = img.dataset.fallbackStage || '0';
+
+  if (
+    currentStage === '0' &&
+    normalizedOriginal &&
+    img.src !== normalizedOriginal &&
+    img.src.includes('/api/optimize-image')
+  ) {
+    img.dataset.fallbackStage = '1';
+    img.src = normalizedOriginal;
+    return;
+  }
+
   if (img.dataset.fallbackApplied === '1') return;
+  img.dataset.fallbackStage = '2';
   img.dataset.fallbackApplied = '1';
-  img.src = DEFAULT_PART_IMAGE;
+  img.src = FALLBACK_PRODUCT_IMAGE;
 }
 
 /**

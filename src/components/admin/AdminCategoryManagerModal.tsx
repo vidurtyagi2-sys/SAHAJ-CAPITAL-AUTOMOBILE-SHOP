@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { SparePart } from '../../types';
-import { FolderPlus, X, Plus, Check, Edit2, Trash2 } from 'lucide-react';
+import { FolderPlus, X, Plus, Check, Edit2, Trash2, AlertTriangle } from 'lucide-react';
 
 interface AdminCategoryManagerModalProps {
   categories: string[];
   products: SparePart[];
   addCategory: (name: string) => { success: boolean; message: string };
   editCategory: (oldName: string, newName: string) => { success: boolean; message: string };
-  deleteCategory: (name: string) => { success: boolean; message: string };
+  deleteCategory: (
+    name: string,
+    moveProductsToCategory?: string
+  ) => { success: boolean; message: string };
   onClose: () => void;
 }
 
@@ -22,6 +25,8 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
   const [newCategoryNameInput, setNewCategoryNameInput] = useState('');
   const [editingCategoryTarget, setEditingCategoryTarget] = useState<string | null>(null);
   const [editingCategoryNewName, setEditingCategoryNewName] = useState('');
+  const [deletingCategoryTarget, setDeletingCategoryTarget] = useState<string | null>(null);
+  const [moveTargetCategory, setMoveTargetCategory] = useState<string>('');
   const [categoryActionMessage, setCategoryActionMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -50,6 +55,7 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
   };
 
   const handleStartEditCategory = (catName: string) => {
+    setDeletingCategoryTarget(null);
     setEditingCategoryTarget(catName);
     setEditingCategoryNewName(catName);
     setCategoryActionMessage(null);
@@ -74,21 +80,29 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
     }
   };
 
-  const handleDeleteCategory = (catName: string) => {
-    const partsCount = products.filter(
-      (p) => p.category.trim().toLowerCase() === catName.trim().toLowerCase()
-    ).length;
-    if (partsCount > 0) {
+  const handleStartDeleteCategory = (catName: string) => {
+    if (categories.length <= 1) {
       setCategoryActionMessage({
         type: 'error',
-        text: `हटा नहीं सकते: इस कैटेगरी में ${partsCount} पार्ट्स मौजूद हैं। पहले उनके लिए दूसरी कैटेगरी चुनें।`,
+        text: 'कम से कम 1 कैटेगरी रहना ज़रूरी है (At least one category must exist).',
       });
       return;
     }
-    const res = deleteCategory(catName);
+    setEditingCategoryTarget(null);
+    setDeletingCategoryTarget(catName);
+    const otherCategories = categories.filter(
+      (c) => c.trim().toLowerCase() !== catName.trim().toLowerCase()
+    );
+    setMoveTargetCategory(otherCategories[0] || '');
+    setCategoryActionMessage(null);
+  };
+
+  const handleConfirmDeleteCategory = (catName: string) => {
+    const res = deleteCategory(catName, moveTargetCategory || undefined);
     if (res.success) {
+      setDeletingCategoryTarget(null);
       setCategoryActionMessage({ type: 'success', text: `✓ ${res.message}` });
-      setTimeout(() => setCategoryActionMessage(null), 4000);
+      setTimeout(() => setCategoryActionMessage(null), 5000);
     } else {
       setCategoryActionMessage({ type: 'error', text: res.message });
     }
@@ -110,7 +124,7 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
                 </span>
               </h2>
               <p className="text-[11px] text-slate-400">
-                नई कैटेगरी जोड़ें या पुरानी कैटेगरी का नाम बदलें (Rename)
+                नई कैटेगरी जोड़ें, नाम बदलें (Rename) या पुरानी कैटेगरी हटाएं (Delete)
               </p>
             </div>
           </div>
@@ -187,10 +201,19 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
                   (p) => p.category.trim().toLowerCase() === cat.trim().toLowerCase()
                 ).length;
                 const isEditingThis = editingCategoryTarget === cat;
+                const isDeletingThis = deletingCategoryTarget === cat;
+                const otherCategories = categories.filter(
+                  (c) => c.trim().toLowerCase() !== cat.trim().toLowerCase()
+                );
+
                 return (
                   <div
                     key={cat}
-                    className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs"
+                    className={`rounded-xl border text-xs transition-colors ${
+                      isDeletingThis
+                        ? 'bg-rose-950/35 border-rose-500/50 p-3 space-y-2.5'
+                        : 'bg-slate-900/80 border-slate-800 p-2.5'
+                    }`}
                   >
                     {isEditingThis ? (
                       <div className="flex flex-1 items-center gap-2">
@@ -222,8 +245,67 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
                           Cancel
                         </button>
                       </div>
+                    ) : isDeletingThis ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-start gap-2 text-rose-200">
+                          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <p className="font-bold text-white">
+                              Delete category &quot;{cat}&quot;?
+                            </p>
+                            {count > 0 ? (
+                              <p className="text-[11px] text-rose-200/90 mt-0.5">
+                                इस कैटेगरी में <strong>{count}</strong> पार्ट्स हैं। कोई भी पार्ट delete नहीं होगा — सभी पार्ट्स नीचे चुनी गई कैटेगरी में move हो जाएंगे:
+                              </p>
+                            ) : (
+                              <p className="text-[11px] text-slate-300 mt-0.5">
+                                इस कैटेगरी में कोई पार्ट नहीं है। इसे तुरंत हटा दिया जाएगा।
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {count > 0 && otherCategories.length > 0 && (
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
+                            <label className="text-[11px] font-semibold text-slate-300 shrink-0">
+                              Move {count} part{count === 1 ? '' : 's'} to:
+                            </label>
+                            <select
+                              value={moveTargetCategory}
+                              onChange={(e) => setMoveTargetCategory(e.target.value)}
+                              className="flex-1 bg-slate-950 border border-slate-700 text-white rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-500"
+                            >
+                              {otherCategories.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDeletingCategoryTarget(null)}
+                            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded-lg text-[11px] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmDeleteCategory(cat)}
+                            className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-extrabold rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>
+                              {count > 0 ? 'Move Parts & Delete' : 'Confirm Delete'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
                     ) : (
-                      <>
+                      <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2 truncate">
                           <span className="font-bold text-white text-xs">{cat}</span>
                           <span className="text-[10px] bg-slate-800 border border-slate-700 text-slate-300 px-2 py-0.5 rounded-full font-mono">
@@ -235,7 +317,7 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
                           <button
                             type="button"
                             onClick={() => handleStartEditCategory(cat)}
-                            className="px-2.5 py-1 text-sky-400 hover:text-sky-300 hover:bg-sky-500/10 border border-sky-500/20 rounded-lg flex items-center gap-1 text-[11px] font-semibold transition-colors"
+                            className="px-2.5 py-1 text-sky-400 hover:text-sky-300 hover:bg-sky-500/10 border border-sky-500/20 rounded-lg flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
                             title="Rename category"
                           >
                             <Edit2 className="w-3 h-3" />
@@ -243,23 +325,26 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteCategory(cat)}
-                            disabled={count > 0}
-                            className={`p-1.5 rounded-lg transition-colors ${
-                              count > 0
-                                ? 'text-slate-600 cursor-not-allowed opacity-40'
-                                : 'text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-rose-500/20'
+                            onClick={() => handleStartDeleteCategory(cat)}
+                            disabled={categories.length <= 1}
+                            className={`px-2.5 py-1 rounded-lg flex items-center gap-1 text-[11px] font-semibold transition-colors ${
+                              categories.length <= 1
+                                ? 'text-slate-600 cursor-not-allowed opacity-40 border border-slate-800'
+                                : 'text-rose-400 hover:text-white hover:bg-rose-600 border border-rose-500/30 cursor-pointer'
                             }`}
                             title={
-                              count > 0
-                                ? `Cannot delete: contains ${count} spare parts`
-                                : 'Delete category'
+                              categories.length <= 1
+                                ? 'At least one category must exist'
+                                : count > 0
+                                  ? `Delete category (safely move ${count} part${count === 1 ? '' : 's'} to another category)`
+                                  : 'Delete category'
                             }
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
                           </button>
                         </div>
-                      </>
+                      </div>
                     )}
                   </div>
                 );

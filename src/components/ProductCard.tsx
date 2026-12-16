@@ -1,7 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { SparePart } from '../types';
 import { useStore } from '../context/StoreContext';
-import { normalizeImageUrl } from '../utils/imageUrl';
+import {
+  normalizeImageUrl,
+  getOptimizedProductImageUrl,
+  FALLBACK_PRODUCT_IMAGE,
+} from '../utils/imageUrl';
 import {
   getProductFitmentStatus,
   getEffectiveCompatibleBikes,
@@ -9,7 +13,7 @@ import {
   isProductUniversal,
   getSelectedBikeFullName,
 } from '../utils/bikeCompatibility';
-import { ShoppingBag, Check, AlertCircle, Wrench, Eye, Sparkles } from 'lucide-react';
+import { ShoppingBag, Check, AlertCircle, Eye, Sparkles } from 'lucide-react';
 
 interface ProductCardProps {
   product: SparePart;
@@ -18,14 +22,14 @@ interface ProductCardProps {
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) => {
   const { addToCart, selectedBike } = useStore();
-  const [imageError, setImageError] = useState(false);
+  const rawImageUrl = normalizeImageUrl(product.imageUrl) || FALLBACK_PRODUCT_IMAGE;
+  const optimizedImageUrl = getOptimizedProductImageUrl(rawImageUrl, 360);
+  const [imgSrc, setImgSrc] = useState<string>(optimizedImageUrl);
   const [addedAnimation, setAddedAnimation] = useState(false);
 
-  const resolvedImageUrl = normalizeImageUrl(product.imageUrl);
-
   useEffect(() => {
-    setImageError(false);
-  }, [resolvedImageUrl]);
+    setImgSrc(optimizedImageUrl);
+  }, [optimizedImageUrl]);
 
   const discountPercent = Math.round(((product.mrp - product.price) / product.mrp) * 100);
   const fitmentStatus = getProductFitmentStatus(product, selectedBike);
@@ -43,27 +47,28 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
   return (
     <div
       onClick={() => onSelect(product)}
-      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden transition-colors md:transition-all duration-300 flex flex-col h-full md:shadow-sm md:hover:shadow-xl md:hover:shadow-red-950/10 min-w-0 select-none"
+      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden md:transition-all md:duration-300 flex flex-col h-full md:shadow-sm md:hover:shadow-xl md:hover:shadow-red-950/10 min-w-0 select-none"
     >
       {/* Product Image Container */}
-      <div className="relative aspect-[4/3] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center p-4">
-        {!imageError && resolvedImageUrl ? (
-          <img
-            src={resolvedImageUrl}
-            alt={product.name}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => setImageError(true)}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300 select-none"
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400">
-            <Wrench className="w-10 h-10 mb-2 opacity-50 text-slate-400" />
-            <span className="text-xs font-mono">{product.partNumber}</span>
-          </div>
-        )}
+      <div className="relative h-[220px] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center p-3">
+        <img
+          src={imgSrc}
+          alt={product.name}
+          width={280}
+          height={220}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => {
+            if (imgSrc !== rawImageUrl && rawImageUrl !== FALLBACK_PRODUCT_IMAGE) {
+              setImgSrc(rawImageUrl);
+            } else if (imgSrc !== FALLBACK_PRODUCT_IMAGE) {
+              setImgSrc(FALLBACK_PRODUCT_IMAGE);
+            }
+          }}
+          referrerPolicy="no-referrer"
+          className="max-h-[220px] w-full object-contain md:group-hover:scale-105 md:transition-transform md:duration-300 select-none"
+        />
 
         {/* Highlighted Test Product or Discount badge */}
         {product.isTestProduct ? (
@@ -105,9 +110,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
           </div>
         ) : null}
 
-        {/* Quick view button overlay (desktop hover only to keep mobile compositor lightweight) */}
+        {/* Quick view button overlay (desktop hover only; omitted on mobile to avoid extra GPU layers & backdrop-blur) */}
         <div className="hidden md:flex absolute inset-0 bg-red-950/20 opacity-0 group-hover:opacity-100 transition-opacity items-center justify-center gap-2 md:backdrop-blur-[2px]">
-          <span className="bg-white text-slate-900 text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 md:shadow-lg border border-slate-200">
+          <span className="bg-white text-slate-900 text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-lg border border-slate-200">
             <Eye className="w-3.5 h-3.5 text-red-600" /> View Details
           </span>
         </div>
@@ -198,12 +203,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
             onClick={handleQuickAdd}
             disabled={product.stock === 0}
             aria-label={`Add ${product.name} to cart`}
-            className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 md:shadow-md ${
+            className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 md:shadow-md ${
               addedAnimation
                 ? 'bg-emerald-600 text-white md:shadow-emerald-600/30'
                 : product.stock === 0
                 ? 'bg-slate-100 text-slate-400 cursor-not-allowed shadow-none'
-                : 'bg-red-600 hover:bg-red-700 text-white md:shadow-red-600/25 active:scale-95'
+                : 'bg-red-600 hover:bg-red-700 text-white md:shadow-red-600/25 md:active:scale-95'
             }`}
           >
             {addedAnimation ? (

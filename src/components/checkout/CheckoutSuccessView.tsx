@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Order, StoreSettings } from '../../types';
 import { BUSINESS_DETAILS } from '../../data/policiesData';
-import { CheckCircle2, PackageCheck, Printer, Info } from 'lucide-react';
+import { CheckCircle2, PackageCheck, Printer, Info, Copy, Check, Receipt } from 'lucide-react';
 
 interface CheckoutSuccessViewProps {
   order: Order;
@@ -16,6 +16,8 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
   onClose,
   onOpenCustomerPortal,
 }) => {
+  const [copiedOrderId, setCopiedOrderId] = useState(false);
+
   const gstBillingAddress =
     order.gstBillingAddress || settings?.address?.trim() || BUSINESS_DETAILS.registeredAddress;
   const pickupAddress =
@@ -41,26 +43,78 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
     .filter(Boolean)
     .join(', ');
 
+  const handleCopyOrderId = () => {
+    try {
+      navigator.clipboard?.writeText(order.id);
+      setCopiedOrderId(true);
+      window.setTimeout(() => setCopiedOrderId(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   return (
-    <div className="p-6 sm:p-8 text-center space-y-6">
-      <div className="w-16 h-16 bg-emerald-50 border-2 border-emerald-500 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
-        <CheckCircle2 className="w-10 h-10" />
+    <div className="p-5 sm:p-7 text-center space-y-5">
+      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold uppercase tracking-wider">
+        <Receipt className="w-3.5 h-3.5" />
+        <span>Official Payment Confirmation Slip</span>
+      </div>
+
+      <div className="w-14 h-14 bg-emerald-50 border-2 border-emerald-500 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
+        <CheckCircle2 className="w-9 h-9" />
       </div>
 
       <div>
-        <h3 className="text-2xl font-black text-slate-900">Payment Successful · Order Confirmed</h3>
-        <p className="text-sm text-slate-600 mt-1">
-          Thank you for shopping with Sahaj Capital Automobile. Your order has been confirmed and saved.
+        <h3 className="text-xl sm:text-2xl font-black text-slate-900">
+          Payment Successful · Order Confirmed
+        </h3>
+        <p className="text-xs sm:text-sm text-slate-600 mt-1">
+          Thank you for shopping with Sahaj Capital Automobile. Your order has been saved and confirmation SMS/Email is on the way.
         </p>
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 allow-text-select">
-          <div className="inline-block px-3 py-1 bg-red-50 border border-red-200 rounded-lg text-red-700 font-mono text-xs sm:text-sm font-bold">
-            Order ID: {order.id}
-          </div>
-          {resolvedPaymentId && (
-            <div className="inline-block px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 font-mono text-xs sm:text-sm font-bold">
-              Payment ID: {resolvedPaymentId}
+
+        {/* Prominent Order ID & Amount Paid Slip Summary */}
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left allow-text-select">
+          <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-red-600">
+                Generated Order ID
+              </span>
+              <span className="font-mono text-sm sm:text-base font-black text-red-800 break-all">
+                {order.id}
+              </span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={handleCopyOrderId}
+              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-red-200 hover:bg-red-600 hover:text-white text-red-700 text-[11px] font-bold transition-colors cursor-pointer"
+            >
+              {copiedOrderId ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-col justify-center">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+              {isPartialCod ? 'Advance Paid Now' : 'Amount Paid Now'}
+            </span>
+            <span className="text-lg font-black text-emerald-900 tabular-nums">
+              ₹{advancePaid.toLocaleString('en-IN')}
+            </span>
+            {resolvedPaymentId && (
+              <span className="font-mono text-[11px] font-bold text-emerald-800 break-all mt-0.5">
+                Payment ID: {resolvedPaymentId}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -85,9 +139,11 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
           </span>
         </div>
         {resolvedPaymentId && (
-          <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <div className="flex justify-between gap-2 border-b border-slate-200 pb-2 allow-text-select">
             <span className="text-slate-500 shrink-0">Payment ID:</span>
-            <span className="text-slate-900 font-mono font-bold text-right">{resolvedPaymentId}</span>
+            <span className="text-slate-900 font-mono font-bold text-right break-all">
+              {resolvedPaymentId}
+            </span>
           </div>
         )}
 
@@ -95,7 +151,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         {Array.isArray(order.items) && order.items.length > 0 && (
           <div className="pt-1 pb-2 border-b border-slate-200 space-y-1.5">
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-              Order Summary ({order.items.reduce((sum, item) => sum + item.quantity, 0)} item
+              Ordered Items ({order.items.reduce((sum, item) => sum + item.quantity, 0)} item
               {order.items.reduce((sum, item) => sum + item.quantity, 0) === 1 ? '' : 's'})
             </p>
             <div className="space-y-1.5">
@@ -188,14 +244,15 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+      <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
         {onOpenCustomerPortal && (
           <button
+            type="button"
             onClick={() => {
               onClose();
               onOpenCustomerPortal();
             }}
-            className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-colors"
+            className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl md:shadow-md flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <PackageCheck className="w-4 h-4" />
             <span>Track Status in My Account</span>
@@ -203,10 +260,11 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         )}
 
         <button
+          type="button"
           onClick={() => {
             window.print();
           }}
-          className="px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold rounded-xl border border-slate-300 flex items-center justify-center gap-2 transition-colors"
+          className="px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold rounded-xl border border-slate-300 flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           <Printer className="w-4 h-4 text-slate-500" />
           <span>Print Tax Receipt</span>
@@ -217,7 +275,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
           onClick={onClose}
           className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
         >
-          Back to Home / Continue Shopping
+          Continue Shopping / Home
         </button>
       </div>
     </div>

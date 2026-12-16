@@ -418,6 +418,20 @@ export function sanitizeSettingsForFirestore(
     fshipSourcePincode: rawSourcePin.length === 6 ? rawSourcePin : '201016',
     fshipPaymentModeAllowance: safeFshipAllowance,
     categories: safeCats,
+    categoryPriorityOrder: (Array.isArray(settings.categoryPriorityOrder)
+      ? settings.categoryPriorityOrder
+      : safeCats
+    )
+      .map((c) => clampStr(c, 80))
+      .filter(Boolean)
+      .slice(0, 50),
+    homePriorityCategories: (Array.isArray(settings.homePriorityCategories)
+      ? settings.homePriorityCategories
+      : []
+    )
+      .map((c) => clampStr(c, 80))
+      .filter(Boolean)
+      .slice(0, 50),
     updatedAt: serverTimestamp(),
   };
 

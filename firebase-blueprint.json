@@ -372,6 +372,14 @@
           "type": "array",
           "description": "Bounded list of up to 50 spare part categories."
         },
+        "categoryPriorityOrder": {
+          "type": "array",
+          "description": "Bounded ordered list of up to 50 category names controlling catalog display order."
+        },
+        "homePriorityCategories": {
+          "type": "array",
+          "description": "Bounded list of up to 50 category names pinned to appear first on Home Page / Page 1."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

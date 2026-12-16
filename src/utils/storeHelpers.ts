@@ -34,45 +34,18 @@ import {
   sanitizeSettingsForFirestore,
   sanitizeFshipSecretsForFirestore,
 } from '../firebase';
-import { getDataUrlByteSize } from './photoCompress';
-import {
-  safeLocalGet,
-  safeLocalRemove,
-  safeLocalSet,
-  stripLargeBase64ForStorage,
-  LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE,
-} from './safeStorage';
+import { safeLocalGet, safeLocalRemove, safeLocalSet } from './safeStorage';
+import recoveredProductImagesJson from '../data/recoveredProductImages.json';
 
-export const MAX_RUNTIME_PRODUCT_BASE64_BYTES = 80 * 1024; // 80 KB decoded
+export const RECOVERED_PRODUCT_IMAGES: Record<string, { imageUrl: string; images: string[] }> =
+  recoveredProductImagesJson;
 
-/**
- * Replaces any Base64 `data:image/` string larger than 80 KB with the lightweight
- * local fallback WebP path in memory before rendering so mobile Chrome never OOM-crashes.
- */
-export function sanitizeRuntimeProductImage(rawUrl: unknown): string {
-  if (typeof rawUrl !== 'string') return '';
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('data:image/') && getDataUrlByteSize(trimmed) > MAX_RUNTIME_PRODUCT_BASE64_BYTES) {
-    return LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE;
-  }
-  return trimmed;
-}
+const WIPED_FALLBACK_IMAGE_PATH = '/assets/aistudio/fallback_engine_piston.webp';
 
-export function sanitizeHeavyProductImagesInMemory(part: SparePart): SparePart {
-  const safePrimary = sanitizeRuntimeProductImage(part.imageUrl);
-  const rawList = Array.isArray(part.images) ? part.images : [];
-  const safeList = rawList.map((img) => sanitizeRuntimeProductImage(img)).filter(Boolean);
-  const deduped: string[] = [];
-  for (const img of [safePrimary, ...safeList]) {
-    if (img && !deduped.includes(img)) deduped.push(img);
-  }
-  const finalPrimary = deduped[0] || LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE;
-  return {
-    ...part,
-    imageUrl: finalPrimary,
-    images: deduped.length > 0 ? deduped : [finalPrimary],
-  };
+export function isWipedFallbackImage(url: unknown): boolean {
+  if (typeof url !== 'string') return true;
+  const trimmed = url.trim();
+  return !trimmed || trimmed === WIPED_FALLBACK_IMAGE_PATH || trimmed === 'assets/aistudio/fallback_engine_piston.webp';
 }
 
 export const DEMO_SEED_PRODUCT_IDS = new Set([
@@ -84,9 +57,11 @@ export const DEMO_SEED_PRODUCT_IDS = new Set([
   'part-06',
 ]);
 
-const PENDING_PRODUCTS_STORAGE_KEY = 'sahaj_pending_local_products_v1';
 const PENDING_CATEGORIES_STORAGE_KEY = 'sahaj_pending_local_categories_v1';
 const PENDING_ORDERS_STORAGE_KEY = 'sahaj_pending_local_orders_v1';
+
+// Strictly in-memory pending product queue (never written to localStorage/sessionStorage)
+let inMemoryPendingLocalProducts: PendingLocalProducts = { upserts: {}, deletes: [] };
 
 export interface PendingLocalProducts {
   upserts: Record<string, SparePart>;
@@ -113,27 +88,17 @@ export function safeReadLocalJson<T>(key: string, fallback: T): T {
 }
 
 export function readPendingLocalProducts(): PendingLocalProducts {
-  try {
-    const raw = safeLocalGet(PENDING_PRODUCTS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        upserts: parsed && typeof parsed.upserts === 'object' && parsed.upserts ? parsed.upserts : {},
-        deletes: Array.isArray(parsed?.deletes) ? parsed.deletes.map(String) : [],
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return { upserts: {}, deletes: [] };
+  return {
+    upserts: { ...inMemoryPendingLocalProducts.upserts },
+    deletes: [...inMemoryPendingLocalProducts.deletes],
+  };
 }
 
 export function writePendingLocalProducts(pending: PendingLocalProducts): void {
-  try {
-    safeLocalSet(PENDING_PRODUCTS_STORAGE_KEY, JSON.stringify(stripLargeBase64ForStorage(pending, 0)));
-  } catch {
-    // ignore
-  }
+  inMemoryPendingLocalProducts = {
+    upserts: pending && typeof pending.upserts === 'object' ? { ...pending.upserts } : {},
+    deletes: Array.isArray(pending?.deletes) ? pending.deletes.map(String) : [],
+  };
 }
 
 export function readPendingLocalCategories(): string[] {
@@ -172,7 +137,7 @@ export function readPendingLocalOrders(): Record<string, Order> {
 
 export function writePendingLocalOrders(pending: Record<string, Order>): void {
   try {
-    safeLocalSet(PENDING_ORDERS_STORAGE_KEY, JSON.stringify(stripLargeBase64ForStorage(pending, 0)));
+    safeLocalSet(PENDING_ORDERS_STORAGE_KEY, JSON.stringify(pending));
   } catch {
     // ignore
   }
@@ -186,24 +151,8 @@ export function countPendingLocalChanges(): number {
 }
 
 export function loadInitialProducts(): SparePart[] {
-  try {
-    const saved = safeLocalGet('sahaj_moto_products');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) {
-        return parsed.map((p: Partial<SparePart>) =>
-          sanitizeHeavyProductImagesInMemory({
-            ...(p as SparePart),
-            compatibleBikes: Array.isArray(p.compatibleBikes) ? p.compatibleBikes : [],
-            isUniversal: Boolean(p.isUniversal),
-            isTestProduct: Boolean(p.isTestProduct),
-          })
-        );
-      }
-    }
-  } catch {
-    // ignore
-  }
+  // Never read or cache full product arrays or image URLs in localStorage.
+  // Firestore real-time listener is the single source of truth for products.
   return INITIAL_PRODUCTS;
 }
 
@@ -387,20 +336,12 @@ export function timestampToIso(val: unknown): string {
 }
 
 export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>): SparePart {
-  // Inspect raw Firestore imageUrl / legacy `image` / `images` and swap any > 80 KB Base64 immediately in memory
-  const rawPrimary =
-    typeof d.imageUrl === 'string' && d.imageUrl.trim()
-      ? d.imageUrl
-      : typeof d.image === 'string'
-        ? d.image
-        : '';
-  const safePrimary = sanitizeRuntimeProductImage(rawPrimary);
-  const safeRawGallery = Array.isArray(d.images)
-    ? (d.images as unknown[]).map((img) => sanitizeRuntimeProductImage(img)).filter(Boolean)
-    : [];
-
-  const validImages = getValidProductImages(safePrimary, safeRawGallery);
-  const finalImages = validImages.length > 0 ? validImages : [LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE];
+  const recovered = RECOVERED_PRODUCT_IMAGES[docId];
+  const useRecovered = Boolean(recovered && isWipedFallbackImage(d.imageUrl));
+  const validImages = getValidProductImages(
+    useRecovered ? recovered.imageUrl : (typeof d.imageUrl === 'string' ? d.imageUrl : ''),
+    useRecovered ? recovered.images : (Array.isArray(d.images) ? (d.images as string[]) : [])
+  );
 
   return {
     id: docId,
@@ -414,8 +355,8 @@ export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>
     price: Number(d.price) || 0,
     mrp: Number(d.mrp) || 0,
     stock: Number(d.stock) || 0,
-    imageUrl: finalImages[0],
-    images: finalImages,
+    imageUrl: validImages[0] || '',
+    images: validImages,
     description: String(d.description || ''),
     specs: (d.specs && typeof d.specs === 'object' ? d.specs : {}) as SparePart['specs'],
     isGenuineOem: Boolean(d.isGenuineOem),
@@ -530,6 +471,12 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
       d.fshipPaymentModeAllowance === 'cod_and_prepaid' || d.fshipPaymentModeAllowance === 'cod_only'
         ? d.fshipPaymentModeAllowance
         : prev.fshipPaymentModeAllowance || 'cod_only',
+    categoryPriorityOrder: Array.isArray(d.categoryPriorityOrder)
+      ? d.categoryPriorityOrder.map((c) => String(c).trim()).filter(Boolean).slice(0, 50)
+      : prev.categoryPriorityOrder,
+    homePriorityCategories: Array.isArray(d.homePriorityCategories)
+      ? d.homePriorityCategories.map((c) => String(c).trim()).filter(Boolean).slice(0, 50)
+      : prev.homePriorityCategories,
   };
 }
 
@@ -1205,3 +1152,291 @@ export async function syncAllLocalDataToFirestore(params: {
     return { success: false, syncedProducts, syncedOrders, error: msg };
   }
 }
+
+export interface ProductBackupRestoreResult {
+  success: boolean;
+  restoredCount: number;
+  updatedCount: number;
+  createdCount: number;
+  skippedCount: number;
+  failedCount: number;
+  mergedProducts: SparePart[];
+  error?: string;
+}
+
+function normalizeRestoredDocId(rawId: unknown, index: number): string {
+  const cleaned =
+    typeof rawId === 'string'
+      ? rawId.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128)
+      : '';
+  return cleaned || `part-${Date.now()}-${index}`;
+}
+
+/**
+ * Safely upserts an imported JSON backup array of products back into Firestore
+ * without deleting any existing products or wiping unrelated/omitted fields.
+ */
+export async function restoreProductsBackupToFirestore(
+  items: Partial<SparePart>[],
+  options: {
+    isFirebaseAdmin: boolean;
+    existingProducts: SparePart[];
+    productCreatedAtMap: Map<string, Timestamp>;
+    onProgress?: (done: number, total: number) => void;
+  }
+): Promise<ProductBackupRestoreResult> {
+  const { isFirebaseAdmin, existingProducts, productCreatedAtMap, onProgress } = options;
+
+  if (!isFirebaseAdmin) {
+    return {
+      success: false,
+      restoredCount: 0,
+      updatedCount: 0,
+      createdCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      mergedProducts: existingProducts,
+      error: `Please sign in with Admin Google account (${BOOTSTRAPPED_ADMIN_EMAIL}) first to restore products to Firestore.`,
+    };
+  }
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return {
+      success: false,
+      restoredCount: 0,
+      updatedCount: 0,
+      createdCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      mergedProducts: existingProducts,
+      error: 'The selected JSON file does not contain any products.',
+    };
+  }
+
+  const existingById = new Map<string, SparePart>(existingProducts.map((p) => [p.id, p]));
+  const upsertedMap = new Map<string, SparePart>();
+  let updatedCount = 0;
+  let createdCount = 0;
+  let skippedCount = 0;
+  let failedCount = 0;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const raw = items[i];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      skippedCount += 1;
+      onProgress?.(i + 1, items.length);
+      continue;
+    }
+
+    const hasIdentifier =
+      (typeof raw.id === 'string' && raw.id.trim().length > 0) ||
+      (typeof raw.name === 'string' && raw.name.trim().length > 0);
+    if (!hasIdentifier) {
+      skippedCount += 1;
+      onProgress?.(i + 1, items.length);
+      continue;
+    }
+
+    const docId = normalizeRestoredDocId(raw.id, i);
+    const ref = doc(db, 'products', docId);
+
+    try {
+      const snap = await getDoc(ref);
+      const localExisting = existingById.get(docId);
+
+      if (snap.exists()) {
+        const remoteData = snap.data() as Record<string, unknown>;
+        const existingTs = remoteData.createdAt as Timestamp | undefined;
+        if (existingTs) productCreatedAtMap.set(docId, existingTs);
+
+        const baseExisting = mapFirestoreProductDoc(docId, remoteData);
+
+        const hasIncomingImages = raw.images !== undefined || raw.imageUrl !== undefined;
+        const resolvedImages = hasIncomingImages
+          ? getValidProductImages(
+              typeof raw.imageUrl === 'string' ? raw.imageUrl : baseExisting.imageUrl,
+              Array.isArray(raw.images) ? raw.images : baseExisting.images
+            )
+          : baseExisting.images && baseExisting.images.length > 0
+            ? baseExisting.images
+            : getValidProductImages(baseExisting.imageUrl, []);
+
+        const mergedSpecs: SparePart['specs'] = {
+          ...(baseExisting.specs || {}),
+          ...(raw.specs && typeof raw.specs === 'object' ? raw.specs : {}),
+        };
+
+        const mergedPart: SparePart = {
+          ...baseExisting,
+          id: docId,
+          name:
+            typeof raw.name === 'string' && raw.name.trim()
+              ? raw.name.trim()
+              : baseExisting.name,
+          partNumber:
+            typeof raw.partNumber === 'string' && raw.partNumber.trim()
+              ? raw.partNumber.trim()
+              : baseExisting.partNumber,
+          category:
+            typeof raw.category === 'string' && raw.category.trim()
+              ? raw.category.trim()
+              : baseExisting.category,
+          brand:
+            typeof raw.brand === 'string' && raw.brand.trim()
+              ? raw.brand.trim()
+              : baseExisting.brand,
+          compatibleBikes: Array.isArray(raw.compatibleBikes)
+            ? raw.compatibleBikes.map((b) => String(b).trim()).filter(Boolean)
+            : baseExisting.compatibleBikes,
+          isUniversal:
+            typeof raw.isUniversal === 'boolean' ? raw.isUniversal : baseExisting.isUniversal,
+          isTestProduct:
+            typeof raw.isTestProduct === 'boolean'
+              ? raw.isTestProduct
+              : baseExisting.isTestProduct,
+          price:
+            typeof raw.price === 'number' && Number.isFinite(raw.price)
+              ? Math.max(0, raw.price)
+              : baseExisting.price,
+          mrp:
+            typeof raw.mrp === 'number' && Number.isFinite(raw.mrp)
+              ? Math.max(0, raw.mrp)
+              : baseExisting.mrp,
+          stock:
+            typeof raw.stock === 'number' && Number.isFinite(raw.stock)
+              ? Math.max(0, Math.floor(raw.stock))
+              : baseExisting.stock,
+          imageUrl: resolvedImages[0] || baseExisting.imageUrl,
+          images: resolvedImages,
+          description:
+            typeof raw.description === 'string' ? raw.description : baseExisting.description,
+          specs: mergedSpecs,
+          isGenuineOem:
+            typeof raw.isGenuineOem === 'boolean' ? raw.isGenuineOem : baseExisting.isGenuineOem,
+          rating:
+            typeof raw.rating === 'number' && Number.isFinite(raw.rating)
+              ? Math.max(0, Math.min(5, raw.rating))
+              : baseExisting.rating,
+          reviewCount:
+            typeof raw.reviewCount === 'number' && Number.isFinite(raw.reviewCount)
+              ? Math.max(0, Math.floor(raw.reviewCount))
+              : baseExisting.reviewCount,
+          createdAt: baseExisting.createdAt,
+        };
+
+        const updatePayload = sanitizeProductForFirestore(mergedPart, 'update', existingTs);
+        delete updatePayload.id;
+        delete updatePayload.createdAt;
+        await updateDoc(ref, updatePayload);
+        upsertedMap.set(docId, mergedPart);
+        updatedCount += 1;
+      } else {
+        const resolvedImages = getValidProductImages(
+          typeof raw.imageUrl === 'string' ? raw.imageUrl : localExisting?.imageUrl || '',
+          Array.isArray(raw.images) ? raw.images : localExisting?.images || []
+        );
+
+        const newPart: SparePart = {
+          id: docId,
+          name:
+            typeof raw.name === 'string' && raw.name.trim()
+              ? raw.name.trim()
+              : localExisting?.name || 'Spare Part',
+          partNumber:
+            typeof raw.partNumber === 'string' && raw.partNumber.trim()
+              ? raw.partNumber.trim()
+              : localExisting?.partNumber || `OEM-${Date.now()}-${i}`,
+          category:
+            typeof raw.category === 'string' && raw.category.trim()
+              ? raw.category.trim()
+              : localExisting?.category || 'Brakes',
+          brand:
+            typeof raw.brand === 'string' && raw.brand.trim()
+              ? raw.brand.trim()
+              : localExisting?.brand || 'Sahaj OEM Genuine',
+          compatibleBikes: Array.isArray(raw.compatibleBikes)
+            ? raw.compatibleBikes.map((b) => String(b).trim()).filter(Boolean)
+            : localExisting?.compatibleBikes || [],
+          isUniversal:
+            typeof raw.isUniversal === 'boolean'
+              ? raw.isUniversal
+              : Boolean(localExisting?.isUniversal),
+          isTestProduct:
+            typeof raw.isTestProduct === 'boolean'
+              ? raw.isTestProduct
+              : Boolean(localExisting?.isTestProduct),
+          price:
+            typeof raw.price === 'number' && Number.isFinite(raw.price)
+              ? Math.max(0, raw.price)
+              : localExisting?.price || 0,
+          mrp:
+            typeof raw.mrp === 'number' && Number.isFinite(raw.mrp)
+              ? Math.max(0, raw.mrp)
+              : localExisting?.mrp || (typeof raw.price === 'number' ? Math.max(0, raw.price) : 0),
+          stock:
+            typeof raw.stock === 'number' && Number.isFinite(raw.stock)
+              ? Math.max(0, Math.floor(raw.stock))
+              : localExisting?.stock || 0,
+          imageUrl: resolvedImages[0] || '',
+          images: resolvedImages,
+          description:
+            typeof raw.description === 'string'
+              ? raw.description
+              : localExisting?.description || '',
+          specs:
+            raw.specs && typeof raw.specs === 'object'
+              ? { ...(localExisting?.specs || {}), ...raw.specs }
+              : localExisting?.specs || {},
+          isGenuineOem:
+            typeof raw.isGenuineOem === 'boolean'
+              ? raw.isGenuineOem
+              : localExisting?.isGenuineOem ?? true,
+          rating:
+            typeof raw.rating === 'number' && Number.isFinite(raw.rating)
+              ? Math.max(0, Math.min(5, raw.rating))
+              : localExisting?.rating || 5,
+          reviewCount:
+            typeof raw.reviewCount === 'number' && Number.isFinite(raw.reviewCount)
+              ? Math.max(0, Math.floor(raw.reviewCount))
+              : localExisting?.reviewCount || 1,
+          createdAt:
+            typeof raw.createdAt === 'string' && raw.createdAt.trim()
+              ? raw.createdAt
+              : localExisting?.createdAt || new Date().toISOString(),
+        };
+
+        const createPayload = sanitizeProductForFirestore(newPart, 'create');
+        await setDoc(ref, createPayload, { merge: true });
+        upsertedMap.set(docId, newPart);
+        createdCount += 1;
+      }
+    } catch (err) {
+      console.warn(`[RestoreProductsBackup] Failed to upsert products/${docId}:`, err);
+      failedCount += 1;
+    }
+
+    onProgress?.(i + 1, items.length);
+  }
+
+  const mergedMap = new Map<string, SparePart>(existingProducts.map((p) => [p.id, p]));
+  upsertedMap.forEach((part, id) => {
+    mergedMap.set(id, part);
+  });
+  const mergedProducts = sortStoreProducts(Array.from(mergedMap.values()));
+
+  const restoredCount = updatedCount + createdCount;
+  return {
+    success: restoredCount > 0 || (failedCount === 0 && skippedCount === 0),
+    restoredCount,
+    updatedCount,
+    createdCount,
+    skippedCount,
+    failedCount,
+    mergedProducts,
+    error:
+      restoredCount === 0 && failedCount > 0
+        ? 'Failed to restore products to Firestore. Please verify your Admin login and JSON format.'
+        : undefined,
+  };
+}
+

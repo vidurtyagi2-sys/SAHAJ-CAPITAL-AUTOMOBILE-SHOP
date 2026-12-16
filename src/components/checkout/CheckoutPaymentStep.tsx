@@ -28,6 +28,7 @@ interface CheckoutPaymentStepProps {
   shippingFee: number;
   grandTotal: number;
   isProcessing: boolean;
+  isVerifyingPayment?: boolean;
   onBack: () => void;
   onExecutePayment: () => void;
 }
@@ -51,6 +52,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
   shippingFee,
   grandTotal,
   isProcessing,
+  isVerifyingPayment = false,
   onBack,
   onExecutePayment,
 }) => {
@@ -301,9 +303,11 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
           type="button"
           disabled={isProcessing || !hasRazorpayKey}
           onClick={onExecutePayment}
-          className="px-6 py-3 bg-red-600 hover:bg-red-700 shadow-red-600/20 text-white font-black text-sm rounded-xl transition-all flex items-center gap-2 shadow-lg active:scale-[0.99] disabled:opacity-50"
+          className="px-6 py-3 bg-red-600 hover:bg-red-700 md:shadow-red-600/20 text-white font-black text-sm rounded-xl transition-colors flex items-center gap-2 md:shadow-lg disabled:opacity-50"
         >
-          {isProcessing ? (
+          {isVerifyingPayment ? (
+            <span>Verifying Payment &amp; Generating Order ID...</span>
+          ) : isProcessing ? (
             <span>Opening Razorpay Checkout...</span>
           ) : (
             <>

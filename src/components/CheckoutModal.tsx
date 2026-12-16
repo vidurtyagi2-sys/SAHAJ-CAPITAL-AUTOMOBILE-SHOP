@@ -143,6 +143,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     resolveEnabledMethod(preferredPaymentType)
   );
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
   const [isRazorpayPopupOpen, setIsRazorpayPopupOpen] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const paymentHandledRef = useRef(false);
@@ -172,6 +173,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       clearBeforeUnloadHandlers();
       setRazorpayCheckoutPaused(true);
     } else {
+      setIsVerifyingPayment(false);
       setIsRazorpayPopupOpen(false);
       unlockMobileScrollAfterRazorpay();
     }
@@ -815,10 +817,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     razorpay_order_id: string;
     razorpay_payment_id: string;
     razorpay_signature: string;
-  }): Promise<{ verified: boolean; networkError?: boolean; error?: string }> => {
+  }, timeoutMs = 6500): Promise<{ verified: boolean; networkError?: boolean; error?: string }> => {
     const endpoint = `${API_BASE}/api/razorpay/verify-payment`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? window.setTimeout(() => controller.abort(), 45000) : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
 
     try {
       const res = await fetch(endpoint, {
@@ -950,16 +952,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     });
 
     try {
-      const isMobileRedirectMode = typeof window !== 'undefined' && window.innerWidth < 768;
-      const currentOrigin =
-        typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
-      const isProductionCustomDomain =
-        currentOrigin === 'https://sahajcapitalautomobile.com' ||
-        currentOrigin === 'https://www.sahajcapitalautomobile.com';
-      const callbackUrl = isProductionCustomDomain
-        ? `${API_BASE}/api/razorpay/callback`
-        : `${API_BASE}/api/razorpay/callback?return_origin=${encodeURIComponent(currentOrigin)}`;
-
       const baseRazorpayOptions: Record<string, unknown> = {
         key: razorpayKeyId,
         amount: amountInPaise,
@@ -969,8 +961,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         description: isPartialCod
           ? `Partial COD ₹150 Token Advance · ${pendingOrderId}`
           : `Genuine Spare Parts Order · ${pendingOrderId}`,
-        redirect: isMobileRedirectMode,
-        ...(isMobileRedirectMode ? { callback_url: callbackUrl } : {}),
+        redirect: false,
         retry: {
           enabled: true,
           max_count: 4,
@@ -1029,12 +1020,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             );
           },
         },
-      };
-
-      // On mobile (< 768px), omit `handler` so Razorpay performs full-page redirect + POST to `callback_url`
-      // instead of holding the heavy storefront DOM + Razorpay iframe in Android Chrome RAM during UPI app switching.
-      if (!isMobileRedirectMode) {
-        baseRazorpayOptions.handler = async (response: RazorpayPaymentSuccessResponse) => {
+        handler: async (response: RazorpayPaymentSuccessResponse) => {
           const paymentId = (response?.razorpay_payment_id || '').trim();
           const returnedOrderId = (response?.razorpay_order_id || razorpayOrderId || '').trim();
           const signature = (response?.razorpay_signature || '').trim();
@@ -1052,36 +1038,36 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               return;
             }
 
-            // Immediately confirm and save the order to Firestore (status: Confirmed, paymentStatus: Paid / Partial Paid)
-            // as soon as Razorpay returns razorpay_payment_id so a slow/waking backend never blocks order creation or shows false failures.
+            setIsVerifyingPayment(true);
+
+            // Verify Razorpay HMAC-SHA256 signature on backend (bounded timeout so cold Render never blocks a paid customer)
+            if (returnedOrderId && signature) {
+              const verification = await verifyBackendRazorpayPayment(
+                {
+                  razorpay_order_id: returnedOrderId,
+                  razorpay_payment_id: paymentId,
+                  razorpay_signature: signature,
+                },
+                6500
+              );
+              if (!verification.verified && !verification.networkError) {
+                setPaymentBusy(false);
+                setPaymentError(
+                  verification.error ||
+                    'Payment signature verification failed. If money was deducted, please contact support at 95489 84717.'
+                );
+                return;
+              }
+            }
+
             paymentHandledRef.current = true;
             const finalMethod = snap?.method || resolvedMethod;
             const finalIsPartial = snap ? snap.isPartialCod : isPartialCod;
 
             markPendingRazorpayCaptured(paymentId, finalOrderId);
 
-            // Run backend HMAC-SHA256 verification cleanly in the background (non-blocking)
-            if (returnedOrderId && signature) {
-              void verifyBackendRazorpayPayment({
-                razorpay_order_id: returnedOrderId,
-                razorpay_payment_id: paymentId,
-                razorpay_signature: signature,
-              })
-                .then((verification) => {
-                  if (!verification.verified) {
-                    console.warn('[Checkout] Background Razorpay verification notice:', {
-                      orderId: finalOrderId,
-                      razorpayOrderId: returnedOrderId,
-                      paymentId,
-                      error: verification.error,
-                    });
-                  }
-                })
-                .catch((verifyErr) => {
-                  console.warn('[Checkout] Background Razorpay verification error:', verifyErr);
-                });
-            }
-
+            // Save confirmed order in Firestore, clear cart, trigger SMS/email confirmation,
+            // and lock modal on CheckoutSuccessView (Payment Confirmation Slip & Order ID).
             await finalizeConfirmedPayment({
               orderId: finalOrderId,
               paymentId,
@@ -1104,8 +1090,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 'Your payment succeeded, but your browser experienced a brief sync hiccup. Please save your Payment ID below or tap WhatsApp Support — your order is safe with us.',
             });
           }
-        };
-      }
+        },
+      };
 
       const rzp = new RazorpayCtor(baseRazorpayOptions);
 
@@ -1316,10 +1302,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       className={`fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 transition-opacity ${
         isRazorpayOverlayActive
           ? 'opacity-0 pointer-events-none'
-          : 'bg-black/60 backdrop-blur-xs opacity-100'
+          : 'bg-black/60 md:backdrop-blur-xs opacity-100'
       }`}
     >
-      <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+      <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white border border-slate-200 rounded-2xl md:shadow-2xl overflow-hidden flex flex-col">
         {/* Sticky Header with Sahaj Capital Automobile Logo & Always-Visible Close (X) Button */}
         <div className="shrink-0 p-3.5 sm:p-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
           <div className="flex items-center gap-3 min-w-0">
@@ -1479,6 +1465,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               shippingFee={shippingFee}
               grandTotal={grandTotal}
               isProcessing={isProcessing}
+              isVerifyingPayment={isVerifyingPayment}
               onBack={() => setStep('details')}
               onExecutePayment={handleExecutePayment}
             />

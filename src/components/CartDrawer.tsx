@@ -103,8 +103,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-black/60 backdrop-blur-xs flex justify-end">
-      <div className="w-full max-w-md bg-white border-l border-slate-200 h-full flex flex-col shadow-2xl animate-slideLeft">
+    <div className="fixed inset-0 z-50 overflow-hidden bg-black/60 md:backdrop-blur-xs flex justify-end">
+      <div className="w-full max-w-md bg-white border-l border-slate-200 h-full flex flex-col md:shadow-2xl animate-slideLeft">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/70 shrink-0">
           <div className="flex items-center gap-2.5">

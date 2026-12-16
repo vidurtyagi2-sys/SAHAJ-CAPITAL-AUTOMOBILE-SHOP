@@ -757,3 +757,150 @@ export function formatCompactBikeName(fullName: string): string {
 export function getSelectedBikeFullName(bike: SelectedBike): string {
   return `${bike.brand} ${bike.model}`.trim();
 }
+
+/**
+ * Lightweight text-only search & bike compatibility index entry for a single spare part.
+ * Deliberately excludes imageUrl, images, and heavy presentation fields so filtering 2,000+ parts
+ * runs in a few milliseconds without touching image strings or re-running regex detection per keystroke.
+ */
+export interface ProductSearchIndexEntry {
+  id: string;
+  categoryLower: string;
+  nameLower: string;
+  brandLower: string;
+  compactPartNumber: string;
+  effectiveBikes: string[];
+  effectiveBikesLower: string[];
+  isUniversal: boolean;
+  searchHaystack: string;
+  normalizedNameDesc: string;
+  textEmission: 'bs4' | 'bs6' | null;
+}
+
+export interface CompiledProductSearch {
+  isEmpty: boolean;
+  compactQuery: string;
+  requiredGroups: string[][];
+}
+
+export function buildProductSearchIndex(
+  product: Pick<
+    SparePart,
+    'id' | 'name' | 'description' | 'partNumber' | 'brand' | 'category' | 'compatibleBikes' | 'isUniversal'
+  >
+): ProductSearchIndexEntry {
+  const effectiveBikes = getEffectiveCompatibleBikes(product);
+  const compactPartNumber = (product.partNumber || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const universal = isProductUniversal(product);
+  const nameAndDesc = `${product.name || ''} ${product.description || ''}`;
+  const normalizedNameDesc = normalizeSearchableText(nameAndDesc);
+
+  const searchHaystack = normalizeSearchableText(
+    [
+      product.name,
+      product.description,
+      product.partNumber,
+      compactPartNumber,
+      product.brand,
+      product.category,
+      ...effectiveBikes,
+      universal ? 'universal all bikes' : '',
+    ].join(' ')
+  );
+
+  return {
+    id: product.id,
+    categoryLower: (product.category || '').trim().toLowerCase(),
+    nameLower: (product.name || '').toLowerCase(),
+    brandLower: (product.brand || '').toLowerCase(),
+    compactPartNumber,
+    effectiveBikes,
+    effectiveBikesLower: effectiveBikes.map((b) => b.toLowerCase()),
+    isUniversal: universal,
+    searchHaystack,
+    normalizedNameDesc,
+    textEmission: extractEmissionTag(normalizedNameDesc),
+  };
+}
+
+/**
+ * Compiles a raw user search query once per keystroke instead of recompiling 40+ regexes per product.
+ */
+export function compileSearchQuery(rawQuery: string): CompiledProductSearch {
+  const normalizedQuery = normalizeSearchableText(rawQuery);
+  if (!normalizedQuery) {
+    return { isEmpty: true, compactQuery: '', requiredGroups: [] };
+  }
+
+  const compactQuery = normalizedQuery.replace(/\s+/g, '');
+  let remainingQuery = normalizedQuery;
+  const requiredGroups: string[][] = [];
+
+  for (const entry of MECHANIC_PHRASE_SYNONYMS) {
+    const phraseRx = new RegExp(`\\b${entry.phrase.replace(/\s+/g, '\\s+')}\\b`, 'g');
+    if (phraseRx.test(remainingQuery)) {
+      requiredGroups.push([entry.phrase, ...entry.anyOf]);
+      remainingQuery = remainingQuery.replace(phraseRx, ' ').replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  const remainingTokens = remainingQuery.split(' ').filter(Boolean);
+  for (const token of remainingTokens) {
+    const synonyms = MECHANIC_WORD_SYNONYMS[token];
+    if (synonyms && synonyms.length > 0) {
+      requiredGroups.push([token, ...synonyms]);
+    } else {
+      requiredGroups.push([token]);
+    }
+  }
+
+  return {
+    isEmpty: false,
+    compactQuery,
+    requiredGroups,
+  };
+}
+
+export function matchesIndexedProductSearch(
+  entry: ProductSearchIndexEntry,
+  compiled: CompiledProductSearch
+): boolean {
+  if (compiled.isEmpty) return true;
+  if (
+    compiled.compactQuery.length >= 3 &&
+    entry.compactPartNumber &&
+    entry.compactPartNumber.includes(compiled.compactQuery)
+  ) {
+    return true;
+  }
+  return compiled.requiredGroups.every((group) =>
+    group.some((candidate) => entry.searchHaystack.includes(candidate))
+  );
+}
+
+export function getIndexedProductFitmentStatus(
+  entry: ProductSearchIndexEntry,
+  selectedBike: SelectedBike | null
+): BikeFitmentStatus {
+  if (!selectedBike) {
+    return entry.isUniversal ? 'universal' : 'none';
+  }
+
+  if (entry.effectiveBikes.some((tag) => doesBikeTagMatch(tag, selectedBike))) {
+    return 'exact';
+  }
+
+  if (entry.normalizedNameDesc) {
+    const cleanModel = normalizeSearchableText(stripVariantParentheses(selectedBike.model));
+    const selEmission = extractEmissionTag(selectedBike.model);
+    const emissionCompatible =
+      !entry.textEmission || !selEmission || entry.textEmission === selEmission;
+
+    if (emissionCompatible && cleanModel.length >= 4 && entry.normalizedNameDesc.includes(cleanModel)) {
+      return 'exact';
+    }
+  }
+
+  return entry.isUniversal ? 'universal' : 'none';
+}
+

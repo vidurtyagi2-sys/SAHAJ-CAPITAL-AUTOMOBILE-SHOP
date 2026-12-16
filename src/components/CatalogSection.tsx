@@ -4,10 +4,12 @@ import { ProductCard } from './ProductCard';
 import { SparePart } from '../types';
 import {
   MASTER_BIKE_BRANDS,
-  getProductFitmentStatus,
-  getEffectiveCompatibleBikes,
+  BikeFitmentStatus,
+  buildProductSearchIndex,
+  compileSearchQuery,
+  getIndexedProductFitmentStatus,
   getSelectedBikeFullName,
-  matchesProductSearch,
+  matchesIndexedProductSearch,
 } from '../utils/bikeCompatibility';
 import {
   Search,
@@ -17,6 +19,8 @@ import {
   Bike,
   RotateCcw,
   Sparkles,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 interface CatalogSectionProps {
@@ -35,19 +39,20 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
     selectedCategory,
     setSelectedCategory,
     categories,
+    settings,
   } = useStore();
 
-  const INITIAL_VISIBLE_PRODUCTS = 12;
-  const LOAD_MORE_STEP = 12;
+  const ITEMS_PER_PAGE = 24;
 
   const [inStockOnly, setInStockOnly] = useState(false);
   const [hideNonCompatible, setHideNonCompatible] = useState(true);
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'rating'>('featured');
   const [pickerBrand, setPickerBrand] = useState<string>(selectedBike?.brand || '');
   const [isBikeBarHidden, setIsBikeBarHidden] = useState(false);
-  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_PRODUCTS);
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   const bikeBarRef = useRef<HTMLDivElement | null>(null);
+  const catalogGridTopRef = useRef<HTMLDivElement | null>(null);
   const lastScrollYRef = useRef<number>(0);
   const isBarFocusedRef = useRef<boolean>(false);
 
@@ -120,109 +125,197 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
     setSelectedBike(null);
   };
 
-  // Filtered & Sorted Products
-  const filteredProducts = useMemo(() => {
-    return products
-      .filter((product) => {
-        // Category filter (case-insensitive & trimmed so custom categories always match reliably)
-        if (
-          selectedCategory !== 'All' &&
-          product.category.trim().toLowerCase() !== selectedCategory.trim().toLowerCase()
-        ) {
-          return false;
-        }
-
-        // Smart Multi-Token Search (Name + Description + OEM Code + Hindi/Mechanic Keywords + Compatible Bikes)
-        if (searchQuery.trim() && !matchesProductSearch(product, searchQuery)) {
-          return false;
-        }
-
-        // Bike Compatibility filter (checks Compatible Bikes + Part Name + Description)
-        if (selectedBike) {
-          const fitment = getProductFitmentStatus(product, selectedBike);
-          if (hideNonCompatible) {
-            if (fitment === 'none') return false;
-            if (fitment === 'universal' && !includeUniversalParts) return false;
-          }
-        } else if (pickerBrand && hideNonCompatible) {
-          // If only brand is selected (before picking a specific model), show that brand's parts + universal
-          const brandLower = pickerBrand.toLowerCase();
-          const effectiveBikes = getEffectiveCompatibleBikes(product);
-          const hasBrand =
-            effectiveBikes.some((b) => b.toLowerCase().includes(brandLower)) ||
-            product.name.toLowerCase().includes(brandLower) ||
-            (product.description || '').toLowerCase().includes(brandLower);
-          const isUniv = Boolean(product.isUniversal);
-          if (!hasBrand && !(isUniv && includeUniversalParts)) {
-            return false;
-          }
-        }
-
-        // In-stock only
-        if (inStockOnly && product.stock <= 0) {
-          return false;
-        }
-
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === 'price-asc') return a.price - b.price;
-        if (sortBy === 'price-desc') return b.price - a.price;
-        if (sortBy === 'rating') return b.rating - a.rating;
-
-        // In featured order with a selected bike, prioritize exact-fit -> universal -> non-compatible
-        if (selectedBike) {
-          const rank = (p: SparePart) => {
-            const st = getProductFitmentStatus(p, selectedBike);
-            if (st === 'exact') return 0;
-            if (st === 'universal') return 1;
-            return 2;
-          };
-          return rank(a) - rank(b);
-        }
-        return 0;
-      });
-  }, [
-    products,
-    selectedCategory,
-    searchQuery,
-    selectedBike,
-    pickerBrand,
-    includeUniversalParts,
-    hideNonCompatible,
-    inStockOnly,
-    sortBy,
-  ]);
-
-  // Reset pagination to 12 items whenever filters, search, category, bike, or sort changes
-  useEffect(() => {
-    setVisibleCount(INITIAL_VISIBLE_PRODUCTS);
-  }, [
-    selectedCategory,
-    searchQuery,
-    selectedBike,
-    pickerBrand,
-    includeUniversalParts,
-    hideNonCompatible,
-    inStockOnly,
-    sortBy,
-  ]);
-
-  const visibleProducts = useMemo(
-    () => filteredProducts.slice(0, visibleCount),
-    [filteredProducts, visibleCount]
+  // Precompute lightweight text-only index (name, SKU, brand, category, compatible bikes) — NEVER touches image URLs
+  const indexedProducts = useMemo(
+    () =>
+      products.map((product) => ({
+        product,
+        index: buildProductSearchIndex(product),
+      })),
+    [products]
   );
-  const remainingProductsCount = Math.max(0, filteredProducts.length - visibleProducts.length);
 
-  const exactMatchCount = useMemo(() => {
-    if (!selectedBike) return 0;
-    return filteredProducts.filter((p) => getProductFitmentStatus(p, selectedBike) === 'exact').length;
-  }, [filteredProducts, selectedBike]);
+  // Compile search query tokens & mechanic synonyms once per query change (not once per product)
+  const compiledSearch = useMemo(() => compileSearchQuery(searchQuery), [searchQuery]);
 
-  const universalMatchCount = useMemo(() => {
-    if (!selectedBike) return 0;
-    return filteredProducts.filter((p) => getProductFitmentStatus(p, selectedBike) === 'universal').length;
-  }, [filteredProducts, selectedBike]);
+  // Precompute admin Category Priority Order & Home Page / Page 1 First ranks
+  const categoryRankMap = useMemo(() => {
+    const rankMap = new Map<string, number>();
+    const rawOrder =
+      Array.isArray(settings.categoryPriorityOrder) && settings.categoryPriorityOrder.length > 0
+        ? settings.categoryPriorityOrder
+        : categories;
+    const homeFirstSet = new Set(
+      (Array.isArray(settings.homePriorityCategories) ? settings.homePriorityCategories : []).map((c) =>
+        c.trim().toLowerCase()
+      )
+    );
+
+    const normalizedOrder: string[] = [];
+    const seen = new Set<string>();
+    const addKey = (cat: string) => {
+      const key = cat.trim().toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        normalizedOrder.push(key);
+      }
+    };
+    rawOrder.forEach(addKey);
+    categories.forEach(addKey);
+
+    let homeRank = 0;
+    let regularRank = 1000;
+    normalizedOrder.forEach((key) => {
+      if (homeFirstSet.has(key)) {
+        rankMap.set(key, homeRank);
+        homeRank += 1;
+      } else {
+        rankMap.set(key, regularRank);
+        regularRank += 1;
+      }
+    });
+
+    return rankMap;
+  }, [settings.categoryPriorityOrder, settings.homePriorityCategories, categories]);
+
+  // Filtered & Sorted Products (operates purely on memoized text fields and scalar pricing/stock/rating)
+  const { filteredProducts, exactMatchCount, universalMatchCount } = useMemo(() => {
+    const categoryTarget =
+      selectedCategory !== 'All' ? selectedCategory.trim().toLowerCase() : '';
+    const brandLower = !selectedBike && pickerBrand ? pickerBrand.toLowerCase() : '';
+
+    const matched: Array<{ product: SparePart; fitment: BikeFitmentStatus; categoryRank: number }> = [];
+    let exactCount = 0;
+    let universalCount = 0;
+
+    for (let i = 0; i < indexedProducts.length; i += 1) {
+      const { product, index } = indexedProducts[i];
+
+      // 1. In-stock scalar check (fastest short-circuit)
+      if (inStockOnly && product.stock <= 0) {
+        continue;
+      }
+
+      // 2. Category filter on pre-normalized category text
+      if (categoryTarget && index.categoryLower !== categoryTarget) {
+        continue;
+      }
+
+      // 3. Multi-token search on lightweight text index (name, SKU, brand, compatible bikes)
+      if (!compiledSearch.isEmpty && !matchesIndexedProductSearch(index, compiledSearch)) {
+        continue;
+      }
+
+      // 4. Bike compatibility filter on lightweight precomputed bike index
+      let fitment: BikeFitmentStatus = 'none';
+      if (selectedBike) {
+        fitment = getIndexedProductFitmentStatus(index, selectedBike);
+        if (hideNonCompatible) {
+          if (fitment === 'none') continue;
+          if (fitment === 'universal' && !includeUniversalParts) continue;
+        }
+        if (fitment === 'exact') exactCount += 1;
+        else if (fitment === 'universal') universalCount += 1;
+      } else if (brandLower && hideNonCompatible) {
+        const hasBrand =
+          index.brandLower.includes(brandLower) ||
+          index.effectiveBikesLower.some((b) => b.includes(brandLower)) ||
+          index.nameLower.includes(brandLower) ||
+          index.normalizedNameDesc.includes(brandLower);
+        if (!hasBrand && !(index.isUniversal && includeUniversalParts)) {
+          continue;
+        }
+      }
+
+      const categoryRank = categoryRankMap.has(index.categoryLower)
+        ? categoryRankMap.get(index.categoryLower)!
+        : 2000;
+      matched.push({ product, fitment, categoryRank });
+    }
+
+    if (sortBy === 'price-asc') {
+      matched.sort((a, b) => a.product.price - b.product.price);
+    } else if (sortBy === 'price-desc') {
+      matched.sort((a, b) => b.product.price - a.product.price);
+    } else if (sortBy === 'rating') {
+      matched.sort((a, b) => b.product.rating - a.product.rating);
+    } else if (selectedBike) {
+      const rank = (st: BikeFitmentStatus) => (st === 'exact' ? 0 : st === 'universal' ? 1 : 2);
+      matched.sort((a, b) => {
+        const fitDiff = rank(a.fitment) - rank(b.fitment);
+        if (fitDiff !== 0) return fitDiff;
+        return a.categoryRank - b.categoryRank;
+      });
+    } else {
+      // Default Home Page & All Products order: Admin Category Priority Order (Home Page / Page 1 First)
+      matched.sort((a, b) => a.categoryRank - b.categoryRank);
+    }
+
+    return {
+      filteredProducts: matched.map((entry) => entry.product),
+      exactMatchCount: exactCount,
+      universalMatchCount: universalCount,
+    };
+  }, [
+    indexedProducts,
+    categoryRankMap,
+    selectedCategory,
+    compiledSearch,
+    selectedBike,
+    pickerBrand,
+    includeUniversalParts,
+    hideNonCompatible,
+    inStockOnly,
+    sortBy,
+  ]);
+
+  // Reset to page 1 whenever search, category, bike, in-stock, or sort filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    selectedCategory,
+    searchQuery,
+    selectedBike,
+    pickerBrand,
+    includeUniversalParts,
+    hideNonCompatible,
+    inStockOnly,
+    sortBy,
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / ITEMS_PER_PAGE));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const pageStartIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice(pageStartIndex, pageStartIndex + ITEMS_PER_PAGE),
+    [filteredProducts, pageStartIndex]
+  );
+
+  const pageStartDisplay = filteredProducts.length === 0 ? 0 : pageStartIndex + 1;
+  const pageEndDisplay = Math.min(pageStartIndex + ITEMS_PER_PAGE, filteredProducts.length);
+
+  const paginationItems = useMemo<(number | 'ellipsis')[]>(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+    }
+    const items: (number | 'ellipsis')[] = [1];
+    const start = Math.max(2, safeCurrentPage - 1);
+    const end = Math.min(totalPages - 1, safeCurrentPage + 1);
+    if (start > 2) items.push('ellipsis');
+    for (let p = start; p <= end; p += 1) {
+      items.push(p);
+    }
+    if (end < totalPages - 1) items.push('ellipsis');
+    items.push(totalPages);
+    return items;
+  }, [totalPages, safeCurrentPage]);
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    if (clamped === safeCurrentPage) return;
+    setCurrentPage(clamped);
+    catalogGridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <section id="catalog-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6">
@@ -439,7 +532,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
             onClick={() => setSelectedCategory(category)}
             className={`px-4 py-2 text-xs font-bold rounded-xl transition-all whitespace-nowrap shrink-0 ${
               selectedCategory === category
-                ? 'bg-red-600 text-white md:shadow-md md:shadow-red-600/30'
+                ? 'bg-red-600 text-white shadow-md shadow-red-600/30'
                 : 'bg-white text-slate-700 hover:text-red-600 hover:border-red-300 border border-slate-200'
             }`}
           >
@@ -449,8 +542,11 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
       </div>
 
       {/* Secondary Filters & Sort strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-        <div className="flex items-center gap-4">
+      <div
+        ref={catalogGridTopRef}
+        className="scroll-mt-28 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500"
+      >
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <label className="flex items-center gap-2 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -465,10 +561,18 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
 
           <span className="text-slate-300">|</span>
 
-          <span>
+          <span className="tabular-nums">
             Showing{' '}
-            <strong className="text-slate-900 tabular-nums">{visibleProducts.length}</strong> of{' '}
-            <strong className="text-slate-900 tabular-nums">{filteredProducts.length}</strong> parts
+            <strong className="text-slate-900">
+              {pageStartDisplay}–{pageEndDisplay}
+            </strong>{' '}
+            of <strong className="text-slate-900">{filteredProducts.length}</strong> parts
+          </span>
+
+          <span className="text-slate-300 hidden sm:inline">|</span>
+
+          <span className="font-semibold text-slate-600 tabular-nums">
+            Display: 24 per page
           </span>
         </div>
 
@@ -477,7 +581,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'featured' | 'price-asc' | 'price-desc' | 'rating')}
-            className="bg-white border border-slate-300 text-slate-800 rounded-xl px-3 py-1.5 text-xs font-semibold focus:outline-none focus:border-red-600 cursor-pointer shadow-xs"
+            className="bg-white border border-slate-300 text-slate-800 rounded-xl px-3 py-1.5 text-xs font-semibold focus:outline-none focus:border-red-600 cursor-pointer"
           >
             <option value="featured">Featured First</option>
             <option value="price-asc">Price: Low to High</option>
@@ -487,11 +591,11 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
         </div>
       </div>
 
-      {/* Product Grid (12 items initially + Load More to protect mobile Chrome RAM) */}
+      {/* Product Grid (Strictly 24 items per page with numbered pagination) */}
       {filteredProducts.length > 0 ? (
         <div className="space-y-8">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {visibleProducts.map((product) => (
+            {paginatedProducts.map((product) => (
               <ProductCard
                 key={product.id}
                 product={product}
@@ -500,23 +604,67 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
             ))}
           </div>
 
-          {remainingProductsCount > 0 && (
-            <div className="flex flex-col items-center justify-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setVisibleCount((prev) => prev + LOAD_MORE_STEP)}
-                className="px-7 py-3 bg-slate-900 hover:bg-red-600 text-white text-xs sm:text-sm font-extrabold rounded-xl md:shadow-md transition-colors cursor-pointer"
-              >
-                Load More ({remainingProductsCount} more part{remainingProductsCount === 1 ? '' : 's'})
-              </button>
+          {totalPages > 1 && (
+            <nav
+              aria-label="Catalog pagination"
+              className="flex flex-col items-center justify-center gap-3 pt-2"
+            >
+              <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  disabled={safeCurrentPage <= 1}
+                  onClick={() => handlePageChange(safeCurrentPage - 1)}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:border-red-500 hover:text-red-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Prev</span>
+                </button>
+
+                {paginationItems.map((item, idx) =>
+                  item === 'ellipsis' ? (
+                    <span
+                      key={`ellipsis-${idx}`}
+                      className="px-2 py-2 text-xs font-bold text-slate-400 select-none"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => handlePageChange(item)}
+                      aria-current={item === safeCurrentPage ? 'page' : undefined}
+                      className={`min-w-[36px] px-3 py-2 rounded-xl text-xs font-extrabold tabular-nums border transition-colors cursor-pointer ${
+                        item === safeCurrentPage
+                          ? 'bg-red-600 text-white border-red-600 md:shadow-sm'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-red-500 hover:text-red-600'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={safeCurrentPage >= totalPages}
+                  onClick={() => handlePageChange(safeCurrentPage + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:border-red-500 hover:text-red-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
               <span className="text-[11px] text-slate-500 tabular-nums">
-                Showing {visibleProducts.length} of {filteredProducts.length} spare parts
+                Page {safeCurrentPage} of {totalPages} · Showing {pageStartDisplay}–{pageEndDisplay} of{' '}
+                {filteredProducts.length} spare parts (Display: 24 per page)
               </span>
-            </div>
+            </nav>
           )}
         </div>
       ) : (
-        <div className="py-16 text-center bg-white rounded-xl border border-slate-200 p-6 sm:p-8 md:shadow-sm">
+        <div className="py-16 text-center bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-sm">
           <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-3" />
           <h3 className="text-base font-bold text-slate-900 mb-1">No Spare Parts Found</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto mb-4">

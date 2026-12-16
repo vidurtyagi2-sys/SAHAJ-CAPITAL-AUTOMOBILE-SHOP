@@ -166,6 +166,9 @@ export interface StoreSettings {
   fshipPickupAddressId?: string;
   fshipSourcePincode?: string;
   fshipPaymentModeAllowance?: FshipPaymentModeAllowance;
+  // Admin-controlled Category Display Order & Home Page / Page 1 Priority
+  categoryPriorityOrder?: string[];
+  homePriorityCategories?: string[];
 }
 
 export interface TeamMember {

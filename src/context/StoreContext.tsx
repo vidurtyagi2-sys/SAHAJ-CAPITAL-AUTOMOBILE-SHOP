@@ -4,6 +4,7 @@ import {
   doc,
   onSnapshot,
   getDoc,
+  getDocs,
   query,
   where,
   limit,
@@ -73,7 +74,8 @@ import {
   loadInitialCategories,
   mergeCategoriesWithProducts,
   sortStoreProducts,
-  sanitizeHeavyProductImagesInMemory,
+  RECOVERED_PRODUCT_IMAGES,
+  isWipedFallbackImage,
   mapFirestoreProductDoc,
   mapFirestoreOrderDoc,
   mergeFirestoreSettingsDoc,
@@ -89,6 +91,7 @@ import {
   persistSettingsDoc,
   persistFshipSecretsDoc,
   syncAllLocalDataToFirestore,
+  restoreProductsBackupToFirestore,
 } from '../utils/storeHelpers';
 import { triggerOrderSmsWebhook } from '../utils/orderWebhook';
 import { sendOrderConfirmationEmail } from '../utils/orderEmail';
@@ -101,11 +104,19 @@ import {
   saveActiveOrderId,
 } from '../utils/pendingRazorpayOrder';
 import {
+  purgeLegacyHeavyBrowserStorage,
   safeLocalGet,
   safeLocalRemove,
   safeLocalSet,
+  sanitizeCartForStorage,
   stripLargeBase64ForStorage,
 } from '../utils/safeStorage';
+import {
+  PRODUCT_CATALOG_CACHE_TTL_MS,
+  clearCachedProductsFromIDB,
+  readCachedProductsFromIDB,
+  writeCachedProductsToIDB,
+} from '../utils/productCatalogCache';
 import {
   loadInitialTeamMembers,
   saveLocalTeamMembers,
@@ -206,7 +217,10 @@ interface StoreContextType {
   setSelectedCategory: (cat: string) => void;
   addCategory: (categoryName: string) => { success: boolean; message: string };
   editCategory: (oldName: string, newName: string) => { success: boolean; message: string };
-  deleteCategory: (categoryName: string) => { success: boolean; message: string };
+  deleteCategory: (
+    categoryName: string,
+    moveProductsToCategory?: string
+  ) => { success: boolean; message: string };
   loginCustomer: (data: {
     name: string;
     phone: string;
@@ -232,6 +246,18 @@ interface StoreContextType {
   addProduct: (part: Omit<SparePart, 'id' | 'createdAt' | 'rating' | 'reviewCount'>) => SparePart;
   updateProduct: (id: string, part: Partial<SparePart>) => void;
   updateProductAndSync: (id: string, part: Partial<SparePart>) => Promise<boolean>;
+  restoreProductsFromBackup: (
+    items: Partial<SparePart>[],
+    onProgress?: (done: number, total: number) => void
+  ) => Promise<{
+    success: boolean;
+    restoredCount: number;
+    updatedCount: number;
+    createdCount: number;
+    skippedCount: number;
+    failedCount: number;
+    error?: string;
+  }>;
   deleteProduct: (id: string) => void;
   updateStock: (id: string, delta: number) => void;
   addToCart: (part: SparePart, quantity?: number) => void;
@@ -279,6 +305,10 @@ interface StoreContextType {
   deleteOrder: (orderId: string) => void;
   bulkDeleteProducts: (productIds: string[]) => void;
   updateSettings: (newSettings: Partial<StoreSettings>) => void;
+  saveCategoryDisplayOrder: (
+    priorityOrder: string[],
+    homePriorityCategories: string[]
+  ) => Promise<boolean>;
   fshipApiSignature: string;
   updateFshipApiSignature: (signature: string) => void;
   teamMembers: TeamMember[];
@@ -385,11 +415,41 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const [preferredPaymentType, setPreferredPaymentType] = useState<'prepaid' | 'cod'>('prepaid');
 
-  // Always derive active categories by merging saved categories + every product's category
-  const effectiveCategories = useMemo(
-    () => mergeCategoriesWithProducts(categories, products, readPendingLocalCategories()),
-    [categories, products]
-  );
+  // Always derive active categories by merging saved categories + every product's category,
+  // then ordering by admin's chosen Category Display Order / Home Page Priority.
+  const effectiveCategories = useMemo(() => {
+    const merged = mergeCategoriesWithProducts(categories, products, readPendingLocalCategories());
+    const priorityOrder = Array.isArray(settings.categoryPriorityOrder)
+      ? settings.categoryPriorityOrder
+      : [];
+    const homeFirstSet = new Set(
+      (Array.isArray(settings.homePriorityCategories) ? settings.homePriorityCategories : []).map((c) =>
+        c.trim().toLowerCase()
+      )
+    );
+    if (priorityOrder.length === 0 && homeFirstSet.size === 0) {
+      return merged;
+    }
+
+    const orderIndex = new Map<string, number>();
+    priorityOrder.forEach((cat, idx) => {
+      const key = cat.trim().toLowerCase();
+      if (key && !orderIndex.has(key)) {
+        orderIndex.set(key, idx);
+      }
+    });
+
+    return [...merged].sort((a, b) => {
+      const aKey = a.trim().toLowerCase();
+      const bKey = b.trim().toLowerCase();
+      const aHome = homeFirstSet.has(aKey) ? 0 : 1;
+      const bHome = homeFirstSet.has(bKey) ? 0 : 1;
+      if (aHome !== bHome) return aHome - bHome;
+      const aIdx = orderIndex.has(aKey) ? orderIndex.get(aKey)! : Number.MAX_SAFE_INTEGER;
+      const bIdx = orderIndex.has(bKey) ? orderIndex.get(bKey)! : Number.MAX_SAFE_INTEGER;
+      return aIdx - bIdx;
+    });
+  }, [categories, products, settings.categoryPriorityOrder, settings.homePriorityCategories]);
 
   // Firebase Auth & Firestore live state
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -411,6 +471,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const ordersRef = useRef<Order[]>(orders);
   const hasLoadedCloudProductsRef = useRef<boolean>(false);
   const healedCategoriesKeyRef = useRef<string>('');
+  const wipedFirestoreProductIdsRef = useRef<Set<string>>(new Set());
+  const autoRestoringImagesRef = useRef<boolean>(false);
+  const [wipedImagesPendingCount, setWipedImagesPendingCount] = useState<number>(0);
 
   useEffect(() => {
     productsRef.current = products;
@@ -435,34 +498,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     safeLocalSet('sahaj_moto_pincode', clean);
   };
 
-  // Safe localStorage mirror persistence (Incognito-proof; strips heavy Base64 blobs so mobile Chrome RAM & storage never overflow)
+  // Purge any legacy product/Base64 cache left in mobile browser storage from prior visits
+  useEffect(() => {
+    purgeLegacyHeavyBrowserStorage();
+  }, []);
+
+  // Safe localStorage persistence: NEVER store product arrays, image URLs, or Base64 strings.
+  // Only compact cart items, lightweight preferences, and session/auth metadata are persisted.
   useEffect(() => {
     try { safeLocalSet('sahaj_moto_categories', JSON.stringify(effectiveCategories)); } catch { /* ignore */ }
   }, [effectiveCategories]);
   useEffect(() => {
-    // NEVER store product Base64 image strings in localStorage (Firestore is the source of truth)
     try {
-      const lightweightProducts = stripLargeBase64ForStorage(products, 0);
-      safeLocalSet('sahaj_moto_products', JSON.stringify(lightweightProducts));
-    } catch { /* ignore */ }
-  }, [products]);
-  useEffect(() => {
-    try {
-      safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(orders, 0)));
+      safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(orders)));
     } catch { /* ignore */ }
   }, [orders]);
   useEffect(() => {
-    try { safeLocalSet('sahaj_moto_settings', JSON.stringify(settings)); } catch { /* ignore */ }
+    try {
+      safeLocalSet('sahaj_moto_settings', JSON.stringify(stripLargeBase64ForStorage(settings)));
+    } catch { /* ignore */ }
   }, [settings]);
   useEffect(() => {
-    try { safeLocalSet('sahaj_current_customer', JSON.stringify(currentUser)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_current_customer', JSON.stringify(stripLargeBase64ForStorage(currentUser))); } catch { /* ignore */ }
   }, [currentUser]);
   useEffect(() => {
-    try { safeLocalSet('sahaj_customer_accounts', JSON.stringify(customerAccounts)); } catch { /* ignore */ }
+    try { safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(customerAccounts))); } catch { /* ignore */ }
   }, [customerAccounts]);
   useEffect(() => {
     try {
-      safeLocalSet('sahaj_moto_cart', JSON.stringify(stripLargeBase64ForStorage(cart, 0)));
+      safeLocalSet('sahaj_moto_cart', JSON.stringify(sanitizeCartForStorage(cart)));
     } catch { /* ignore */ }
   }, [cart]);
   useEffect(() => {
@@ -479,6 +543,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     safeLocalSet('sahaj_include_universal', String(includeUniversalParts));
   }, [includeUniversalParts]);
+
+  // Hydrate in-memory cart thumbnails & latest stock/pricing from live Firestore products (never written back to localStorage)
+  useEffect(() => {
+    if (products.length === 0) return;
+    const byId = new Map(products.map((p) => [p.id, p]));
+    setCart((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((item) => {
+        const live = byId.get(item.part.id);
+        if (!live) return item;
+        if (
+          item.part.imageUrl !== live.imageUrl ||
+          item.part.price !== live.price ||
+          item.part.stock !== live.stock
+        ) {
+          changed = true;
+          return { ...item, part: live };
+        }
+        return item;
+      });
+      return changed ? next : prev;
+    });
+  }, [products]);
 
   // 1. Firebase Connectivity & Auth Listener
   useEffect(() => {
@@ -513,52 +601,121 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => unsubAuth();
   }, []);
 
-  // 2. Public Real-Time Listener: Products Catalog (/products)
+  // 2. Scalable Products Catalog Loader (/products) — 2,000+ parts ready
+  // Uses IndexedDB (15-minute TTL) + one-time getDocs for storefront visitors to protect
+  // Firebase Spark free-tier read quotas and avoid localStorage limits; admins get live onSnapshot.
   useEffect(() => {
     const path = 'products';
-    const productsQuery = query(collection(db, path), limit(500));
-    const unsub = onSnapshot(
-      productsQuery,
-      (snapshot) => {
-        setFirebaseConnected(true);
-        setCloudProductsCount(snapshot.size);
-        hasLoadedCloudProductsRef.current = true;
-        if (snapshot.size > 0) {
-          const cloudMap = new Map<string, SparePart>();
-          const nextCreatedAtMap = new Map<string, Timestamp>();
-          snapshot.forEach((docSnap) => {
-            const d = docSnap.data();
-            if (d.createdAt && typeof d.createdAt.toDate === 'function') {
-              nextCreatedAtMap.set(docSnap.id, d.createdAt as Timestamp);
-            }
-            cloudMap.set(
-              docSnap.id,
-              sanitizeHeavyProductImagesInMemory(mapFirestoreProductDoc(docSnap.id, d))
-            );
-          });
+    const PRODUCTS_QUERY_LIMIT = 3000;
+    const productsQuery = query(collection(db, path), limit(PRODUCTS_QUERY_LIMIT));
+    const useRealtimeAdminListener = isFirebaseAdmin || adminMode;
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
 
-          const pending = readPendingLocalProducts();
-          const deleteSet = new Set(pending.deletes);
-          deleteSet.forEach((delId) => cloudMap.delete(delId));
-          Object.values(pending.upserts).forEach((localPart) => {
-            if (!deleteSet.has(localPart.id)) {
-              cloudMap.set(localPart.id, sanitizeHeavyProductImagesInMemory(localPart));
-            }
-          });
+    const applyLocalPendingAndCommit = (
+      baseProducts: SparePart[],
+      cloudCount: number,
+      persistToIdb: boolean
+    ) => {
+      const mergedMap = new Map<string, SparePart>();
+      baseProducts.forEach((item) => mergedMap.set(item.id, item));
 
-          productCreatedAtRef.current = nextCreatedAtMap;
-          const nextProducts = sortStoreProducts(Array.from(cloudMap.values()));
-          setProducts(nextProducts);
-          setCategories((prev) => mergeCategoriesWithProducts(prev, nextProducts, readPendingLocalCategories()));
-          markSyncedNow();
-        }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+      const pending = readPendingLocalProducts();
+      const deleteSet = new Set(pending.deletes);
+      deleteSet.forEach((delId) => mergedMap.delete(delId));
+      Object.values(pending.upserts).forEach((localPart) => {
+        if (!deleteSet.has(localPart.id)) mergedMap.set(localPart.id, localPart);
+      });
+
+      const nextProducts = sortStoreProducts(Array.from(mergedMap.values()));
+      setProducts(nextProducts);
+      setCategories((prev) =>
+        mergeCategoriesWithProducts(prev, nextProducts, readPendingLocalCategories())
+      );
+      setCloudProductsCount(cloudCount);
+      hasLoadedCloudProductsRef.current = true;
+      markSyncedNow();
+
+      if (persistToIdb && nextProducts.length > 0) {
+        void writeCachedProductsToIDB(nextProducts, cloudCount);
       }
-    );
-    return () => unsub();
-  }, []);
+    };
+
+    const handleSnapshot = (snapshot: {
+      size: number;
+      forEach: (cb: (docSnap: { id: string; data: () => Record<string, unknown> }) => void) => void;
+    }) => {
+      if (cancelled) return;
+      setFirebaseConnected(true);
+      setCloudProductsCount(snapshot.size);
+      hasLoadedCloudProductsRef.current = true;
+      if (snapshot.size > 0) {
+        const cloudList: SparePart[] = [];
+        const nextCreatedAtMap = new Map<string, Timestamp>();
+        const nextWipedIds = new Set<string>();
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d.createdAt && typeof (d.createdAt as Timestamp).toDate === 'function') {
+            nextCreatedAtMap.set(docSnap.id, d.createdAt as Timestamp);
+          }
+          if (isWipedFallbackImage(d.imageUrl) && RECOVERED_PRODUCT_IMAGES[docSnap.id]) {
+            nextWipedIds.add(docSnap.id);
+          }
+          cloudList.push(mapFirestoreProductDoc(docSnap.id, d));
+        });
+
+        wipedFirestoreProductIdsRef.current = nextWipedIds;
+        setWipedImagesPendingCount(nextWipedIds.size);
+        productCreatedAtRef.current = nextCreatedAtMap;
+        applyLocalPendingAndCommit(cloudList, snapshot.size, true);
+      }
+    };
+
+    if (useRealtimeAdminListener) {
+      unsub = onSnapshot(
+        productsQuery,
+        (snapshot) => handleSnapshot(snapshot),
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
+      );
+    } else {
+      void (async () => {
+        const cached = await readCachedProductsFromIDB(PRODUCT_CATALOG_CACHE_TTL_MS);
+        if (cancelled) return;
+
+        if (cached && cached.products.length > 0) {
+          setFirebaseConnected(true);
+          applyLocalPendingAndCommit(cached.products, cached.cloudCount, false);
+          // Skip Firestore reads completely while IndexedDB cache is fresh (< 15 minutes)
+          if (cached.isFresh) {
+            return;
+          }
+        }
+
+        try {
+          const snapshot = await getDocs(productsQuery);
+          handleSnapshot(snapshot);
+        } catch (error) {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
+      })();
+    }
+
+    return () => {
+      cancelled = true;
+      if (unsub) unsub();
+    };
+  }, [isFirebaseAdmin, adminMode]);
+
+  // Keep IndexedDB product cache fresh after local/admin edits without ever touching localStorage
+  useEffect(() => {
+    if (!hasLoadedCloudProductsRef.current || products.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void writeCachedProductsToIDB(products, Math.max(cloudProductsCount, products.length));
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [products, cloudProductsCount]);
 
   // 3. Public Real-Time Listener: Store Settings & Categories (/settings/store)
   useEffect(() => {
@@ -897,12 +1054,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (ok) markSyncedNow();
   };
 
-  const persistSettingsToFirestore = async (nextSettings: StoreSettings, nextCategories: string[]) => {
-    const ok = await persistSettingsDoc(nextSettings, nextCategories, productsRef.current, isFirebaseAdmin);
+  const persistSettingsToFirestore = async (
+    nextSettings: StoreSettings,
+    nextCategories: string[],
+    productsOverride?: SparePart[]
+  ): Promise<boolean> => {
+    const ok = await persistSettingsDoc(
+      nextSettings,
+      nextCategories,
+      productsOverride ?? productsRef.current,
+      isFirebaseAdmin
+    );
     if (ok) {
       refreshPendingCounter();
       markSyncedNow();
     }
+    return ok;
   };
 
   // Auto-heal Firestore /settings/store.categories when an authenticated Admin connects
@@ -913,6 +1080,34 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     healedCategoriesKeyRef.current = key;
     void persistSettingsToFirestore(settings, effectiveCategories);
   }, [isFirebaseAdmin, settingsSynced, recoveredCategoriesCount, effectiveCategories]);
+
+  // One-time auto-restore of accidentally cleared Firestore product images back to Firestore when Admin connects
+  useEffect(() => {
+    if (!firebaseAuthReady || !isFirebaseAdmin || wipedImagesPendingCount <= 0) return;
+    if (autoRestoringImagesRef.current) return;
+    autoRestoringImagesRef.current = true;
+
+    const idsToRestore = Array.from(wipedFirestoreProductIdsRef.current);
+    const restoreAll = async () => {
+      for (const id of idsToRestore) {
+        const part = productsRef.current.find((p) => p.id === id);
+        const recovered = RECOVERED_PRODUCT_IMAGES[id];
+        if (!part || !recovered) continue;
+        try {
+          await persistProductToFirestore({
+            ...part,
+            imageUrl: recovered.imageUrl,
+            images: recovered.images,
+          });
+          wipedFirestoreProductIdsRef.current.delete(id);
+        } catch (err) {
+          console.warn(`[AutoRestoreImages] Failed restoring ${id}:`, err);
+        }
+      }
+      setWipedImagesPendingCount(wipedFirestoreProductIdsRef.current.size);
+    };
+    void restoreAll();
+  }, [firebaseAuthReady, isFirebaseAdmin, wipedImagesPendingCount]);
 
   // Auto-flush any locally queued paid Razorpay orders to Firestore on load / reconnect
   useEffect(() => {
@@ -1415,16 +1610,45 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return false;
   };
 
-  const deleteProduct = (id: string) => {
-    setProducts((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      try {
-        safeLocalSet('sahaj_moto_products', JSON.stringify(stripLargeBase64ForStorage(next)));
-      } catch {
-        // ignore
-      }
-      return next;
+  const restoreProductsFromBackup: StoreContextType['restoreProductsFromBackup'] = async (
+    items,
+    onProgress
+  ) => {
+    const res = await restoreProductsBackupToFirestore(items, {
+      isFirebaseAdmin,
+      existingProducts: productsRef.current,
+      productCreatedAtMap: productCreatedAtRef.current,
+      onProgress,
     });
+
+    if (res.restoredCount > 0) {
+      productsRef.current = res.mergedProducts;
+      setProducts(res.mergedProducts);
+      const nextCats = mergeCategoriesWithProducts(
+        effectiveCategories,
+        res.mergedProducts,
+        readPendingLocalCategories()
+      );
+      setCategories(nextCats);
+      if (isFirebaseAdmin && nextCats.length !== effectiveCategories.length) {
+        void persistSettingsToFirestore(settings, nextCats, res.mergedProducts);
+      }
+      markSyncedNow();
+    }
+
+    return {
+      success: res.success,
+      restoredCount: res.restoredCount,
+      updatedCount: res.updatedCount,
+      createdCount: res.createdCount,
+      skippedCount: res.skippedCount,
+      failedCount: res.failedCount,
+      error: res.error,
+    };
+  };
+
+  const deleteProduct = (id: string) => {
+    setProducts((prev) => prev.filter((p) => p.id !== id));
     removeFromCart(id);
     if (isFirebaseAdmin) {
       const pending = readPendingLocalProducts();
@@ -1503,29 +1727,81 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return { success: true, message: `Category "${oldName}" renamed to "${trimmed}" successfully!` };
   };
 
-  const deleteCategory = (categoryName: string): { success: boolean; message: string } => {
-    const matchingProducts = products.filter(
-      (p) => p.category.trim().toLowerCase() === categoryName.trim().toLowerCase()
-    );
-    if (matchingProducts.length > 0) {
+  const deleteCategory = (
+    categoryName: string,
+    moveProductsToCategory?: string
+  ): { success: boolean; message: string } => {
+    const targetLower = categoryName.trim().toLowerCase();
+    if (effectiveCategories.length <= 1) {
       return {
         success: false,
-        message: `Cannot delete: ${matchingProducts.length} spare parts are in this category. Pehle unka category change karein ya parts delete karein.`,
+        message: 'At least one category must exist (कम से कम 1 कैटेगरी रहना ज़रूरी है).',
       };
     }
-    if (effectiveCategories.length <= 1) {
-      return { success: false, message: 'At least one category must exist.' };
+
+    const nextCats = effectiveCategories.filter((c) => c.trim().toLowerCase() !== targetLower);
+    if (nextCats.length === 0) {
+      return {
+        success: false,
+        message: 'At least one category must exist (कम से कम 1 कैटेगरी रहना ज़रूरी है).',
+      };
     }
-    const nextCats = effectiveCategories.filter((c) => c !== categoryName);
+
+    const matchingProducts = productsRef.current.filter(
+      (p) => p.category.trim().toLowerCase() === targetLower
+    );
+
+    const requestedTarget = (moveProductsToCategory || '').trim();
+    const resolvedTargetCategory =
+      (requestedTarget &&
+        nextCats.find((c) => c.trim().toLowerCase() === requestedTarget.toLowerCase())) ||
+      nextCats[0];
+
+    let nextProductsList = productsRef.current;
+    const reassignedProducts: SparePart[] = [];
+
+    if (matchingProducts.length > 0) {
+      const reassignedMap = new Map<string, SparePart>();
+      matchingProducts.forEach((p) => {
+        const updated = { ...p, category: resolvedTargetCategory };
+        reassignedProducts.push(updated);
+        reassignedMap.set(p.id, updated);
+      });
+      nextProductsList = productsRef.current.map((p) => reassignedMap.get(p.id) || p);
+      productsRef.current = nextProductsList;
+      setProducts(nextProductsList);
+    }
+
     setCategories(nextCats);
-    if (selectedCategory === categoryName) setSelectedCategory('All');
+    setRemoteSettingsCategories((prev) =>
+      prev.filter((c) => c.trim().toLowerCase() !== targetLower)
+    );
+    if (selectedCategory.trim().toLowerCase() === targetLower) {
+      setSelectedCategory('All');
+    }
+
     if (isFirebaseAdmin) {
-      void persistSettingsToFirestore(settings, nextCats);
+      reassignedProducts.forEach((p) => void persistProductToFirestore(p));
+      void persistSettingsToFirestore(settings, nextCats, nextProductsList);
     } else {
       writePendingLocalCategories(
-        readPendingLocalCategories().filter((c) => c.toLowerCase() !== categoryName.toLowerCase())
+        readPendingLocalCategories().filter((c) => c.trim().toLowerCase() !== targetLower)
       );
+      if (reassignedProducts.length > 0) {
+        const pending = readPendingLocalProducts();
+        reassignedProducts.forEach((p) => {
+          pending.upserts[p.id] = p;
+        });
+        writePendingLocalProducts(pending);
+      }
       refreshPendingCounter();
+    }
+
+    if (reassignedProducts.length > 0) {
+      return {
+        success: true,
+        message: `Category "${categoryName}" deleted! ${reassignedProducts.length} part(s) safely moved to "${resolvedTargetCategory}".`,
+      };
     }
     return { success: true, message: `Category "${categoryName}" deleted successfully!` };
   };
@@ -1929,6 +2205,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const merged = { ...settings, ...newSettings };
     setSettings(merged);
     void persistSettingsToFirestore(merged, effectiveCategories);
+  };
+
+  const saveCategoryDisplayOrder = async (
+    priorityOrder: string[],
+    homePriorityCategories: string[]
+  ): Promise<boolean> => {
+    const cleanOrder = Array.from(
+      new Set(priorityOrder.map((c) => c.trim()).filter(Boolean))
+    ).slice(0, 50);
+    const cleanHome = Array.from(
+      new Set(homePriorityCategories.map((c) => c.trim()).filter(Boolean))
+    ).slice(0, 50);
+
+    const mergedSettings: StoreSettings = {
+      ...settings,
+      categoryPriorityOrder: cleanOrder,
+      homePriorityCategories: cleanHome,
+    };
+    const nextCats = mergeCategoriesWithProducts(
+      cleanOrder.length > 0 ? cleanOrder : effectiveCategories,
+      products,
+      readPendingLocalCategories()
+    );
+    setSettings(mergedSettings);
+    setCategories(nextCats);
+    return persistSettingsToFirestore(mergedSettings, nextCats);
   };
 
   const updateFshipApiSignature = (signature: string) => {
@@ -2427,6 +2729,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const resetToDefaults = () => {
+    void clearCachedProductsFromIDB();
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
     setSettings(INITIAL_SETTINGS);
@@ -2498,6 +2801,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addProduct,
         updateProduct,
         updateProductAndSync,
+        restoreProductsFromBackup,
         deleteProduct,
         updateStock,
         addToCart,
@@ -2515,6 +2819,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteOrder,
         bulkDeleteProducts,
         updateSettings,
+        saveCategoryDisplayOrder,
         fshipApiSignature,
         updateFshipApiSignature,
         teamMembers,

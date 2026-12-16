@@ -51,7 +51,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     deleteCategory,
     addProduct,
     updateProduct,
-    updateProductAndSync,
+    restoreProductsFromBackup,
     deleteProduct,
     bulkDeleteProducts,
     updateStock,
@@ -60,6 +60,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     editOrder,
     deleteOrder,
     updateSettings,
+    saveCategoryDisplayOrder,
     fshipApiSignature,
     updateFshipApiSignature,
     teamMembers,
@@ -392,7 +393,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onDeletePartRequest={setPartToDelete}
             onUpdateStock={updateStock}
             onQuickSaveProduct={handleQuickSaveProduct}
-            onCompressProductPhotos={updateProductAndSync}
+            onRestoreProductsBackup={restoreProductsFromBackup}
+            categoryPriorityOrder={settings.categoryPriorityOrder || []}
+            homePriorityCategories={settings.homePriorityCategories || []}
+            onSaveCategoryDisplayOrder={saveCategoryDisplayOrder}
             onNotify={(msg, sub) => showToast(msg, sub, undefined, 6000)}
             activeTestProduct={activeTestProduct}
             onToggleTestProduct={handleToggleTestProduct}

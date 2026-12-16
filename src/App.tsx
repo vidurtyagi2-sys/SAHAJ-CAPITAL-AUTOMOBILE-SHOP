@@ -133,7 +133,7 @@ function StorefrontApp() {
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive;
   const isMobileAnimationsPaused = isCheckoutMediaPaused || isMobileViewport;
-  const isMobileRazorpayLiteMode = isRazorpayActive && isMobileViewport;
+  const isMobileCheckoutLiteMode = (isCheckoutOpen || isRazorpayActive) && isMobileViewport;
 
   useEffect(() => {
     const updateViewport = () => {
@@ -984,18 +984,22 @@ function StorefrontApp() {
         </div>
       )}
 
-      {/* Main Content: Unmount heavy storefront media/DOM on mobile while Razorpay UPI checkout is active to prevent Android Chrome OOM ("Aw, Snap!") */}
+      {/* Main Content: Unmount heavy storefront sliders, marquees & catalog on mobile whenever CheckoutModal or Razorpay is open to prevent Android Chrome OOM ("Aw, Snap!") */}
       <main className="flex-1">
-        {isMobileRazorpayLiteMode ? (
-          <div className="min-h-[60vh] flex flex-col items-center justify-center px-6 py-16 text-center bg-white">
-            <div className="w-12 h-12 rounded-full border-4 border-red-200 border-t-red-600 animate-spin mb-4" />
-            <h2 className="text-base font-extrabold text-slate-900">
-              Payment in Progress
-            </h2>
-            <p className="mt-1.5 text-xs text-slate-600 max-w-xs leading-relaxed">
-              Please complete your payment in Razorpay or your UPI app. Your order confirmation will appear automatically as soon as you return.
-            </p>
-          </div>
+        {isMobileCheckoutLiteMode ? (
+          isRazorpayActive ? (
+            <div className="min-h-[60vh] flex flex-col items-center justify-center px-6 py-16 text-center bg-white">
+              <div className="w-12 h-12 rounded-full border-4 border-red-200 border-t-red-600 animate-spin mb-4" />
+              <h2 className="text-base font-extrabold text-slate-900">
+                Payment in Progress
+              </h2>
+              <p className="mt-1.5 text-xs text-slate-600 max-w-xs leading-relaxed">
+                Please complete your payment in Razorpay or your UPI app. Your payment confirmation slip and Order ID will appear immediately once complete.
+              </p>
+            </div>
+          ) : (
+            <div className="min-h-[60vh] bg-slate-50" aria-hidden="true" />
+          )
         ) : activePage === 'home' ? (
           <>
             <HomeBannerSlider paused={isMobileAnimationsPaused} />
@@ -1066,8 +1070,8 @@ function StorefrontApp() {
         )}
       </main>
 
-      {/* Footer (Unmounted during mobile Razorpay UPI app switch to free video & DOM memory) */}
-      {!isMobileRazorpayLiteMode && (
+      {/* Footer (Unmounted during mobile Checkout / Razorpay to maximize free RAM) */}
+      {!isMobileCheckoutLiteMode && (
         <Footer
           onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
           onOpenPolicies={(tab) => {
@@ -1189,8 +1193,8 @@ function StorefrontApp() {
         onClose={() => setInvoiceOrder(null)}
       />
 
-      {/* Floating Scroll-to-Top & Action Buttons (Hidden on mobile while Razorpay checkout is active) */}
-      {!isMobileRazorpayLiteMode && (
+      {/* Floating Scroll-to-Top & Action Buttons (Hidden on mobile while Checkout / Razorpay is active) */}
+      {!isMobileCheckoutLiteMode && (
         <>
           <button
             type="button"

@@ -1,7 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { SparePart } from '../types';
 import { useStore } from '../context/StoreContext';
-import { getValidProductImages, handleImageErrorFallback } from '../utils/imageUrl';
+import {
+  getValidProductImages,
+  getOptimizedProductImageUrl,
+  handleImageErrorFallback,
+  FALLBACK_PRODUCT_IMAGE,
+} from '../utils/imageUrl';
 import {
   getProductFitmentStatus,
   getEffectiveCompatibleBikes,
@@ -10,7 +15,7 @@ import {
   getSelectedBikeFullName,
   matchesProductSearch,
 } from '../utils/bikeCompatibility';
-import { X, Check, ShieldCheck, Truck, RefreshCw, ShoppingBag, ArrowRight, Star, Heart, Layers, Wrench, Sparkles, AlertCircle, Bike, MessageCircle } from 'lucide-react';
+import { X, Check, ShieldCheck, Truck, RefreshCw, ShoppingBag, ArrowRight, Star, Heart, Layers, Sparkles, AlertCircle, Bike, MessageCircle } from 'lucide-react';
 
 interface ProductDetailModalProps {
   product: SparePart | null;
@@ -28,11 +33,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [userBikeCheck, setUserBikeCheck] = useState('');
   const [isAdded, setIsAdded] = useState(false);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [mainImgError, setMainImgError] = useState(false);
+  // 0 = optimized URL, 1 = original rawUrl fallback, 2 = local WebP fallback
+  const [mainFallbackStage, setMainFallbackStage] = useState<0 | 1 | 2>(0);
 
   useEffect(() => {
     setActiveImageIndex(0);
-    setMainImgError(false);
+    setMainFallbackStage(0);
     setQuantity(1);
   }, [product?.id, product?.imageUrl]);
 
@@ -75,7 +81,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   const productImages = getValidProductImages(product.imageUrl, product.images);
   const safeIndex = activeImageIndex < productImages.length ? activeImageIndex : 0;
-  const currentImage = productImages[safeIndex] || productImages[0];
+  const currentRawImage = productImages[safeIndex] || productImages[0] || FALLBACK_PRODUCT_IMAGE;
+  const currentOptimizedImage = getOptimizedProductImageUrl(currentRawImage, 700);
+  const activeMainSrc =
+    mainFallbackStage === 0
+      ? currentOptimizedImage
+      : mainFallbackStage === 1
+        ? currentRawImage
+        : FALLBACK_PRODUCT_IMAGE;
 
   const isWishlisted = wishlist.includes(product.id);
   const discountPercent = Math.round(((product.mrp - product.price) / product.mrp) * 100);
@@ -119,12 +132,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fadeIn">
-      <div className="relative w-full max-w-4xl bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden my-8">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/75 md:backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+      <div className="relative w-full max-w-4xl bg-white border border-slate-200 rounded-3xl md:shadow-2xl overflow-hidden my-8">
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-sm flex items-center justify-center transition-colors"
+          className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 md:shadow-sm flex items-center justify-center transition-colors"
           aria-label="Close dialog"
         >
           <X className="w-5 h-5" />
@@ -135,36 +148,40 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           <div className="md:col-span-5 bg-[#f8fafc] p-6 flex flex-col justify-between border-b md:border-b-0 md:border-r border-slate-200">
             <div className="space-y-4">
               {/* Main Active Image Box */}
-              <div className="relative aspect-square rounded-2xl overflow-hidden bg-white flex items-center justify-center p-4 border border-slate-200 shadow-xs">
-                {!mainImgError ? (
-                  <img
-                    src={currentImage}
-                    alt={`${product.name} - View ${safeIndex + 1}`}
-                    loading="lazy"
-                    decoding="async"
-                    draggable={false}
-                    onError={() => setMainImgError(true)}
-                    className="w-full h-full object-contain transition-all duration-300 select-none"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 text-slate-400">
-                    <Wrench className="w-12 h-12 mb-2 opacity-50" />
-                    <span className="text-xs font-mono">{product.partNumber}</span>
-                    <span className="text-[11px] text-slate-400 mt-1">Image could not be loaded</span>
-                  </div>
-                )}
+              <div className="relative min-h-[220px] md:aspect-square rounded-2xl overflow-hidden bg-white flex items-center justify-center p-4 border border-slate-200">
+                <img
+                  src={activeMainSrc}
+                  alt={`${product.name} - View ${safeIndex + 1}`}
+                  width={280}
+                  height={220}
+                  loading="lazy"
+                  decoding="async"
+                  draggable={false}
+                  onError={() => {
+                    if (
+                      mainFallbackStage === 0 &&
+                      currentOptimizedImage !== currentRawImage &&
+                      currentRawImage !== FALLBACK_PRODUCT_IMAGE
+                    ) {
+                      setMainFallbackStage(1);
+                    } else if (mainFallbackStage !== 2) {
+                      setMainFallbackStage(2);
+                    }
+                  }}
+                  className="max-h-[220px] w-full object-contain select-none"
+                  referrerPolicy="no-referrer"
+                />
                 {discountPercent > 0 && (
-                  <div className="absolute top-3 left-3 bg-red-600 text-white text-xs font-black px-2.5 py-1 rounded-lg shadow-md shadow-red-600/30">
+                  <div className="absolute top-3 left-3 bg-red-600 text-white text-xs font-black px-2.5 py-1 rounded-lg md:shadow-md md:shadow-red-600/30">
                     {discountPercent}% OFF
                   </div>
                 )}
                 <button
                   onClick={() => toggleWishlist(product.id)}
-                  className={`absolute top-3 right-3 p-2 rounded-full backdrop-blur transition-colors ${
+                  className={`absolute top-3 right-3 p-2 rounded-full md:backdrop-blur transition-colors ${
                     isWishlisted
-                      ? 'bg-red-600 text-white shadow-md'
-                      : 'bg-white/80 text-slate-500 hover:text-red-600 border border-slate-200'
+                      ? 'bg-red-600 text-white md:shadow-md'
+                      : 'bg-white/95 text-slate-500 hover:text-red-600 border border-slate-200'
                   }`}
                   title="Save to wishlist"
                 >
@@ -188,22 +205,24 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       type="button"
                       onClick={() => {
                         setActiveImageIndex(idx);
-                        setMainImgError(false);
+                        setMainFallbackStage(0);
                       }}
-                      className={`relative aspect-square rounded-xl overflow-hidden border p-1 bg-white transition-all ${
+                      className={`relative aspect-square rounded-xl overflow-hidden border p-1 bg-white transition-colors ${
                         safeIndex === idx
-                          ? 'border-red-600 ring-2 ring-red-200 scale-105 shadow-sm'
-                          : 'border-slate-200 hover:border-slate-300 opacity-80 hover:opacity-100'
+                          ? 'border-red-600 ring-2 ring-red-200 md:scale-105 md:shadow-sm'
+                          : 'border-slate-200 hover:border-slate-300 opacity-85 hover:opacity-100'
                       }`}
                     >
                       <img
-                        src={img}
+                        src={getOptimizedProductImageUrl(img, 200)}
                         alt={`Thumbnail ${idx + 1}`}
+                        width={280}
+                        height={220}
                         loading="lazy"
                         decoding="async"
                         draggable={false}
-                        onError={handleImageErrorFallback}
-                        className="w-full h-full object-contain select-none"
+                        onError={(e) => handleImageErrorFallback(e, img)}
+                        className="max-h-[220px] w-full h-full object-contain select-none"
                         referrerPolicy="no-referrer"
                       />
                       <span className="absolute bottom-0.5 right-0.5 bg-slate-900/80 text-[8px] text-white px-1 rounded font-mono font-bold">
@@ -526,7 +545,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <button
                   onClick={handleBuyNow}
                   disabled={product.stock === 0}
-                  className="py-3.5 px-4 bg-red-600 hover:bg-red-700 text-white font-black text-sm rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-red-600/30 hover:scale-[1.01] active:scale-95"
+                  className="py-3.5 px-4 bg-red-600 hover:bg-red-700 text-white font-black text-sm rounded-xl transition-colors flex items-center justify-center gap-2 md:shadow-lg md:shadow-red-600/30 md:hover:scale-[1.01] md:active:scale-95"
                 >
                   <span>Book Now (Instant UPI/COD)</span>
                   <ArrowRight className="w-4 h-4" />
