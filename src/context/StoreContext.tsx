@@ -73,6 +73,7 @@ import {
   loadInitialCategories,
   mergeCategoriesWithProducts,
   sortStoreProducts,
+  sanitizeHeavyProductImagesInMemory,
   mapFirestoreProductDoc,
   mapFirestoreOrderDoc,
   mergeFirestoreSettingsDoc,
@@ -439,15 +440,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try { safeLocalSet('sahaj_moto_categories', JSON.stringify(effectiveCategories)); } catch { /* ignore */ }
   }, [effectiveCategories]);
   useEffect(() => {
-    // Do NOT cache large Base64 product images inside localStorage (Firestore is the source of truth)
+    // NEVER store product Base64 image strings in localStorage (Firestore is the source of truth)
     try {
-      const lightweightProducts = stripLargeBase64ForStorage(products);
+      const lightweightProducts = stripLargeBase64ForStorage(products, 0);
       safeLocalSet('sahaj_moto_products', JSON.stringify(lightweightProducts));
     } catch { /* ignore */ }
   }, [products]);
   useEffect(() => {
     try {
-      safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(orders)));
+      safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(orders, 0)));
     } catch { /* ignore */ }
   }, [orders]);
   useEffect(() => {
@@ -461,7 +462,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [customerAccounts]);
   useEffect(() => {
     try {
-      safeLocalSet('sahaj_moto_cart', JSON.stringify(stripLargeBase64ForStorage(cart)));
+      safeLocalSet('sahaj_moto_cart', JSON.stringify(stripLargeBase64ForStorage(cart, 0)));
     } catch { /* ignore */ }
   }, [cart]);
   useEffect(() => {
@@ -530,14 +531,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             if (d.createdAt && typeof d.createdAt.toDate === 'function') {
               nextCreatedAtMap.set(docSnap.id, d.createdAt as Timestamp);
             }
-            cloudMap.set(docSnap.id, mapFirestoreProductDoc(docSnap.id, d));
+            cloudMap.set(
+              docSnap.id,
+              sanitizeHeavyProductImagesInMemory(mapFirestoreProductDoc(docSnap.id, d))
+            );
           });
 
           const pending = readPendingLocalProducts();
           const deleteSet = new Set(pending.deletes);
           deleteSet.forEach((delId) => cloudMap.delete(delId));
           Object.values(pending.upserts).forEach((localPart) => {
-            if (!deleteSet.has(localPart.id)) cloudMap.set(localPart.id, localPart);
+            if (!deleteSet.has(localPart.id)) {
+              cloudMap.set(localPart.id, sanitizeHeavyProductImagesInMemory(localPart));
+            }
           });
 
           productCreatedAtRef.current = nextCreatedAtMap;

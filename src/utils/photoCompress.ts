@@ -16,30 +16,35 @@ export interface CompressedPhotoResult {
 
 /**
  * Strict default compression presets:
- * - Product photos: max 480x480, WebP, quality 0.65, target under ~45 KB (60,000 Base64 chars)
- * - Slider banners: max 1000px wide, WebP, quality 0.70, target under ~120 KB (160,000 Base64 chars)
- * - Brand logos: max 300x300, transparent WebP/PNG, target under ~30 KB (40,000 Base64 chars)
+ * - Product photos: max 600x600, WebP, quality 0.65, max 60 KB (~80,000 Base64 chars)
+ * - Slider banners: max 600px wide, WebP, quality 0.65, max 60 KB (~80,000 Base64 chars)
+ * - Brand logos: max 300x300, transparent WebP/PNG, quality 0.65, max 30 KB (~40,000 Base64 chars)
  */
+export const MAX_UPLOAD_DIMENSION_PX = 600;
+export const MAX_UPLOAD_QUALITY = 0.65;
+export const MAX_UPLOAD_BYTES = 60 * 1024; // 60 KB decoded
+export const MAX_UPLOAD_DATA_URL_CHARS = 80000; // ~60 KB decoded Base64
+
 export const PRODUCT_PHOTO_COMPRESS_OPTIONS: Required<PhotoCompressOptions> = {
-  maxWidth: 480,
-  maxHeight: 480,
-  quality: 0.65,
-  maxDataUrlLength: 60000, // ~45 KB decoded
+  maxWidth: MAX_UPLOAD_DIMENSION_PX,
+  maxHeight: MAX_UPLOAD_DIMENSION_PX,
+  quality: MAX_UPLOAD_QUALITY,
+  maxDataUrlLength: MAX_UPLOAD_DATA_URL_CHARS, // max 60 KB decoded
   preserveTransparency: false,
 };
 
 export const BANNER_COMPRESS_OPTIONS: Required<PhotoCompressOptions> = {
-  maxWidth: 1000,
-  maxHeight: 1000,
-  quality: 0.7,
-  maxDataUrlLength: 160000, // ~120 KB decoded
+  maxWidth: MAX_UPLOAD_DIMENSION_PX,
+  maxHeight: MAX_UPLOAD_DIMENSION_PX,
+  quality: MAX_UPLOAD_QUALITY,
+  maxDataUrlLength: MAX_UPLOAD_DATA_URL_CHARS, // max 60 KB decoded
   preserveTransparency: false,
 };
 
 export const LOGO_COMPRESS_OPTIONS: Required<PhotoCompressOptions> = {
   maxWidth: 300,
   maxHeight: 300,
-  quality: 0.75,
+  quality: MAX_UPLOAD_QUALITY,
   maxDataUrlLength: 40000, // ~30 KB decoded
   preserveTransparency: true,
 };
@@ -60,17 +65,29 @@ export function getDataUrlByteSize(dataUrl: string): number {
 
 /**
  * Compresses and resizes an existing Base64 image data URL directly in the browser
- * using Canvas into a compact WebP (or JPEG/PNG fallback) data URL.
+ * using Canvas into a compact WebP (or JPEG/PNG fallback) data URL strictly capped
+ * at <= 600px width, quality <= 0.65, and <= 60 KB decoded size.
  */
 export async function compressImageDataUrl(
   rawDataUrl: string,
   options: PhotoCompressOptions = {}
 ): Promise<CompressedPhotoResult> {
-  const maxWidth = options.maxWidth ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.maxWidth;
-  const maxHeight = options.maxHeight ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.maxHeight;
-  const initialQuality = options.quality ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.quality;
-  const maxDataUrlLength =
-    options.maxDataUrlLength ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.maxDataUrlLength;
+  const maxWidth = Math.min(
+    options.maxWidth ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.maxWidth,
+    MAX_UPLOAD_DIMENSION_PX
+  );
+  const maxHeight = Math.min(
+    options.maxHeight ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.maxHeight,
+    MAX_UPLOAD_DIMENSION_PX
+  );
+  const initialQuality = Math.min(
+    options.quality ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.quality,
+    MAX_UPLOAD_QUALITY
+  );
+  const maxDataUrlLength = Math.min(
+    options.maxDataUrlLength ?? PRODUCT_PHOTO_COMPRESS_OPTIONS.maxDataUrlLength,
+    MAX_UPLOAD_DATA_URL_CHARS
+  );
   const preserveTransparency = Boolean(options.preserveTransparency);
 
   if (!rawDataUrl || !rawDataUrl.trim().startsWith('data:image/')) {
@@ -110,7 +127,7 @@ export async function compressImageDataUrl(
   let activeCanvas = renderCanvas(targetWidth, targetHeight, img);
 
   // Prefer WebP when supported by the browser (supports transparency too!)
-  const testWebp = activeCanvas.toDataURL('image/webp', 0.65);
+  const testWebp = activeCanvas.toDataURL('image/webp', MAX_UPLOAD_QUALITY);
   const supportsWebp = testWebp.startsWith('data:image/webp');
   const mimeType = supportsWebp
     ? 'image/webp'
@@ -124,18 +141,21 @@ export async function compressImageDataUrl(
       ? activeCanvas.toDataURL('image/png')
       : activeCanvas.toDataURL(mimeType, quality);
 
-  // Step down quality smoothly while keeping WebP crisp
+  // Step down quality smoothly while keeping WebP crisp and <= 60 KB
   if (mimeType !== 'image/png') {
-    while (dataUrl.length > maxDataUrlLength && quality > 0.3) {
-      quality = Number(Math.max(0.28, quality - 0.08).toFixed(2));
+    while (
+      (dataUrl.length > maxDataUrlLength || getDataUrlByteSize(dataUrl) > MAX_UPLOAD_BYTES) &&
+      quality > 0.28
+    ) {
+      quality = Number(Math.max(0.26, quality - 0.08).toFixed(2));
       dataUrl = activeCanvas.toDataURL(mimeType, quality);
     }
   }
 
-  // If still above budget, progressively downscale canvas dimensions (72%, then 55%)
-  const downscaleSteps = [0.72, 0.55];
+  // If still above budget, progressively downscale canvas dimensions (72%, 55%, 40%)
+  const downscaleSteps = [0.72, 0.55, 0.4];
   for (const factor of downscaleSteps) {
-    if (dataUrl.length <= maxDataUrlLength) break;
+    if (dataUrl.length <= maxDataUrlLength && getDataUrlByteSize(dataUrl) <= MAX_UPLOAD_BYTES) break;
     targetWidth = Math.max(120, Math.round(targetWidth * factor));
     targetHeight = Math.max(120, Math.round(targetHeight * factor));
     activeCanvas = renderCanvas(targetWidth, targetHeight, activeCanvas);
@@ -144,8 +164,11 @@ export async function compressImageDataUrl(
     } else {
       let stepQuality = Math.min(initialQuality, 0.58);
       dataUrl = activeCanvas.toDataURL(mimeType, stepQuality);
-      while (dataUrl.length > maxDataUrlLength && stepQuality > 0.25) {
-        stepQuality = Number(Math.max(0.25, stepQuality - 0.08).toFixed(2));
+      while (
+        (dataUrl.length > maxDataUrlLength || getDataUrlByteSize(dataUrl) > MAX_UPLOAD_BYTES) &&
+        stepQuality > 0.24
+      ) {
+        stepQuality = Number(Math.max(0.24, stepQuality - 0.08).toFixed(2));
         dataUrl = activeCanvas.toDataURL(mimeType, stepQuality);
       }
     }

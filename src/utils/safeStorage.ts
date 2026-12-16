@@ -17,16 +17,26 @@ const MAX_LOCAL_STORAGE_VALUE_CHARS = 450_000;
 
 export const SCA_ACTIVE_ORDER_ID_KEY = 'sca_active_order_id';
 export const SCA_ACTIVE_ORDER_SNAPSHOT_KEY = 'sca_active_order_snapshot_v1';
+export const LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE = '/assets/aistudio/fallback_engine_piston.webp';
+
+// Keys that contain product / catalog / cart / order objects and must NEVER persist Base64 `data:image/` strings
+const NO_BASE64_STORAGE_KEYS = new Set([
+  'sahaj_moto_products',
+  'sahaj_pending_local_products_v1',
+  'sahaj_moto_cart',
+  'sahaj_moto_orders',
+  'sahaj_pending_local_orders_v1',
+]);
 
 /**
- * Recursively strips heavy Base64 `data:image/...` strings before serializing
- * to localStorage/sessionStorage. Keeps normal HTTPS URLs, `/assets/...` paths,
- * and all product/order/cart metadata completely intact.
+ * Recursively strips ALL Base64 `data:image/...` strings before serializing
+ * to localStorage/sessionStorage (default maxDataUrlChars = 0). Keeps normal HTTPS URLs,
+ * `/assets/...` paths, and all product/order/cart metadata completely intact.
  */
-export function stripLargeBase64ForStorage<T>(value: T, maxDataUrlChars = 2048): T {
+export function stripLargeBase64ForStorage<T>(value: T, maxDataUrlChars = 0): T {
   if (typeof value === 'string') {
-    if (value.startsWith('data:image/') && value.length > maxDataUrlChars) {
-      return '' as unknown as T;
+    if (value.trim().startsWith('data:image/') && value.length > maxDataUrlChars) {
+      return LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE as unknown as T;
     }
     return value;
   }
@@ -41,6 +51,17 @@ export function stripLargeBase64ForStorage<T>(value: T, maxDataUrlChars = 2048):
     return out as T;
   }
   return value;
+}
+
+function sanitizeSerializedStoragePayload(key: string, rawValue: string): string {
+  if (!rawValue || !rawValue.includes('data:image/')) return rawValue;
+  if (!NO_BASE64_STORAGE_KEYS.has(key) && !key.includes('product')) return rawValue;
+  try {
+    const parsed = JSON.parse(rawValue);
+    return JSON.stringify(stripLargeBase64ForStorage(parsed, 0));
+  } catch {
+    return rawValue;
+  }
 }
 
 export function safeLocalGet(key: string): string | null {
@@ -59,23 +80,24 @@ export function safeLocalGet(key: string): string | null {
 }
 
 export function safeLocalSet(key: string, value: string): void {
-  memoryLocalStore.set(key, value);
+  const safeValue = sanitizeSerializedStoragePayload(key, value);
+  memoryLocalStore.set(key, safeValue);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      if (value.length > MAX_LOCAL_STORAGE_VALUE_CHARS) {
+      if (safeValue.length > MAX_LOCAL_STORAGE_VALUE_CHARS) {
         // Avoid bloating mobile Chrome localStorage & RAM with huge payloads
         window.localStorage.removeItem(key);
         return;
       }
-      window.localStorage.setItem(key, value);
+      window.localStorage.setItem(key, safeValue);
     }
   } catch {
     // Incognito / QuotaExceededError -> clear stale heavy catalog cache if present & retry once
     try {
       if (typeof window !== 'undefined' && window.localStorage && key !== 'sahaj_moto_products') {
         window.localStorage.removeItem('sahaj_moto_products');
-        if (value.length <= MAX_LOCAL_STORAGE_VALUE_CHARS) {
-          window.localStorage.setItem(key, value);
+        if (safeValue.length <= MAX_LOCAL_STORAGE_VALUE_CHARS) {
+          window.localStorage.setItem(key, safeValue);
         }
       }
     } catch {
@@ -111,14 +133,15 @@ export function safeSessionGet(key: string): string | null {
 }
 
 export function safeSessionSet(key: string, value: string): void {
-  memorySessionStore.set(key, value);
+  const safeValue = sanitizeSerializedStoragePayload(key, value);
+  memorySessionStore.set(key, safeValue);
   try {
     if (typeof window !== 'undefined' && window.sessionStorage) {
-      if (value.length > MAX_LOCAL_STORAGE_VALUE_CHARS) {
+      if (safeValue.length > MAX_LOCAL_STORAGE_VALUE_CHARS) {
         window.sessionStorage.removeItem(key);
         return;
       }
-      window.sessionStorage.setItem(key, value);
+      window.sessionStorage.setItem(key, safeValue);
     }
   } catch {
     // Incognito / QuotaExceededError -> in-memory fallback remains authoritative

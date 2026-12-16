@@ -16,27 +16,27 @@ interface BannerSlide {
 const HOME_BANNERS: BannerSlide[] = [
   {
     id: 1,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2_27cccbd1.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_engine_parts.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Genuine Engine Parts: Piston Kits, Cylinders, Clutch Assembly & Gaskets - 100% OEM Fitment Guarantee',
   },
   {
     id: 2,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__2__a0ea942b.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_electrical_lighting.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Electrical & Lighting Spares: Headlights, Batteries, CDI Units, Horns & Wiring',
   },
   {
     id: 3,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__1__335b9b9e.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_brakes_suspension.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Brakes & Suspension Spares: Disc Rotors, Brake Pads, Calipers & Shock Absorbers',
   },
   {
     id: 4,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2__3__b0b712d9.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_drive_chain.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Drive Chain & Transmission: Heavy-Duty Sprocket Kits, Chains, Bearings & Clutch Parts',
   },
   {
     id: 5,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/Gemini_Generated_Image_y8lt96y8lt96y8lt_cb4c7d35.webp'),
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_control_cables.webp'),
     alt: 'SAHAJ CAPITAL AUTOMOBILE - Control Cables: Clutch, Accelerator, Front Brake & Speedometer Cables',
   },
 ];
@@ -55,12 +55,12 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
   const [optimizedBanners, setOptimizedBanners] = useState<BannerSlide[]>(banners);
   const touchStartX = useRef<number | null>(null);
 
-  // Auto-compress any Base64/uploaded slider banners to max 1000px WebP (quality 0.70, under 120 KB)
+  // Auto-compress any Base64/uploaded slider banners to max 600px WebP (quality 0.65, max 60 KB)
   useEffect(() => {
     let cancelled = false;
     const optimizeBase64Slides = async () => {
       const hasHeavyBase64 = banners.some(
-        (b) => b.imageUrl.startsWith('data:image/') && getDataUrlByteSize(b.imageUrl) > 120 * 1024
+        (b) => b.imageUrl.startsWith('data:image/') && getDataUrlByteSize(b.imageUrl) > 60 * 1024
       );
       if (!hasHeavyBase64) {
         setOptimizedBanners(banners);
@@ -71,7 +71,7 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
         banners.map(async (slide) => {
           if (
             slide.imageUrl.startsWith('data:image/') &&
-            getDataUrlByteSize(slide.imageUrl) > 120 * 1024
+            getDataUrlByteSize(slide.imageUrl) > 60 * 1024
           ) {
             try {
               const compressed = await compressImageDataUrl(
@@ -189,7 +189,7 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
             type="button"
             onClick={handlePrev}
             aria-label="Previous banner"
-            className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-red-600 text-slate-900 hover:text-white border border-slate-200/80 shadow-lg flex items-center justify-center transition-all opacity-90 sm:opacity-0 sm:group-hover:opacity-100 active:scale-95"
+            className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-red-600 text-slate-900 hover:text-white border border-slate-200/80 md:shadow-lg flex items-center justify-center transition-all opacity-90 sm:opacity-0 sm:group-hover:opacity-100 active:scale-95"
           >
             <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
@@ -199,13 +199,13 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
             type="button"
             onClick={handleNext}
             aria-label="Next banner"
-            className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-red-600 text-slate-900 hover:text-white border border-slate-200/80 shadow-lg flex items-center justify-center transition-all opacity-90 sm:opacity-0 sm:group-hover:opacity-100 active:scale-95"
+            className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white/90 hover:bg-red-600 text-slate-900 hover:text-white border border-slate-200/80 md:shadow-lg flex items-center justify-center transition-all opacity-90 sm:opacity-0 sm:group-hover:opacity-100 active:scale-95"
           >
             <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
 
           {/* Bottom Slide Indicators */}
-          <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/55 backdrop-blur-xs px-3 py-1.5 rounded-full">
+          <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/65 md:backdrop-blur-xs px-3 py-1.5 rounded-full">
             {optimizedBanners.map((banner, idx) => (
               <button
                 key={banner.id}

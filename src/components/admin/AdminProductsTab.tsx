@@ -1,7 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { collection, getDocs, limit, query } from 'firebase/firestore';
+import { db } from '../../firebase';
 import { SparePart } from '../../types';
 import { exportPartsToExcel } from '../../utils/excelExport';
 import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../../utils/imageUrl';
+import { LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE } from '../../utils/safeStorage';
 import { getEffectiveCompatibleBikes } from '../../utils/bikeCompatibility';
 import { AdminSaveButton, SaveVisualState } from './AdminSaveButton';
 import {
@@ -23,6 +26,8 @@ import {
   Minimize2,
   Loader2,
   CheckCircle2,
+  ImageOff,
+  X,
 } from 'lucide-react';
 
 interface RowDraft {
@@ -94,6 +99,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     savedKb: number;
   } | null>(null);
   const [bulkSummary, setBulkSummary] = useState<string | null>(null);
+  const [showClearHeavyConfirm, setShowClearHeavyConfirm] = useState(false);
+  const [bulkClearingHeavy, setBulkClearingHeavy] = useState(false);
+  const [clearHeavyProgress, setClearHeavyProgress] = useState<{
+    current: number;
+    total: number;
+    cleanedCount: number;
+    syncedCount: number;
+  } | null>(null);
+  const [clearHeavyAlert, setClearHeavyAlert] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
   const timersRef = useRef<number[]>([]);
 
   useEffect(() => {
@@ -103,6 +120,122 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   }, []);
 
   const HEAVY_PHOTO_THRESHOLD_BYTES = 50 * 1024; // 50 KB
+
+  const isHeavyOrBase64ImageUrl = (raw: unknown): boolean => {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (trimmed === LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE) return false;
+    if (trimmed.startsWith('data:image/')) return true;
+    if (trimmed.includes('Gemini_Generated_Image')) return true;
+    // Any external http(s) URL or unusually long URL counts as heavy compared to local fallback WebP
+    if (/^https?:\/\//i.test(trimmed) || trimmed.length > 160) return true;
+    return false;
+  };
+
+  const handleClearAllHeavyProductImages = async () => {
+    if (bulkClearingHeavy || bulkCompressing) return;
+    setShowClearHeavyConfirm(false);
+    setBulkClearingHeavy(true);
+    setClearHeavyAlert(null);
+
+    // Fetch raw Firestore product docs directly so even >80 KB Base64 strings stripped in memory are detected & cleaned
+    type RawProductImageRecord = {
+      id: string;
+      rawImageUrl: string;
+      rawLegacyImage: string;
+      rawImages: string[];
+    };
+
+    const recordsMap = new Map<string, RawProductImageRecord>();
+    for (const p of products) {
+      recordsMap.set(p.id, {
+        id: p.id,
+        rawImageUrl: typeof p.imageUrl === 'string' ? p.imageUrl : '',
+        rawLegacyImage: '',
+        rawImages: Array.isArray(p.images) ? p.images : [],
+      });
+    }
+
+    try {
+      const snap = await getDocs(query(collection(db, 'products'), limit(500)));
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        recordsMap.set(docSnap.id, {
+          id: docSnap.id,
+          rawImageUrl: typeof d.imageUrl === 'string' ? d.imageUrl : '',
+          rawLegacyImage: typeof d.image === 'string' ? d.image : '',
+          rawImages: Array.isArray(d.images) ? d.images.map((x) => String(x || '')) : [],
+        });
+      });
+    } catch (err) {
+      console.warn('[ClearHeavyImages] Falling back to in-memory product list:', err);
+    }
+
+    const allRecords = Array.from(recordsMap.values());
+    if (allRecords.length === 0) {
+      setBulkClearingHeavy(false);
+      return;
+    }
+
+    let cleanedCount = 0;
+    let syncedCount = 0;
+    setClearHeavyProgress({
+      current: 0,
+      total: allRecords.length,
+      cleanedCount: 0,
+      syncedCount: 0,
+    });
+
+    for (let i = 0; i < allRecords.length; i++) {
+      const rec = allRecords[i];
+      setClearHeavyProgress({
+        current: i + 1,
+        total: allRecords.length,
+        cleanedCount,
+        syncedCount,
+      });
+
+      // Yield briefly to keep UI responsive while showing "Cleaning X of Y products..."
+      await new Promise((r) => window.setTimeout(r, 15));
+
+      const needsCleaning =
+        isHeavyOrBase64ImageUrl(rec.rawImageUrl) ||
+        isHeavyOrBase64ImageUrl(rec.rawLegacyImage) ||
+        rec.rawImages.some((img) => isHeavyOrBase64ImageUrl(img));
+
+      if (!needsCleaning) continue;
+
+      try {
+        const synced = await onCompressProductPhotos(rec.id, {
+          imageUrl: LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE,
+          images: [LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE],
+        });
+        cleanedCount += 1;
+        if (synced) syncedCount += 1;
+      } catch (err) {
+        console.warn(`[ClearHeavyImages] Failed cleaning product ${rec.id}:`, err);
+      }
+    }
+
+    const completionTitle =
+      cleanedCount > 0
+        ? `Cleared Heavy Images on ${cleanedCount} of ${allRecords.length} Products!`
+        : 'All Products Are Already Lightweight!';
+    const completionMessage =
+      cleanedCount > 0
+        ? `Replaced Base64/heavy image URLs with ${LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE} across ${cleanedCount} product(s) (${
+            syncedCount > 0
+              ? `${syncedCount} updated in Firestore`
+              : 'saved locally — sign in as Admin to sync Firestore'
+          }). All product names, prices, SKUs, categories, and stock remain 100% intact.`
+        : `Scanned all ${allRecords.length} products in Firestore — no heavy Base64 or bloated image URLs were found. Zero products were modified or deleted.`;
+
+    setClearHeavyProgress(null);
+    setBulkClearingHeavy(false);
+    setClearHeavyAlert({ title: completionTitle, message: completionMessage });
+    onNotify?.(completionTitle, completionMessage);
+  };
 
   const heavyProductsCount = products.filter((p) => {
     const primaryHeavy =
@@ -395,10 +528,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
           <button
             type="button"
-            disabled={bulkCompressing || products.length === 0}
+            disabled={bulkCompressing || bulkClearingHeavy || products.length === 0}
             onClick={() => void handleCompressAllExistingPhotos()}
             className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 whitespace-nowrap transition-all cursor-pointer"
-            title="Compress all existing Firestore Base64 product photos (> 50 KB) into compact ≤480px WebP without losing any product details"
+            title="Compress all existing Firestore Base64 product photos (> 50 KB) into compact ≤600px WebP without losing any product details"
           >
             {bulkCompressing && bulkProgress ? (
               <>
@@ -420,6 +553,28 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
           <button
             type="button"
+            disabled={bulkClearingHeavy || bulkCompressing || products.length === 0}
+            onClick={() => setShowClearHeavyConfirm(true)}
+            className="px-3.5 py-2 bg-orange-600 hover:bg-orange-500 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-orange-600/20 whitespace-nowrap transition-all cursor-pointer"
+            title="Replace Base64 or heavy image URLs on all Firestore products with lightweight /assets/aistudio/fallback_engine_piston.webp without deleting any products"
+          >
+            {bulkClearingHeavy && clearHeavyProgress ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>
+                  Cleaning {clearHeavyProgress.current} of {clearHeavyProgress.total} products...
+                </span>
+              </>
+            ) : (
+              <>
+                <ImageOff className="w-4 h-4" />
+                <span>Clear All Heavy Product Images</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenAddPartModal}
             className="flex-1 sm:flex-initial px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 whitespace-nowrap transition-colors"
           >
@@ -428,6 +583,47 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Live "Clear All Heavy Product Images" Progress / Completion Alert Banner */}
+      {(clearHeavyProgress || clearHeavyAlert) && (
+        <div
+          role="status"
+          className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-start justify-between gap-2 ${
+            clearHeavyProgress
+              ? 'bg-orange-950/40 border-orange-500/60 text-orange-200'
+              : 'bg-emerald-950/50 border-emerald-500/60 text-emerald-200'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {clearHeavyProgress ? (
+              <Loader2 className="w-4 h-4 text-orange-400 animate-spin shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            )}
+            <div className="min-w-0">
+              <p className="font-extrabold">
+                {clearHeavyProgress
+                  ? `Cleaning ${clearHeavyProgress.current} of ${clearHeavyProgress.total} products...`
+                  : clearHeavyAlert?.title}
+              </p>
+              <p className="text-[11px] opacity-90 mt-0.5">
+                {clearHeavyProgress
+                  ? `${clearHeavyProgress.cleanedCount} cleaned so far (${clearHeavyProgress.syncedCount} synced to Firestore). Product names, prices, SKUs, and stock are untouched.`
+                  : clearHeavyAlert?.message}
+              </p>
+            </div>
+          </div>
+          {!clearHeavyProgress && clearHeavyAlert && (
+            <button
+              type="button"
+              onClick={() => setClearHeavyAlert(null)}
+              className="text-[11px] font-bold text-emerald-300 hover:text-white underline shrink-0 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Live Bulk Photo Compression Progress / Summary Banner */}
       {(bulkProgress || bulkSummary) && (
@@ -821,6 +1017,68 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </table>
         </div>
       </div>
+      {/* In-App Confirmation Dialog for "Clear All Heavy Product Images" */}
+      {showClearHeavyConfirm && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/75 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-heavy-images-title"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#141822] border border-orange-500/40 p-5 text-white space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400 shrink-0">
+                  <ImageOff className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="clear-heavy-images-title" className="text-sm font-extrabold text-white">
+                    Clear All Heavy Product Images?
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Fixes mobile Chrome &quot;Aw, Snap!&quot; Out-of-Memory crashes immediately
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowClearHeavyConfirm(false)}
+                aria-label="Close confirmation dialog"
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-3.5 text-xs text-slate-300 space-y-2 leading-relaxed">
+              <p>
+                This will scan all <strong className="text-white">{products.length}</strong> products in Firestore and replace Base64 or heavy image URLs with the lightweight local fallback image (<code className="text-amber-300 text-[11px]">{LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE}</code>).
+              </p>
+              <p className="text-emerald-300 font-semibold">
+                Safe Guarantee: Zero products, categories, or orders will be deleted. All product names, prices, MRPs, SKUs, compatibility, and stock quantities remain 100% intact.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowClearHeavyConfirm(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleClearAllHeavyProductImages()}
+                className="px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <ImageOff className="w-3.5 h-3.5" />
+                <span>Yes, Clear Heavy Images</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

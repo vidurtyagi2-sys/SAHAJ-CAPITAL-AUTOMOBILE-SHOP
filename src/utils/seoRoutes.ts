@@ -6,7 +6,7 @@ export const DEFAULT_SEO_TITLE =
   'SAHAJ CAPITAL AUTOMOBILE | Genuine Bike & Scooter Spare Parts Online';
 export const DEFAULT_SEO_DESCRIPTION =
   'Buy 100% genuine OEM/OES two-wheeler spare parts online at SAHAJ CAPITAL AUTOMOBILE—Clutch Cables, Brake Pads, Chain Sprockets, Filters & Engine Parts for Hero, Honda, Bajaj, TVS, Royal Enfield & Yamaha with Pan-India shipping.';
-export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/assets/aistudio/Gemini_Generated_Image_o6n2vjo6n2vjo6n2_27cccbd1.webp`;
+export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/assets/aistudio/banner_engine_parts.webp`;
 
 /**
  * Deterministic SEO slug generator (kept identical to `scripts/generate-sitemap.js`).
@@ -110,7 +110,7 @@ export function parseStoreRoute(pathname: string): ParsedStoreRoute {
     .replace(/\/+$/, '') || '/';
 
   if (clean === '/') return { type: 'home' };
-  if (clean === '/shop' || clean === '/catalog' || clean === '/parts') return { type: 'shop' };
+  if (clean === '/shop' || clean === '/products' || clean === '/catalog' || clean === '/parts') return { type: 'shop' };
   if (clean === '/about' || clean === '/about-us') return { type: 'page', page: 'about' };
   if (clean === '/why-us' || clean === '/why-choose-us') return { type: 'page', page: 'why-us' };
   if (clean === '/team' || clean === '/our-team') return { type: 'page', page: 'team' };

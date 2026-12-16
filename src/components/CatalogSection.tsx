@@ -242,7 +242,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
             : 'translate-y-0 opacity-100'
         }`}
       >
-        <div className="bg-gradient-to-r from-slate-900/95 via-[#131826]/95 to-slate-900/95 backdrop-blur-md rounded-xl sm:rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 border border-slate-800/90 shadow-lg shadow-slate-900/15 text-white">
+        <div className="bg-slate-900 md:bg-gradient-to-r md:from-slate-900/95 md:via-[#131826]/95 md:to-slate-900/95 md:backdrop-blur-md rounded-xl sm:rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 border border-slate-800/90 md:shadow-lg md:shadow-slate-900/15 text-white">
           <div className="flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-3">
             {/* Compact Title Row */}
             <div className="flex items-center justify-between gap-2 shrink-0">
@@ -439,7 +439,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
             onClick={() => setSelectedCategory(category)}
             className={`px-4 py-2 text-xs font-bold rounded-xl transition-all whitespace-nowrap shrink-0 ${
               selectedCategory === category
-                ? 'bg-red-600 text-white shadow-md shadow-red-600/30'
+                ? 'bg-red-600 text-white md:shadow-md md:shadow-red-600/30'
                 : 'bg-white text-slate-700 hover:text-red-600 hover:border-red-300 border border-slate-200'
             }`}
           >
@@ -505,7 +505,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
               <button
                 type="button"
                 onClick={() => setVisibleCount((prev) => prev + LOAD_MORE_STEP)}
-                className="px-7 py-3 bg-slate-900 hover:bg-red-600 text-white text-xs sm:text-sm font-extrabold rounded-xl shadow-md transition-colors cursor-pointer"
+                className="px-7 py-3 bg-slate-900 hover:bg-red-600 text-white text-xs sm:text-sm font-extrabold rounded-xl md:shadow-md transition-colors cursor-pointer"
               >
                 Load More ({remainingProductsCount} more part{remainingProductsCount === 1 ? '' : 's'})
               </button>
@@ -516,7 +516,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
           )}
         </div>
       ) : (
-        <div className="py-16 text-center bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-sm">
+        <div className="py-16 text-center bg-white rounded-xl border border-slate-200 p-6 sm:p-8 md:shadow-sm">
           <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-3" />
           <h3 className="text-base font-bold text-slate-900 mb-1">No Spare Parts Found</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto mb-4">

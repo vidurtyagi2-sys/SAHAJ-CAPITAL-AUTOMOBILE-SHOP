@@ -42,7 +42,7 @@ Extremely steep discounts (50%–70% below MRP on brand-new OEM parts) are a maj
 
 5. Ask for Pre-Dispatch Photo Verification
 At SAHAJ CAPITAL AUTOMOBILE, we share real photos of your exact part and its OEM/OES label on WhatsApp (+91 95489 84717) before dispatch from Crossings Republik, Ghaziabad—so you know exactly what is arriving at your doorstep or garage.`,
-    coverImageUrl: '',
+    coverImageUrl: '/assets/aistudio/banner_engine_parts.webp',
     relatedSearchTerm: 'Genuine',
     publishedDate: '2026-03-18',
     createdAt: '2026-03-18T09:00:00.000Z',
@@ -72,7 +72,7 @@ Weak batteries cause flickering instrument clusters, erratic FI sensor readings,
 
 5. Clean the Fuel Strainer During Major Services
 Water or sediment from low-grade fuel stations collects inside the tank strainer. Periodic inspection keeps your injector spray pattern sharp and prevents mid-ride stalling.`,
-    coverImageUrl: '',
+    coverImageUrl: '/assets/aistudio/banner_electrical_lighting.webp',
     relatedSearchTerm: 'Filter',
     publishedDate: '2026-03-26',
     createdAt: '2026-03-26T09:00:00.000Z',
@@ -98,7 +98,7 @@ Never wait for metal-on-metal grinding noise—by then, the brake disc rotor is 
 If your chain needs tightening every few hundred kilometres, makes rhythmic clunking noises, or shows hooked/pointed rear sprocket teeth, replace the complete chain and sprocket kit together. Putting a new chain on worn sprockets ruins the new chain within weeks.
 
 Pro Tip: Lubricate your drive chain every 500 km (and right after monsoon rides) using dedicated chain lube—not burnt engine oil—to easily add 30% extra life to your Rolon or OEM sprocket kit.`,
-    coverImageUrl: '',
+    coverImageUrl: '/assets/aistudio/banner_brakes_suspension.webp',
     relatedSearchTerm: 'Brake',
     publishedDate: '2026-04-04',
     createdAt: '2026-04-04T09:00:00.000Z',
@@ -128,7 +128,7 @@ Thicker 20W-40 mineral oil provides strong film cushion in older carbureted comm
 
 Always Look for JASO MA2 (Geared Bikes) vs JASO MB (Scooters)
 Geared motorcycles use a wet clutch bathed in engine oil—always choose JASO MA or MA2 rated oil so your clutch plates grip cleanly without slipping. Gearless scooters use dry clutches and perform best on JASO MB scooter oils.`,
-    coverImageUrl: '',
+    coverImageUrl: '/assets/aistudio/banner_drive_chain.webp',
     relatedSearchTerm: 'Oil',
     publishedDate: '2026-04-11',
     createdAt: '2026-04-11T09:00:00.000Z',

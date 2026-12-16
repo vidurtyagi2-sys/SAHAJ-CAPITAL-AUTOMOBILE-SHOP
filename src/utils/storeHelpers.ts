@@ -34,7 +34,46 @@ import {
   sanitizeSettingsForFirestore,
   sanitizeFshipSecretsForFirestore,
 } from '../firebase';
-import { safeLocalGet, safeLocalRemove, safeLocalSet } from './safeStorage';
+import { getDataUrlByteSize } from './photoCompress';
+import {
+  safeLocalGet,
+  safeLocalRemove,
+  safeLocalSet,
+  stripLargeBase64ForStorage,
+  LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE,
+} from './safeStorage';
+
+export const MAX_RUNTIME_PRODUCT_BASE64_BYTES = 80 * 1024; // 80 KB decoded
+
+/**
+ * Replaces any Base64 `data:image/` string larger than 80 KB with the lightweight
+ * local fallback WebP path in memory before rendering so mobile Chrome never OOM-crashes.
+ */
+export function sanitizeRuntimeProductImage(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/') && getDataUrlByteSize(trimmed) > MAX_RUNTIME_PRODUCT_BASE64_BYTES) {
+    return LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE;
+  }
+  return trimmed;
+}
+
+export function sanitizeHeavyProductImagesInMemory(part: SparePart): SparePart {
+  const safePrimary = sanitizeRuntimeProductImage(part.imageUrl);
+  const rawList = Array.isArray(part.images) ? part.images : [];
+  const safeList = rawList.map((img) => sanitizeRuntimeProductImage(img)).filter(Boolean);
+  const deduped: string[] = [];
+  for (const img of [safePrimary, ...safeList]) {
+    if (img && !deduped.includes(img)) deduped.push(img);
+  }
+  const finalPrimary = deduped[0] || LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE;
+  return {
+    ...part,
+    imageUrl: finalPrimary,
+    images: deduped.length > 0 ? deduped : [finalPrimary],
+  };
+}
 
 export const DEMO_SEED_PRODUCT_IDS = new Set([
   'part-01',
@@ -91,7 +130,7 @@ export function readPendingLocalProducts(): PendingLocalProducts {
 
 export function writePendingLocalProducts(pending: PendingLocalProducts): void {
   try {
-    safeLocalSet(PENDING_PRODUCTS_STORAGE_KEY, JSON.stringify(pending));
+    safeLocalSet(PENDING_PRODUCTS_STORAGE_KEY, JSON.stringify(stripLargeBase64ForStorage(pending, 0)));
   } catch {
     // ignore
   }
@@ -133,7 +172,7 @@ export function readPendingLocalOrders(): Record<string, Order> {
 
 export function writePendingLocalOrders(pending: Record<string, Order>): void {
   try {
-    safeLocalSet(PENDING_ORDERS_STORAGE_KEY, JSON.stringify(pending));
+    safeLocalSet(PENDING_ORDERS_STORAGE_KEY, JSON.stringify(stripLargeBase64ForStorage(pending, 0)));
   } catch {
     // ignore
   }
@@ -152,12 +191,14 @@ export function loadInitialProducts(): SparePart[] {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
-        return parsed.map((p: Partial<SparePart>) => ({
-          ...(p as SparePart),
-          compatibleBikes: Array.isArray(p.compatibleBikes) ? p.compatibleBikes : [],
-          isUniversal: Boolean(p.isUniversal),
-          isTestProduct: Boolean(p.isTestProduct),
-        }));
+        return parsed.map((p: Partial<SparePart>) =>
+          sanitizeHeavyProductImagesInMemory({
+            ...(p as SparePart),
+            compatibleBikes: Array.isArray(p.compatibleBikes) ? p.compatibleBikes : [],
+            isUniversal: Boolean(p.isUniversal),
+            isTestProduct: Boolean(p.isTestProduct),
+          })
+        );
       }
     }
   } catch {
@@ -346,10 +387,20 @@ export function timestampToIso(val: unknown): string {
 }
 
 export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>): SparePart {
-  const validImages = getValidProductImages(
-    typeof d.imageUrl === 'string' ? d.imageUrl : '',
-    Array.isArray(d.images) ? (d.images as string[]) : []
-  );
+  // Inspect raw Firestore imageUrl / legacy `image` / `images` and swap any > 80 KB Base64 immediately in memory
+  const rawPrimary =
+    typeof d.imageUrl === 'string' && d.imageUrl.trim()
+      ? d.imageUrl
+      : typeof d.image === 'string'
+        ? d.image
+        : '';
+  const safePrimary = sanitizeRuntimeProductImage(rawPrimary);
+  const safeRawGallery = Array.isArray(d.images)
+    ? (d.images as unknown[]).map((img) => sanitizeRuntimeProductImage(img)).filter(Boolean)
+    : [];
+
+  const validImages = getValidProductImages(safePrimary, safeRawGallery);
+  const finalImages = validImages.length > 0 ? validImages : [LIGHTWEIGHT_FALLBACK_PRODUCT_IMAGE];
 
   return {
     id: docId,
@@ -363,8 +414,8 @@ export function mapFirestoreProductDoc(docId: string, d: Record<string, unknown>
     price: Number(d.price) || 0,
     mrp: Number(d.mrp) || 0,
     stock: Number(d.stock) || 0,
-    imageUrl: validImages[0] || '',
-    images: validImages,
+    imageUrl: finalImages[0],
+    images: finalImages,
     description: String(d.description || ''),
     specs: (d.specs && typeof d.specs === 'object' ? d.specs : {}) as SparePart['specs'],
     isGenuineOem: Boolean(d.isGenuineOem),
