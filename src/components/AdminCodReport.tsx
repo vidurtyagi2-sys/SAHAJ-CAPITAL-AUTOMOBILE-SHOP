@@ -13,8 +13,11 @@ import {
   Tag,
   PackageCheck,
   Trash2,
+  Edit3,
 } from 'lucide-react';
 import { exportCodReportToExcel } from '../utils/excelExport';
+import { maskPhone, getExecutiveTableDlpProps } from '../utils/rbac';
+import type { ChangeRequestTarget } from './admin/AdminChangeRequestModal';
 
 interface AdminCodReportProps {
   orders: Order[];
@@ -23,6 +26,9 @@ interface AdminCodReportProps {
   onTrackOrder: (order: Order) => void;
   onViewInvoice: (order: Order) => void;
   onDeleteOrderRequest?: (order: Order) => void;
+  isExecutive?: boolean;
+  isSuperAdmin?: boolean;
+  onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
 }
 
 function getCodBreakdown(order: Order) {
@@ -45,10 +51,14 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
   onTrackOrder,
   onViewInvoice,
   onDeleteOrderRequest,
+  isExecutive = false,
+  isSuperAdmin = false,
+  onRequestChangeOrDelete,
 }) => {
   const [codFilter, setCodFilter] = useState<'all' | 'pending' | 'collected' | 'shipped' | 'delivered'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const dlpProps = getExecutiveTableDlpProps(isExecutive);
 
   const codOrders = useMemo(
     () =>
@@ -139,18 +149,21 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => exportCodReportToExcel(orders)}
-          disabled={codOrders.length === 0}
-          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md transition"
-        >
-          <FileSpreadsheet className="w-4 h-4" />
-          <span>Export COD Report (.xlsx)</span>
-        </button>
+        {!isExecutive && (
+          <button
+            type="button"
+            onClick={() => exportCodReportToExcel(orders)}
+            disabled={codOrders.length === 0}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md transition"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Export COD Report (.xlsx)</span>
+          </button>
+        )}
       </div>
 
-      {/* 4 KPI Summary Cards */}
+      {/* 4 KPI Summary Cards (Super Admin only — revenue analytics restricted for Executives) */}
+      {!isExecutive && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#141822] border border-slate-800 rounded-xl p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-slate-400">
@@ -196,6 +209,7 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
           <p className="text-[11px] text-rose-400/80">{stats.pendingCount} orders awaiting COD balance</p>
         </div>
       </div>
+      )}
 
       {/* Filters & Search Bar */}
       <div className="bg-[#141822] border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
@@ -242,7 +256,12 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
             <p className="text-sm font-bold text-white">No COD orders yet</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div
+            className={`overflow-x-auto ${dlpProps.className}`}
+            onCopy={dlpProps.onCopy}
+            onCut={dlpProps.onCut}
+            onContextMenu={dlpProps.onContextMenu}
+          >
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-900/90 text-slate-400 uppercase text-[10px] border-b border-slate-800">
                 <tr>
@@ -275,26 +294,32 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
                       <td className="py-3 px-4">
                         <span className="font-bold text-white block">{order.customer.fullName}</span>
                         <span className="text-[11px] text-slate-400 block">
-                          {order.customer.phone} · {order.customer.city} ({order.customer.pincode})
+                          {isExecutive ? maskPhone(order.customer.phone) : order.customer.phone} ·{' '}
+                          {order.customer.city} ({order.customer.pincode})
                         </span>
+                        {isSuperAdmin && order.createdBy && (
+                          <span className="text-[10px] text-slate-500 block">By: {order.createdBy}</span>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         {order.trackingNumber ? (
                           <div className="space-y-0.5">
                             <div className="flex items-center gap-1.5">
                               <span className="font-mono font-bold text-sky-300">{order.trackingNumber}</span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyAwb(order.id, order.trackingNumber!)}
-                                className="text-slate-400 hover:text-white"
-                                title="Copy AWB"
-                              >
-                                {copiedId === order.id ? (
-                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                ) : (
-                                  <Copy className="w-3.5 h-3.5" />
-                                )}
-                              </button>
+                              {!isExecutive && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyAwb(order.id, order.trackingNumber!)}
+                                  className="text-slate-400 hover:text-white"
+                                  title="Copy AWB"
+                                >
+                                  {copiedId === order.id ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              )}
                             </div>
                             <span className="text-[11px] text-slate-500 block">
                               {order.courierName || 'Fship Courier'}
@@ -329,34 +354,38 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onTogglePaymentStatus(
-                              order.id,
-                              isFullySettled ? (isPartialCod ? 'Partial Paid' : 'pending') : 'Paid'
-                            )
-                          }
-                          className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border transition ${
-                            isFullySettled
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
-                              : 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30'
-                          }`}
-                          title="Click to toggle COD Balance Settled / Pending"
-                        >
-                          {isFullySettled ? '✓ Fully Settled' : 'Mark Balance Paid'}
-                        </button>
+                        {isExecutive ? (
+                          <span
+                            className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border inline-block ${
+                              isFullySettled
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                            }`}
+                          >
+                            {isFullySettled ? 'Fully Settled' : 'Balance Pending'}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onTogglePaymentStatus(
+                                order.id,
+                                isFullySettled ? (isPartialCod ? 'Partial Paid' : 'pending') : 'Paid'
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border transition ${
+                              isFullySettled
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                                : 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30'
+                            }`}
+                            title="Click to toggle COD Balance Settled / Pending"
+                          >
+                            {isFullySettled ? '✓ Fully Settled' : 'Mark Balance Paid'}
+                          </button>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onGenerateLabel(order)}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700"
-                            title="Generate & Print Shipping Label"
-                          >
-                            <Tag className="w-3.5 h-3.5" />
-                          </button>
                           {order.trackingNumber && (
                             <button
                               type="button"
@@ -367,23 +396,68 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
                               <Truck className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => onViewInvoice(order)}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
-                            title="Print Tax Invoice"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
-                          {onDeleteOrderRequest && (
-                            <button
-                              type="button"
-                              onClick={() => onDeleteOrderRequest(order)}
-                              className="p-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white border border-rose-800"
-                              title="Delete Order (UI & Firestore)"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                          {isExecutive ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestChangeOrDelete?.({
+                                    itemType: 'order',
+                                    actionType: 'edit',
+                                    itemId: order.id,
+                                    itemName: `COD Order #${order.id} (${order.customer.fullName})`,
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Request Change</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestChangeOrDelete?.({
+                                    itemType: 'order',
+                                    actionType: 'delete',
+                                    itemId: order.id,
+                                    itemName: `COD Order #${order.id} (${order.customer.fullName})`,
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Request Delete</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onGenerateLabel(order)}
+                                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700"
+                                title="Generate & Print Shipping Label"
+                              >
+                                <Tag className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onViewInvoice(order)}
+                                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
+                                title="Print Tax Invoice"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                              </button>
+                              {onDeleteOrderRequest && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteOrderRequest(order)}
+                                  className="p-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white border border-rose-800"
+                                  title="Delete Order (UI & Firestore)"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>

@@ -25,6 +25,12 @@ import { AdminEditOrderModal } from './admin/AdminEditOrderModal';
 import { AdminConfirmDeleteModals } from './admin/AdminConfirmDeleteModals';
 import { AdminQuickPhotoModal } from './admin/AdminQuickPhotoModal';
 import { AdminTopBar, AdminTabBar, AdminTabKey } from './admin/AdminHeaderNav';
+import { AdminStaffTab } from './admin/AdminStaffTab';
+import { AdminApprovalsTab } from './admin/AdminApprovalsTab';
+import {
+  AdminChangeRequestModal,
+  ChangeRequestTarget,
+} from './admin/AdminChangeRequestModal';
 import { AdminToast, AdminToastData } from './admin/AdminToast';
 import type { DelhiveryStatus, DelhiveryServiceabilityResult } from '../utils/delhiveryApi';
 import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
@@ -85,9 +91,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     updateReturnRequest,
     deleteReturnRequest,
     resetToDefaults,
+    isSuperAdmin,
+    isExecutive,
+    staffSession,
+    pendingApprovalsCount,
+    logoutStaffExecutive,
   } = useStore();
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>('orders');
+  const [changeRequestTarget, setChangeRequestTarget] = useState<ChangeRequestTarget | null>(null);
+
+  const safeActiveTab: AdminTabKey = (() => {
+    const restrictedForExec: AdminTabKey[] = [
+      'dashboard',
+      'settings',
+      'team',
+      'blog',
+      'team_staff',
+      'approvals',
+    ];
+    if (isExecutive && restrictedForExec.includes(activeTab)) {
+      return 'orders';
+    }
+    if (!isSuperAdmin && (activeTab === 'team_staff' || activeTab === 'approvals')) {
+      return 'orders';
+    }
+    return activeTab;
+  })();
   const [orderPipelineFilter, setOrderPipelineFilter] = useState<'all' | 'new' | 'confirmed' | 'shipped'>('all');
   const [orderSearchQuery, setOrderSearchQuery] = useState('');
   const [copiedAwbOrderId, setCopiedAwbOrderId] = useState<string | null>(null);
@@ -191,6 +221,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   });
 
   const handleQuickConfirmOrder = (order: Order) => {
+    if (isExecutive) return;
     updateOrderStatus(order.id, 'confirmed');
     showToast(
       `Order Confirmed: ${order.id}`,
@@ -201,6 +232,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   };
 
   const handleCopyOrderAwb = (orderId: string, awb: string) => {
+    if (isExecutive) return;
     navigator.clipboard?.writeText(awb);
     setCopiedAwbOrderId(orderId);
     setTimeout(() => setCopiedAwbOrderId(null), 2000);
@@ -211,14 +243,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     editingPartId: string | null
   ): SparePart | void => {
     let savedPart: SparePart | undefined;
-    if (editingPartId) {
+    if (editingPartId && !isExecutive) {
       updateProduct(editingPartId, payload);
     } else {
       savedPart = addProduct(payload);
     }
     showToast(
       `Saved successfully! पार्ट "${payload.name}" सेव हो गया`,
-      'डेटा सुरक्षित सेव हो गया है। आप बदलाव जारी रख सकते हैं या Close दबाएं।',
+      'डेटा सुरक्षित सेव हो गया है।',
       payload.name
     );
     return savedPart;
@@ -229,6 +261,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     updates: Partial<SparePart>,
     partName: string
   ) => {
+    if (isExecutive) return;
     updateProduct(partId, updates);
     showToast(
       `Saved successfully! "${partName}" updated`,
@@ -242,6 +275,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     orderId: string,
     updates: Pick<Order, 'orderStatus' | 'paymentStatus' | 'courierName' | 'trackingNumber'>
   ) => {
+    if (isExecutive) return;
     editOrder(orderId, updates);
     showToast(
       `Saved successfully! Order ${orderId} updated`,
@@ -254,6 +288,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   };
 
   const handleSaveQuickPhotos = (partId: string, partName: string, cleanedImages: string[]) => {
+    if (isExecutive) return;
     updateProduct(partId, { imageUrl: cleanedImages[0], images: cleanedImages });
     showToast(
       `Saved successfully! "${partName}" photos updated`,
@@ -290,11 +325,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#0b0d13] text-slate-100 flex flex-col">
-      <AdminTopBar storeName={settings.storeName} onClose={onClose} />
+      <AdminTopBar
+        storeName={settings.storeName}
+        isSuperAdmin={isSuperAdmin}
+        isExecutive={isExecutive}
+        staffSession={staffSession}
+        onClose={onClose}
+        onLogoutStaff={() => {
+          void logoutStaffExecutive();
+        }}
+      />
 
       <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-6">
         <AdminTabBar
-          activeTab={activeTab}
+          activeTab={safeActiveTab}
           onSelectTab={setActiveTab}
           productsCount={products.length}
           ordersCount={orders.length}
@@ -306,16 +350,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           customersCount={activeCustomersCount}
           teamCount={teamMembers.length}
           blogsCount={blogs.length}
+          pendingApprovalsCount={pendingApprovalsCount}
+          isSuperAdmin={isSuperAdmin}
+          isExecutive={isExecutive}
         />
 
-        <AdminFirebaseBar
-          firebaseState={firebaseState}
-          onSignInGoogle={signInFirebaseWithGoogle}
-          onSignOut={signOutFirebase}
-          onSyncAllToFirebase={syncLocalDataToFirebase}
-        />
+        {isSuperAdmin && !isExecutive && (
+          <AdminFirebaseBar
+            firebaseState={firebaseState}
+            onSignInGoogle={signInFirebaseWithGoogle}
+            onSignOut={signOutFirebase}
+            onSyncAllToFirebase={syncLocalDataToFirebase}
+          />
+        )}
 
-        {activeTab === 'products' && (
+        {safeActiveTab === 'products' && (
           <AdminProductsTab
             products={products}
             filteredProducts={filteredProducts}
@@ -324,46 +373,62 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             setAdminSearch={setAdminSearch}
             adminCategory={adminCategory}
             setAdminCategory={setAdminCategory}
-            selectedProductIds={selectedProductIds}
+            selectedProductIds={isExecutive ? [] : selectedProductIds}
             setSelectedProductIds={setSelectedProductIds}
-            onSelectAllProducts={() =>
+            onSelectAllProducts={() => {
+              if (isExecutive) return;
               setSelectedProductIds(
                 selectedProductIds.length === filteredProducts.length && filteredProducts.length > 0
                   ? []
                   : filteredProducts.map((p) => p.id)
-              )
-            }
-            onToggleSelectProduct={(id) =>
+              );
+            }}
+            onToggleSelectProduct={(id) => {
+              if (isExecutive) return;
               setSelectedProductIds((prev) =>
                 prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-              )
-            }
-            onOpenBulkDeleteConfirm={() => setShowBulkDeleteConfirm(true)}
-            onOpenStorageInfo={() => setShowStorageInfoModal(true)}
-            onOpenCategoryManager={() => setShowCategoryManagerModal(true)}
+              );
+            }}
+            onOpenBulkDeleteConfirm={() => {
+              if (!isExecutive) setShowBulkDeleteConfirm(true);
+            }}
+            onOpenStorageInfo={() => {
+              if (!isExecutive) setShowStorageInfoModal(true);
+            }}
+            onOpenCategoryManager={() => {
+              if (!isExecutive) setShowCategoryManagerModal(true);
+            }}
             onOpenAddPartModal={() => {
               setEditingPart(null);
               setShowAddModal(true);
             }}
-            onOpenQuickPhotoModal={setQuickPhotoPart}
+            onOpenQuickPhotoModal={(part) => {
+              if (!isExecutive) setQuickPhotoPart(part);
+            }}
             onOpenEditModal={(part) => {
+              if (isExecutive) return;
               setEditingPart(part);
               setShowAddModal(true);
             }}
-            onDeletePartRequest={setPartToDelete}
+            onDeletePartRequest={(part) => {
+              if (!isExecutive) setPartToDelete(part);
+            }}
             onUpdateStock={updateStock}
             onQuickSaveProduct={handleQuickSaveProduct}
             onConvertProductPhotosToWebp={updateProductAndSync}
-            isFirebaseAdmin={firebaseState.isAdmin}
+            isFirebaseAdmin={isSuperAdmin && !isExecutive}
             onRestoreProductsBackup={restoreProductsFromBackup}
             categoryPriorityOrder={settings.categoryPriorityOrder || []}
             homePriorityCategories={settings.homePriorityCategories || []}
             onSaveCategoryDisplayOrder={saveCategoryDisplayOrder}
             onNotify={(msg, sub) => showToast(msg, sub, undefined, 6000)}
+            isExecutive={isExecutive}
+            isSuperAdmin={isSuperAdmin}
+            onRequestChangeOrDelete={setChangeRequestTarget}
           />
         )}
 
-        {activeTab === 'orders' && (
+        {safeActiveTab === 'orders' && (
           <AdminOrdersTab
             orders={orders}
             filteredPipelineOrders={filteredPipelineOrders}
@@ -377,44 +442,75 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             codOrdersCount={codOrdersCount}
             copiedAwbOrderId={copiedAwbOrderId}
             onOpenCodReport={() => setActiveTab('cod_report')}
-            onUpdatePaymentStatus={updatePaymentStatus}
-            onUpdateOrderStatus={updateOrderStatus}
+            onUpdatePaymentStatus={(id, status) => {
+              if (!isExecutive) updatePaymentStatus(id, status);
+            }}
+            onUpdateOrderStatus={(id, status) => {
+              if (!isExecutive) updateOrderStatus(id, status);
+            }}
             onQuickSaveOrder={handleQuickSaveOrder}
-            onOpenShippingPrompt={(orderId, existingTracking) =>
-              setShippingPrompt({ orderId, initialTracking: existingTracking || '' })
-            }
-            onOpenEditOrder={setEditingOrder}
-            onDeleteOrderRequest={setOrderToDelete}
-            onViewInvoice={onViewInvoice}
+            onOpenShippingPrompt={(orderId, existingTracking) => {
+              if (!isExecutive) {
+                setShippingPrompt({ orderId, initialTracking: existingTracking || '' });
+              }
+            }}
+            onOpenEditOrder={(order) => {
+              if (!isExecutive) setEditingOrder(order);
+            }}
+            onDeleteOrderRequest={(order) => {
+              if (!isExecutive) setOrderToDelete(order);
+            }}
+            onViewInvoice={(order) => {
+              if (!isExecutive) onViewInvoice(order);
+            }}
             onQuickConfirmOrder={handleQuickConfirmOrder}
-            onOpenLabelModal={setLabelOrder}
+            onOpenLabelModal={(order) => {
+              if (!isExecutive) setLabelOrder(order);
+            }}
             onOpenTrackingModal={setTrackingOrder}
             onCopyOrderAwb={handleCopyOrderAwb}
+            isExecutive={isExecutive}
+            isSuperAdmin={isSuperAdmin}
+            onRequestChangeOrDelete={setChangeRequestTarget}
           />
         )}
 
-        {activeTab === 'returns' && (
+        {safeActiveTab === 'returns' && (
           <AdminReturnsTab
             returnRequests={returnRequests}
             onAddReturnRequest={submitReturnRequest}
             onUpdateReturnRequest={updateReturnRequest}
             onDeleteReturnRequest={deleteReturnRequest}
             onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+            isExecutive={isExecutive}
+            isSuperAdmin={isSuperAdmin}
+            onRequestChangeOrDelete={setChangeRequestTarget}
           />
         )}
 
-        {activeTab === 'cod_report' && (
+        {safeActiveTab === 'cod_report' && (
           <AdminCodReport
             orders={orders}
-            onTogglePaymentStatus={updatePaymentStatus}
-            onGenerateLabel={setLabelOrder}
+            onTogglePaymentStatus={(id, status) => {
+              if (!isExecutive) updatePaymentStatus(id, status);
+            }}
+            onGenerateLabel={(order) => {
+              if (!isExecutive) setLabelOrder(order);
+            }}
             onTrackOrder={setTrackingOrder}
-            onViewInvoice={onViewInvoice}
-            onDeleteOrderRequest={setOrderToDelete}
+            onViewInvoice={(order) => {
+              if (!isExecutive) onViewInvoice(order);
+            }}
+            onDeleteOrderRequest={(order) => {
+              if (!isExecutive) setOrderToDelete(order);
+            }}
+            isExecutive={isExecutive}
+            isSuperAdmin={isSuperAdmin}
+            onRequestChangeOrDelete={setChangeRequestTarget}
           />
         )}
 
-        {activeTab === 'customers' && (
+        {safeActiveTab === 'customers' && (
           <AdminCustomersTab
             customerAccounts={customerAccounts}
             orders={orders}
@@ -422,6 +518,63 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onUpdateCustomer={updateCustomerDirectoryEntry}
             onDeleteCustomer={deleteCustomerDirectoryEntry}
             onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+            isExecutive={isExecutive}
+            isSuperAdmin={isSuperAdmin}
+            onRequestChangeOrDelete={setChangeRequestTarget}
+          />
+        )}
+
+        {safeActiveTab === 'team' && isSuperAdmin && !isExecutive && (
+          <AdminTeamTab
+            teamMembers={teamMembers}
+            onAddMember={addTeamMember}
+            onUpdateMember={updateTeamMember}
+            onDeleteMember={deleteTeamMember}
+            onReorderMember={reorderTeamMember}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+          />
+        )}
+
+        {safeActiveTab === 'blog' && isSuperAdmin && !isExecutive && (
+          <AdminBlogTab
+            blogs={blogs}
+            onAddBlog={addBlogPost}
+            onUpdateBlog={updateBlogPost}
+            onDeleteBlog={deleteBlogPost}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+          />
+        )}
+
+        {safeActiveTab === 'team_staff' && isSuperAdmin && !isExecutive && <AdminStaffTab />}
+
+        {safeActiveTab === 'approvals' && isSuperAdmin && !isExecutive && (
+          <AdminApprovalsTab
+            onApproveEditAction={(req) => {
+              if (req.itemType === 'product') {
+                setActiveTab('products');
+                const found = products.find((p) => p.id === req.itemId);
+                if (found) {
+                  setEditingPart(found);
+                  setShowAddModal(true);
+                }
+              } else if (req.itemType === 'order') {
+                setActiveTab('orders');
+                const found = orders.find((o) => o.id === req.itemId);
+                if (found) {
+                  setEditingOrder(found);
+                }
+              } else if (req.itemType === 'walkin_sale') {
+                setActiveTab('walkin_sales');
+              } else if (req.itemType === 'customer') {
+                setActiveTab('customers');
+              } else if (req.itemType === 'return') {
+                setActiveTab('returns');
+              } else if (req.itemType === 'team') {
+                setActiveTab('team');
+              } else if (req.itemType === 'blog') {
+                setActiveTab('blog');
+              }
+            }}
           />
         )}
 
@@ -446,7 +599,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           />
         )}
 
-        {activeTab === 'walkin_sales' && (
+        {safeActiveTab === 'walkin_sales' && (
           <AdminWalkInSalesTab
             walkInSales={walkInSales}
             orders={orders}
@@ -454,7 +607,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onAddSale={addWalkInSale}
             onUpdateSale={updateWalkInSale}
             onDeleteSale={deleteWalkInSale}
+            isExecutive={isExecutive}
+            isSuperAdmin={isSuperAdmin}
+            onRequestChangeOrDelete={setChangeRequestTarget}
             onPrintInvoice={(sale: WalkInSale) => {
+              if (isExecutive) return;
               const billingType =
                 sale.billingType ||
                 (sale.paymentMethod === 'COD'
@@ -545,7 +702,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           />
         )}
 
-        {activeTab === 'dashboard' && (
+        {safeActiveTab === 'dashboard' && isSuperAdmin && !isExecutive && (
           <AdminDashboardTab
             orders={orders}
             walkInSales={walkInSales}
@@ -571,7 +728,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           />
         )}
 
-        {activeTab === 'settings' && (
+        {safeActiveTab === 'settings' && isSuperAdmin && !isExecutive && (
           <AdminSettingsTab
             settings={settings}
             updateSettings={updateSettings}
@@ -594,8 +751,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
       {/* MODULAR ADMIN MODALS */}
       {showAddModal && (
         <AdminPartFormModal
-          key={editingPart ? editingPart.id : 'new-part'}
-          editingPart={editingPart}
+          key={!isExecutive && editingPart ? editingPart.id : 'new-part'}
+          editingPart={isExecutive ? null : editingPart}
+          isExecutive={isExecutive}
           categories={categories}
           products={products}
           addCategory={addCategory}
@@ -610,7 +768,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         />
       )}
 
-      {dispatchTargetOrder && shippingPrompt && (
+      {!isExecutive && dispatchTargetOrder && shippingPrompt && (
         <AdminDispatchModal
           key={dispatchTargetOrder.id}
           order={dispatchTargetOrder}
@@ -633,7 +791,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         />
       )}
 
-      {showCategoryManagerModal && (
+      {!isExecutive && showCategoryManagerModal && (
         <AdminCategoryManagerModal
           categories={categories}
           products={products}
@@ -644,7 +802,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         />
       )}
 
-      {showStorageInfoModal && (
+      {!isExecutive && showStorageInfoModal && (
         <AdminStorageInfoModal
           products={products}
           categories={categories}
@@ -653,7 +811,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         />
       )}
 
-      {editingOrder && (
+      {!isExecutive && editingOrder && (
         <AdminEditOrderModal
           key={editingOrder.id}
           order={editingOrder}
@@ -668,50 +826,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         />
       )}
 
-      <AdminConfirmDeleteModals
-        products={products}
-        partToDelete={partToDelete}
-        onCancelDeletePart={() => setPartToDelete(null)}
-        onConfirmDeletePart={() => {
-          if (!partToDelete) return;
-          const partName = partToDelete.name;
-          deleteProduct(partToDelete.id);
-          setSelectedProductIds((prev) => prev.filter((id) => id !== partToDelete.id));
-          setPartToDelete(null);
-          showToast(
-            `✓ पार्ट "${partName}" सफलतापूर्वक हटा दिया गया!`,
-            'Admin UI, Storefront और Firestore दोनों से स्थायी रूप से हटा दिया गया है।'
-          );
-        }}
-        showBulkDeleteConfirm={showBulkDeleteConfirm}
-        selectedProductIds={selectedProductIds}
-        onCancelBulkDelete={() => setShowBulkDeleteConfirm(false)}
-        onConfirmBulkDelete={() => {
-          if (selectedProductIds.length === 0) return;
-          const count = selectedProductIds.length;
-          bulkDeleteProducts(selectedProductIds);
-          setSelectedProductIds([]);
-          setShowBulkDeleteConfirm(false);
-          showToast(
-            `✓ ${count} स्पेयर पार्ट्स सफलतापूर्वक हटा दिए गए!`,
-            'कैटलॉग और Firestore दोनों से पूरी तरह अपडेट हो चुका है।'
-          );
-        }}
-        orderToDelete={orderToDelete}
-        onCancelDeleteOrder={() => setOrderToDelete(null)}
-        onConfirmDeleteOrder={() => {
-          if (!orderToDelete) return;
-          const deletedId = orderToDelete.id;
-          deleteOrder(deletedId);
-          setOrderToDelete(null);
-          showToast(
-            `✓ आर्डर #${deletedId} सफलतापूर्वक हटा दिया गया!`,
-            'Admin Panel और Firestore दोनों से स्थायी रूप से हटा दिया गया है।'
-          );
-        }}
-      />
+      {!isExecutive && (
+        <AdminConfirmDeleteModals
+          products={products}
+          partToDelete={partToDelete}
+          onCancelDeletePart={() => setPartToDelete(null)}
+          onConfirmDeletePart={() => {
+            if (!partToDelete) return;
+            const partName = partToDelete.name;
+            deleteProduct(partToDelete.id);
+            setSelectedProductIds((prev) => prev.filter((id) => id !== partToDelete.id));
+            setPartToDelete(null);
+            showToast(
+              `✓ पार्ट "${partName}" सफलतापूर्वक हटा दिया गया!`,
+              'Admin UI, Storefront और Firestore दोनों से स्थायी रूप से हटा दिया गया है।'
+            );
+          }}
+          showBulkDeleteConfirm={showBulkDeleteConfirm}
+          selectedProductIds={selectedProductIds}
+          onCancelBulkDelete={() => setShowBulkDeleteConfirm(false)}
+          onConfirmBulkDelete={() => {
+            if (selectedProductIds.length === 0) return;
+            const count = selectedProductIds.length;
+            bulkDeleteProducts(selectedProductIds);
+            setSelectedProductIds([]);
+            setShowBulkDeleteConfirm(false);
+            showToast(
+              `✓ ${count} स्पेयर पार्ट्स सफलतापूर्वक हटा दिए गए!`,
+              'कैटलॉग और Firestore दोनों से पूरी तरह अपडेट हो चुका है।'
+            );
+          }}
+          orderToDelete={orderToDelete}
+          onCancelDeleteOrder={() => setOrderToDelete(null)}
+          onConfirmDeleteOrder={() => {
+            if (!orderToDelete) return;
+            const deletedId = orderToDelete.id;
+            deleteOrder(deletedId);
+            setOrderToDelete(null);
+            showToast(
+              `✓ आर्डर #${deletedId} सफलतापूर्वक हटा दिया गया!`,
+              'Admin Panel और Firestore दोनों से स्थायी रूप से हटा दिया गया है।'
+            );
+          }}
+        />
+      )}
 
-      {quickPhotoPart && (
+      {!isExecutive && quickPhotoPart && (
         <AdminQuickPhotoModal
           key={quickPhotoPart.id}
           part={quickPhotoPart}
@@ -720,7 +880,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         />
       )}
 
-      {labelOrder && (
+      {!isExecutive && labelOrder && (
         <ShippingLabelModal
           order={labelOrder}
           settings={settings}
@@ -731,6 +891,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
       {trackingOrder && (
         <AdminTrackOrderModal order={trackingOrder} onClose={() => setTrackingOrder(null)} />
       )}
+
+      <AdminChangeRequestModal
+        target={changeRequestTarget}
+        onClose={() => setChangeRequestTarget(null)}
+      />
 
       {excelToast && (
         <AdminToast toast={excelToast} products={products} onDismiss={() => setExcelToast(null)} />

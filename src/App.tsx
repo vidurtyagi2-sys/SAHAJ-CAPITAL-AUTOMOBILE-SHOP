@@ -117,6 +117,7 @@ function StorefrontApp() {
     settings,
     currentUser,
     firebaseState,
+    staffSession,
   } = useStore();
 
   const [activePage, setActivePage] = useState<StorePageView>('home');
@@ -953,11 +954,12 @@ function StorefrontApp() {
     }
   };
 
-  const visitorPage = adminMode && firebaseState.isAdmin ? 'admin' : activePage;
+  const canAccessAdminPanel = Boolean(firebaseState.isAdmin || staffSession);
+  const visitorPage = adminMode && canAccessAdminPanel ? 'admin' : activePage;
 
   return (
     <LiveVisitorsProvider activePage={visitorPage} paused={isCheckoutMediaPaused}>
-      {adminMode && firebaseState.isAdmin ? (
+      {adminMode && canAccessAdminPanel ? (
         <>
           <AdminPanel
             onClose={() => setAdminMode(false)}

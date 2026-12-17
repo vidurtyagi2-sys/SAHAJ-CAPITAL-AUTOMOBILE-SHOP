@@ -12,6 +12,7 @@ import {
   EyeOff,
   CheckCircle2,
   RefreshCw,
+  Users,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './BrandLogo';
@@ -30,6 +31,8 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
 }) => {
   const {
     firebaseState,
+    staffSession,
+    loginStaffExecutive,
     signInFirebaseWithGoogle,
     signInFirebaseWithEmailPassword,
     sendFirebasePasswordReset,
@@ -38,29 +41,60 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     signOutFirebase,
   } = useStore();
 
+  const [loginMode, setLoginMode] = useState<'executive' | 'super_admin'>('executive');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showStaffPassword, setShowStaffPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen && firebaseState.isAdmin) {
+    if (isOpen && (firebaseState.isAdmin || Boolean(staffSession))) {
       onSuccess();
       onClose();
     }
-  }, [isOpen, firebaseState.isAdmin, onSuccess, onClose]);
+  }, [isOpen, firebaseState.isAdmin, staffSession, onSuccess, onClose]);
 
   useEffect(() => {
     if (isOpen) {
       setErrorMsg(null);
       setInfoMsg(null);
       setPassword('');
+      setStaffPassword('');
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const handleExecutiveSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    const cleanEmail = staffEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorMsg('Please enter your assigned staff email address.');
+      return;
+    }
+    if (!staffPassword) {
+      setErrorMsg('Please enter your password.');
+      return;
+    }
+
+    setLoading(true);
+    const res = await loginStaffExecutive(cleanEmail, staffPassword);
+    setLoading(false);
+    if (!res.success) {
+      setErrorMsg(res.error || 'Invalid executive credentials.');
+      return;
+    }
+    onSuccess();
+    onClose();
+  };
 
   const handleGoogleAdminSignIn = async () => {
     setLoading(true);
@@ -84,7 +118,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       return;
     }
     if (!password) {
-      setErrorMsg('Please enter your Firebase Admin password.');
+      setErrorMsg('Please enter your password.');
       return;
     }
 
@@ -93,14 +127,12 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setLoading(false);
 
     if (!res.success) {
-      setErrorMsg(res.error || 'Email/Password sign-in failed.');
+      setErrorMsg(res.error || 'Sign-in failed.');
       return;
     }
 
     if (res.needsEmailVerification) {
-      setInfoMsg(
-        'Signed in! Please verify your email link (or click "Sign in with Google") so Firestore security rules can authorize writes.'
-      );
+      setInfoMsg('Please verify your email link to complete Super Admin sign-in.');
     }
   };
 
@@ -109,7 +141,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setInfoMsg(null);
     const cleanEmail = email.trim();
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setErrorMsg('Enter your admin email address first to receive a password reset link.');
+      setErrorMsg('Enter your email address first to receive a password reset link.');
       return;
     }
     setLoading(true);
@@ -118,7 +150,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     if (!res.success) {
       setErrorMsg(res.error || 'Unable to send password reset email.');
     } else {
-      setInfoMsg(`Password reset email sent to ${cleanEmail}. Check your inbox/spam folder.`);
+      setInfoMsg(`Password reset email sent to ${cleanEmail}.`);
     }
   };
 
@@ -130,7 +162,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     if (!res.success) {
       setErrorMsg(res.error || 'Could not send verification email.');
     } else {
-      setInfoMsg(`Verification email sent to ${firebaseState.user?.email}. Click the link in your inbox, then click Refresh Access.`);
+      setInfoMsg(`Verification email sent to ${firebaseState.user?.email}.`);
     }
   };
 
@@ -143,9 +175,9 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       onSuccess();
       onClose();
     } else if (!res.emailVerified) {
-      setErrorMsg('Email is still unverified. Click the verification link in your inbox or sign in with Google.');
+      setErrorMsg('Email is still unverified.');
     } else {
-      setErrorMsg(`Signed-in account (${firebaseState.user?.email}) does not have admin access.`);
+      setErrorMsg('This account does not have Super Admin access.');
     }
   };
 
@@ -172,35 +204,124 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close admin sign-in dialog"
+          aria-label="Close portal sign-in dialog"
           className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
 
-        <div className="text-center mb-5">
+        <div className="text-center mb-4">
           <div className="flex justify-center mb-3">
             <div className="px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 shadow-xs inline-flex items-center justify-center">
               <BrandLogo size="lg" className="justify-center" />
             </div>
           </div>
-          <h3 className="text-lg font-black text-slate-900 mb-1">
-            Admin Sign In
-          </h3>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Sign in with your authorized Store Admin account.
+          <h3 className="text-lg font-black text-slate-900 mb-1">Portal Sign In</h3>
+          <p className="text-xs text-slate-500">
+            Select your access role to continue
           </p>
         </div>
 
-        {isUnverifiedOwner ? (
+        {/* Role Switcher */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200 mb-5">
+          <button
+            type="button"
+            onClick={() => {
+              setLoginMode('executive');
+              setErrorMsg(null);
+              setInfoMsg(null);
+            }}
+            className={`py-2 px-3 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              loginMode === 'executive'
+                ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Staff / Executive</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLoginMode('super_admin');
+              setErrorMsg(null);
+              setInfoMsg(null);
+            }}
+            className={`py-2 px-3 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              loginMode === 'super_admin'
+                ? 'bg-red-600 text-white shadow-xs'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Super Admin</span>
+          </button>
+        </div>
+
+        {loginMode === 'executive' ? (
+          <form onSubmit={handleExecutiveSignIn} className="space-y-3.5 text-left text-xs">
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Staff Email</label>
+              <div className="relative">
+                <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="email"
+                  value={staffEmail}
+                  onChange={(e) => setStaffEmail(e.target.value)}
+                  placeholder="Email"
+                  autoComplete="email"
+                  required
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Password</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type={showStaffPassword ? 'text' : 'password'}
+                  value={staffPassword}
+                  onChange={(e) => setStaffPassword(e.target.value)}
+                  placeholder="Password"
+                  autoComplete="current-password"
+                  required
+                  className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowStaffPassword(!showStaffPassword)}
+                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-700"
+                  aria-label={showStaffPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+              <span>Sign In as Executive</span>
+            </button>
+
+            <p className="text-[11px] text-slate-500 text-center">
+              Contact Super Admin to create an account or reset your password.
+            </p>
+          </form>
+        ) : isUnverifiedOwner ? (
           <div className="space-y-3 text-xs">
             <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 space-y-1.5">
               <p className="font-bold flex items-center gap-1.5 text-amber-800">
                 <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>Verify Email to Unlock Firestore Writes</span>
+                <span>Verify Email Required</span>
               </p>
               <p>
-                Signed in as <strong>{firebaseState.user?.email}</strong>, but Firebase requires a verified email before granting Admin Panel &amp; Firestore write access.
+                Signed in as <strong>{firebaseState.user?.email}</strong>. Please verify your email before opening Super Admin controls.
               </p>
             </div>
 
@@ -211,7 +332,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl shadow-md shadow-red-600/20 flex items-center justify-center gap-2 transition-colors"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-              <span>Instant Verify with Google Sign-In</span>
+              <span>Verify with Google Sign-In</span>
             </button>
 
             <div className="grid grid-cols-2 gap-2">
@@ -248,10 +369,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-left text-xs text-amber-900 space-y-1">
               <p className="font-bold flex items-center gap-1.5 text-amber-800">
                 <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>Admin Permission Required</span>
+                <span>Super Admin Permission Required</span>
               </p>
               <p>
-                Signed in as <strong className="break-all">{firebaseState.user?.email}</strong>, which does not have Store Admin access. Please sign in with an authorized admin account.
+                Signed in as <strong className="break-all">{firebaseState.user?.email}</strong>, which does not have Super Admin access.
               </p>
             </div>
 
@@ -262,17 +383,16 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl shadow-md shadow-red-600/20 flex items-center justify-center gap-2 transition-colors"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogOut className="w-4 h-4" />}
-              <span>Sign Out &amp; Switch to Admin Account</span>
+              <span>Sign Out &amp; Switch Account</span>
             </button>
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Option 1: Google Sign-In (Recommended / Instant Verified) */}
             <button
               type="button"
               disabled={loading}
               onClick={handleGoogleAdminSignIn}
-              className="w-full py-3 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl shadow-md shadow-red-600/20 flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl shadow-md shadow-red-600/20 flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
               <span>Sign in with Google</span>
@@ -286,7 +406,6 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               <div className="flex-grow border-t border-slate-200" />
             </div>
 
-            {/* Option 2: Firebase Email & Password Sign-In */}
             <form onSubmit={handleEmailAdminSignIn} className="space-y-3 text-left text-xs">
               <div>
                 <label className="block text-slate-700 font-bold mb-1">Email</label>
@@ -339,16 +458,12 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors"
+                className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                <span>Sign in with Email &amp; Password</span>
+                <span>Sign in as Super Admin</span>
               </button>
             </form>
-
-            <p className="text-[11px] text-slate-500 text-center">
-              Protected by Firebase Authentication &amp; Firestore Security Rules.
-            </p>
           </div>
         )}
 
@@ -359,7 +474,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           </p>
         )}
 
-        {(errorMsg || firebaseState.authError) && (
+        {(errorMsg || (loginMode === 'super_admin' && firebaseState.authError)) && (
           <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 mt-3 flex items-start gap-1.5 font-medium">
             <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
             <span>{errorMsg || firebaseState.authError}</span>
@@ -369,3 +484,4 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     </div>
   );
 };
+

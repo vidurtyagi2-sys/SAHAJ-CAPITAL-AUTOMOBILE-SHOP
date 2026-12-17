@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CustomerAccount, Order } from '../../types';
 import { lookupIndianPincode } from '../../utils/pincodeLookup';
+import { maskPhone, maskEmail, getExecutiveTableDlpProps } from '../../utils/rbac';
+import type { ChangeRequestTarget } from './AdminChangeRequestModal';
 import {
   Users,
   Search,
@@ -32,6 +34,8 @@ export interface CustomerDirectoryRow {
   pincode: string;
   bikeModel: string;
   notes?: string;
+  createdBy?: string;
+  createdAt?: string;
   ordersCount: number;
   orderIds: string[];
   totalSpent: number;
@@ -73,6 +77,8 @@ export function buildActiveCustomerDirectory(
       pincode: acc.pincode || '',
       bikeModel: acc.bikeModel || '',
       notes: acc.notes,
+      createdBy: acc.createdBy,
+      createdAt: acc.createdAt,
       ordersCount: 0,
       orderIds: [],
       totalSpent: 0,
@@ -166,6 +172,9 @@ interface AdminCustomersTabProps {
     deleteOrders?: boolean;
   }) => void;
   onNotify?: (message: string, subText?: string) => void;
+  isExecutive?: boolean;
+  isSuperAdmin?: boolean;
+  onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
 }
 
 interface CustomerFormState {
@@ -201,6 +210,9 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   onUpdateCustomer,
   onDeleteCustomer,
   onNotify,
+  isExecutive = false,
+  isSuperAdmin = false,
+  onRequestChangeOrDelete,
 }) => {
   const [search, setSearch] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -213,6 +225,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   const [deletingRow, setDeletingRow] = useState<CustomerDirectoryRow | null>(null);
   const [deleteWithOrders, setDeleteWithOrders] = useState(false);
   const saveFeedback = useSaveFeedback();
+  const dlpProps = getExecutiveTableDlpProps(isExecutive);
 
   const customers = useMemo(
     () => buildActiveCustomerDirectory(customerAccounts, orders),
@@ -280,6 +293,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   };
 
   const openEditModal = (row: CustomerDirectoryRow) => {
+    if (isExecutive) return;
     setEditingRow(row);
     setForm({
       name: row.name,
@@ -324,6 +338,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
     saveFeedback.runSave(() => {
       if (editingRow) {
+        if (isExecutive) return;
         const updatedAcc = onUpdateCustomer(
           editingRow.accountId || null,
           {
@@ -379,22 +394,29 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
           bikeModel: form.bikeModel.trim(),
           notes: form.notes.trim() || undefined,
         });
-        setEditingRow({
-          key: cleanEmail || cleanPhone || created.id,
-          accountId: created.id,
-          name: cleanName,
-          email: cleanEmail,
-          phone: cleanPhone,
-          address: form.address.trim(),
-          city: form.city.trim(),
-          state: form.state.trim(),
-          pincode: form.pincode.replace(/\D/g, '').slice(0, 6),
-          bikeModel: form.bikeModel.trim(),
-          notes: form.notes.trim() || undefined,
-          ordersCount: 0,
-          orderIds: [],
-          totalSpent: 0,
-        });
+        if (isExecutive) {
+          setForm(EMPTY_FORM);
+          window.setTimeout(() => {
+            closeFormModal();
+          }, 450);
+        } else {
+          setEditingRow({
+            key: cleanEmail || cleanPhone || created.id,
+            accountId: created.id,
+            name: cleanName,
+            email: cleanEmail,
+            phone: cleanPhone,
+            address: form.address.trim(),
+            city: form.city.trim(),
+            state: form.state.trim(),
+            pincode: form.pincode.replace(/\D/g, '').slice(0, 6),
+            bikeModel: form.bikeModel.trim(),
+            notes: form.notes.trim() || undefined,
+            ordersCount: 0,
+            orderIds: [],
+            totalSpent: 0,
+          });
+        }
         onNotify?.(
           `Saved successfully! Customer "${cleanName}" added`,
           'New customer saved to Customers Directory.'
@@ -404,12 +426,13 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   };
 
   const openDeleteModal = (row: CustomerDirectoryRow) => {
+    if (isExecutive) return;
     setDeletingRow(row);
     setDeleteWithOrders(false);
   };
 
   const handleConfirmDelete = () => {
-    if (!deletingRow) return;
+    if (isExecutive || !deletingRow) return;
     const name = deletingRow.name;
     const count = deletingRow.ordersCount;
     onDeleteCustomer({
@@ -441,7 +464,9 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
             <span>Customers Directory ({customers.length})</span>
           </h3>
           <p className="text-xs text-slate-400">
-            Add, edit, or delete customers across registered accounts and checkout buyers.
+            {isExecutive
+              ? 'View customer directory and add new customer records.'
+              : 'Add, edit, or delete customers across registered accounts and checkout buyers.'}
           </p>
         </div>
 
@@ -469,7 +494,12 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
       </div>
 
       <div className="bg-[#141822] border border-slate-800 rounded-xl overflow-hidden shadow-lg">
-        <div className="overflow-x-auto">
+        <div
+          className={`overflow-x-auto ${dlpProps.className}`}
+          onCopy={dlpProps.onCopy}
+          onCut={dlpProps.onCut}
+          onContextMenu={dlpProps.onContextMenu}
+        >
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800 uppercase tracking-wider font-semibold">
               <tr>
@@ -498,6 +528,11 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                           Last order: {new Date(c.lastOrderDate).toLocaleDateString('en-IN')}
                         </span>
                       )}
+                      {isSuperAdmin && c.createdBy && (
+                        <span className="text-[10px] text-slate-500 block">
+                          Created by: {c.createdBy}
+                        </span>
+                      )}
                       {c.notes && (
                         <span className="inline-flex items-center gap-1 text-[10px] text-amber-300/90 mt-0.5 max-w-[200px] truncate">
                           <StickyNote className="w-2.5 h-2.5 shrink-0" />
@@ -509,13 +544,13 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                       {c.phone && (
                         <span className="flex items-center gap-1.5 text-slate-200 font-mono">
                           <Phone className="w-3 h-3 text-red-400 shrink-0" />
-                          {c.phone}
+                          {isExecutive ? maskPhone(c.phone) : c.phone}
                         </span>
                       )}
                       {c.email && (
                         <span className="flex items-center gap-1.5 text-slate-400">
                           <Mail className="w-3 h-3 text-slate-500 shrink-0" />
-                          {c.email}
+                          {isExecutive ? maskEmail(c.email) : c.email}
                         </span>
                       )}
                       {!c.phone && !c.email && <span className="text-slate-500">—</span>}
@@ -559,24 +594,61 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(c)}
-                          title="Edit Customer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-amber-300 border border-slate-700 hover:border-amber-500/50 text-[11px] font-semibold transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openDeleteModal(c)}
-                          title="Delete Customer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 text-red-400 border border-slate-700 hover:border-red-500/50 text-[11px] font-semibold transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Delete</span>
-                        </button>
+                        {isExecutive ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onRequestChangeOrDelete?.({
+                                  itemType: 'customer',
+                                  actionType: 'edit',
+                                  itemId: c.accountId || c.key,
+                                  itemName: `${c.name}${c.phone ? ` (${maskPhone(c.phone)})` : ''}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-800 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Request Change</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onRequestChangeOrDelete?.({
+                                  itemType: 'customer',
+                                  actionType: 'delete',
+                                  itemId: c.accountId || c.key,
+                                  itemName: `${c.name}${c.phone ? ` (${maskPhone(c.phone)})` : ''}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Request Delete</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(c)}
+                              title="Edit Customer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-amber-300 border border-slate-700 hover:border-amber-500/50 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDeleteModal(c)}
+                              title="Delete Customer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 text-red-400 border border-slate-700 hover:border-red-500/50 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -805,8 +877,8 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
         </div>
       )}
 
-      {/* Delete Customer Confirmation Modal */}
-      {deletingRow && (
+      {/* Delete Customer Confirmation Modal (Super Admin only) */}
+      {!isExecutive && deletingRow && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div className="bg-[#141822] border border-red-500/40 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
             <div className="p-5 space-y-4">

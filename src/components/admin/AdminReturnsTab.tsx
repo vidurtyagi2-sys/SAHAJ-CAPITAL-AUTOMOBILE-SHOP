@@ -10,9 +10,12 @@ import {
   IndianRupee,
   XCircle,
   X,
+  Edit3,
 } from 'lucide-react';
 import { ReturnReason, ReturnRequest, ReturnRequestType, ReturnStatus } from '../../types';
 import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
+import { maskContact, maskPhone, maskEmail, getExecutiveTableDlpProps } from '../../utils/rbac';
+import type { ChangeRequestTarget } from './AdminChangeRequestModal';
 
 interface AdminReturnsTabProps {
   returnRequests: ReturnRequest[];
@@ -25,6 +28,9 @@ interface AdminReturnsTabProps {
   onUpdateReturnRequest: (id: string, updates: Partial<ReturnRequest>) => void;
   onDeleteReturnRequest: (id: string) => void;
   onNotify: (message: string, subText?: string) => void;
+  isExecutive?: boolean;
+  isSuperAdmin?: boolean;
+  onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
 }
 
 const REASON_LABELS: Record<ReturnReason, string> = {
@@ -62,6 +68,9 @@ interface ReturnRowCardProps {
   onSave: (id: string, updates: Partial<ReturnRequest>) => void;
   onDelete: (id: string) => void;
   onNotify: (message: string, subText?: string) => void;
+  isExecutive?: boolean;
+  isSuperAdmin?: boolean;
+  onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
 }
 
 const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
@@ -69,6 +78,9 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
   onSave,
   onDelete,
   onNotify,
+  isExecutive = false,
+  isSuperAdmin = false,
+  onRequestChangeOrDelete,
 }) => {
   const [status, setStatus] = useState<ReturnStatus>(req.status);
   const [refundAmount, setRefundAmount] = useState<string>(String(req.refundAmount || 0));
@@ -142,16 +154,25 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
           <p className="text-sm font-bold text-white">
             {req.customerName}{' '}
             <span className="text-xs font-normal text-slate-400">
-              · {req.contact}
-              {req.phone && req.phone !== req.contact ? ` · ${req.phone}` : ''}
-              {req.email && req.email !== req.contact ? ` · ${req.email}` : ''}
+              · {isExecutive ? maskContact(req.contact) : req.contact}
+              {req.phone && req.phone !== req.contact
+                ? ` · ${isExecutive ? maskPhone(req.phone) : req.phone}`
+                : ''}
+              {req.email && req.email !== req.contact
+                ? ` · ${isExecutive ? maskEmail(req.email) : req.email}`
+                : ''}
             </span>
           </p>
+          {isSuperAdmin && req.createdBy && (
+            <p className="text-[10px] text-slate-400">
+              Created by: <span className="text-slate-200 font-semibold">{req.createdBy}</span>
+            </p>
+          )}
           <p className="text-xs text-slate-300">
             <strong className="text-slate-400">Part:</strong> {req.itemDetails} ·{' '}
             <strong className="text-slate-400">Reason:</strong> {REASON_LABELS[req.reason]}
           </p>
-          {req.refundUpiOrBank && (
+          {!isExecutive && req.refundUpiOrBank && (
             <p className="text-xs text-emerald-300 font-mono">
               Refund UPI / Bank: {req.refundUpiOrBank}
             </p>
@@ -173,7 +194,7 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
               minute: '2-digit',
             })}
           </span>
-          {waHref && (
+          {!isExecutive && waHref && (
             <a
               href={waHref}
               target="_blank"
@@ -184,7 +205,40 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
               <span>WhatsApp</span>
             </a>
           )}
-          {confirmDelete ? (
+          {isExecutive ? (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  onRequestChangeOrDelete?.({
+                    itemType: 'return',
+                    actionType: 'edit',
+                    itemId: req.id,
+                    itemName: `Return ${req.id} (Order #${req.orderNumber})`,
+                  })
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-800 text-[11px] font-semibold cursor-pointer"
+              >
+                <Edit3 className="w-3 h-3" />
+                <span>Request Change</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onRequestChangeOrDelete?.({
+                    itemType: 'return',
+                    actionType: 'delete',
+                    itemId: req.id,
+                    itemName: `Return ${req.id} (Order #${req.orderNumber})`,
+                  })
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 text-[11px] font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Request Delete</span>
+              </button>
+            </>
+          ) : confirmDelete ? (
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -217,7 +271,8 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
         </div>
       </div>
 
-      {/* Inline Admin Workflow Controls (Direct Save Without Exiting) */}
+      {/* Inline Admin Workflow Controls (Super Admin only) */}
+      {!isExecutive && (
       <div className="pt-3 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
         <div className="lg:col-span-2 space-y-1">
           <label className="block text-[10.5px] font-bold uppercase text-slate-400">
@@ -299,6 +354,7 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
           />
         </div>
       </div>
+      )}
     </div>
   );
 };
@@ -309,10 +365,14 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
   onUpdateReturnRequest,
   onDeleteReturnRequest,
   onNotify,
+  isExecutive = false,
+  isSuperAdmin = false,
+  onRequestChangeOrDelete,
 }) => {
   const [filterStatus, setFilterStatus] = useState<'all' | ReturnStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const dlpProps = getExecutiveTableDlpProps(isExecutive);
 
   // Manual entry form state
   const [orderNumber, setOrderNumber] = useState('');
@@ -356,9 +416,10 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
       return;
     }
 
-    const safeAmount = Math.max(0, Number(refundAmount) || 0);
+    const safeAmount = isExecutive ? 0 : Math.max(0, Number(refundAmount) || 0);
     runManualSave(() => {
       if (createdId) {
+        if (isExecutive) return;
         onUpdateReturnRequest(createdId, {
           orderNumber: orderNumber.trim().replace(/^#/, ''),
           customerName: customerName.trim(),
@@ -383,12 +444,17 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
           reason,
           itemDetails: itemDetails.trim(),
           refundUpiOrBank: refundUpiOrBank.trim() || undefined,
-          status,
+          status: isExecutive ? 'review' : status,
           refundAmount: safeAmount,
-          adminNotes: adminNotes.trim() || undefined,
+          adminNotes: isExecutive ? undefined : adminNotes.trim() || undefined,
         });
-        setCreatedId(added.id);
-        onNotify(`Saved successfully! Return ${added.id} created`, `Order #${added.orderNumber} synced to Firestore.`);
+        if (isExecutive) {
+          resetManualForm();
+          setShowAddForm(false);
+        } else {
+          setCreatedId(added.id);
+        }
+        onNotify(`Saved successfully! Return ${added.id} created`, `Order #${added.orderNumber} synced.`);
       }
     });
   };
@@ -460,15 +526,17 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
           <p className="text-2xl font-black text-emerald-300 mt-1 tabular-nums">{refundedCount}</p>
         </div>
 
-        <div className="bg-[#141822] border border-slate-800 rounded-xl p-4">
-          <div className="flex items-center justify-between text-slate-400 text-xs font-semibold">
-            <span>Total Refunded</span>
-            <XCircle className="w-4 h-4 text-slate-400" />
+        {!isExecutive && (
+          <div className="bg-[#141822] border border-slate-800 rounded-xl p-4">
+            <div className="flex items-center justify-between text-slate-400 text-xs font-semibold">
+              <span>Total Refunded</span>
+              <XCircle className="w-4 h-4 text-slate-400" />
+            </div>
+            <p className="text-2xl font-black text-white mt-1 tabular-nums">
+              ₹{totalRefundedAmount.toLocaleString('en-IN')}
+            </p>
           </div>
-          <p className="text-2xl font-black text-white mt-1 tabular-nums">
-            ₹{totalRefundedAmount.toLocaleString('en-IN')}
-          </p>
-        </div>
+        )}
       </div>
 
       {/* Manual Return Entry Form (Stay-open Direct Save) */}
@@ -551,33 +619,39 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
               placeholder="Refund UPI ID / Bank"
               className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
             />
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value as ReturnStatus)}
-              className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-red-500"
-            >
-              <option value="review">1. Review</option>
-              <option value="approved">2. Approved</option>
-              <option value="refunded">3. Refunded</option>
-              <option value="rejected">Rejected / Closed</option>
-            </select>
-            <input
-              type="number"
-              min={0}
-              value={refundAmount}
-              onChange={(e) => setRefundAmount(e.target.value)}
-              placeholder="Refund Amount (₹)"
-              className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
-            />
+            {!isExecutive && (
+              <>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as ReturnStatus)}
+                  className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-red-500"
+                >
+                  <option value="review">1. Review</option>
+                  <option value="approved">2. Approved</option>
+                  <option value="refunded">3. Refunded</option>
+                  <option value="rejected">Rejected / Closed</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  value={refundAmount}
+                  onChange={(e) => setRefundAmount(e.target.value)}
+                  placeholder="Refund Amount (₹)"
+                  className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
+                />
+              </>
+            )}
           </div>
 
-          <input
-            type="text"
-            value={adminNotes}
-            onChange={(e) => setAdminNotes(e.target.value)}
-            placeholder="Admin Notes"
-            className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
-          />
+          {!isExecutive && (
+            <input
+              type="text"
+              value={adminNotes}
+              onChange={(e) => setAdminNotes(e.target.value)}
+              placeholder="Admin Notes"
+              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
+            />
+          )}
 
           <div className="flex justify-end gap-2">
             <AdminSaveButton
@@ -642,7 +716,12 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div
+          className={`space-y-3 ${dlpProps.className}`}
+          onCopy={dlpProps.onCopy}
+          onCut={dlpProps.onCut}
+          onContextMenu={dlpProps.onContextMenu}
+        >
           {filtered.map((req) => (
             <ReturnRowCard
               key={req.id}
@@ -650,6 +729,9 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
               onSave={onUpdateReturnRequest}
               onDelete={onDeleteReturnRequest}
               onNotify={onNotify}
+              isExecutive={isExecutive}
+              isSuperAdmin={isSuperAdmin}
+              onRequestChangeOrDelete={onRequestChangeOrDelete}
             />
           ))}
         </div>

@@ -255,6 +255,9 @@ export const Footer: React.FC<FooterProps> = ({
                   loading="lazy"
                   decoding="async"
                   draggable={false}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
                   className="w-4 h-4 object-contain shrink-0"
                 />
                 <span>WhatsApp: {supportPhone}</span>

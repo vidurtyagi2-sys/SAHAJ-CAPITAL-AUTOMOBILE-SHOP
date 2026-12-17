@@ -17,15 +17,17 @@ export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'vidurtyagi2@gmail.com';
 export const AUTHORIZED_ADMIN_EMAILS = [
-  'vidurtyagi3@gmail.com',
   'vidurtyagi2@gmail.com',
-  'sahajcapitalautomobile@gmail.com',
 ] as const;
 
 export function isAuthorizedAdminEmail(email?: string | null): boolean {
   if (typeof email !== 'string') return false;
   const normalized = email.trim().toLowerCase();
   return (AUTHORIZED_ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  return isAuthorizedAdminEmail(email);
 }
 
 const app = initializeApp(firebaseConfig);
@@ -161,6 +163,13 @@ export function sanitizeProductForFirestore(
     reviewCount: Math.max(0, Math.min(1000000, Math.floor(Number(part.reviewCount) || 1))),
     updatedAt: serverTimestamp(),
   };
+
+  if (part.createdBy) {
+    base.createdBy = clampStr(part.createdBy, 150);
+  }
+  if (part.createdByEmail) {
+    base.createdByEmail = clampStr(part.createdByEmail, 120).toLowerCase();
+  }
 
   if (mode === 'create') {
     base.createdAt = serverTimestamp();
@@ -329,6 +338,13 @@ export function sanitizeOrderForFirestore(
 
   if (cleanRzpPid && (paymentStatus === 'paid' || paymentStatus === 'Paid' || paymentStatus === 'Partial Paid')) {
     payload.paidAt = serverTimestamp();
+  }
+
+  if (order.createdBy) {
+    payload.createdBy = clampStr(order.createdBy, 150);
+  }
+  if (order.createdByEmail) {
+    payload.createdByEmail = clampStr(order.createdByEmail, 120).toLowerCase();
   }
 
   if (mode === 'create') {
@@ -678,6 +694,13 @@ export function sanitizeWalkInSaleForFirestore(
     payload.deductedStock = sale.deductedStock;
   }
 
+  if (sale.createdBy) {
+    payload.createdBy = clampStr(sale.createdBy, 150);
+  }
+  if (sale.createdByEmail) {
+    payload.createdByEmail = clampStr(sale.createdByEmail, 120).toLowerCase();
+  }
+
   if (mode === 'create') {
     payload.createdAt = serverTimestamp();
   } else if (existingCreatedAt) {
@@ -721,6 +744,13 @@ export function sanitizeCustomerProfileForFirestore(
   }
   if (typeof account.deleted === 'boolean') {
     payload.deleted = account.deleted;
+  }
+
+  if (account.createdBy) {
+    payload.createdBy = clampStr(account.createdBy, 150);
+  }
+  if (account.createdByEmail) {
+    payload.createdByEmail = clampStr(account.createdByEmail, 120).toLowerCase();
   }
 
   if (mode === 'create') {
@@ -786,6 +816,13 @@ export function sanitizeReturnRequestForFirestore(
   }
   if (req.adminNotes && req.adminNotes.trim()) {
     payload.adminNotes = clampStr(req.adminNotes, 500);
+  }
+
+  if (req.createdBy) {
+    payload.createdBy = clampStr(req.createdBy, 150);
+  }
+  if (req.createdByEmail) {
+    payload.createdByEmail = clampStr(req.createdByEmail, 120).toLowerCase();
   }
 
   if (mode === 'create') {

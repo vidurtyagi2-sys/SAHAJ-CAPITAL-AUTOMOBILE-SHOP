@@ -4,6 +4,8 @@ import {
   exportCombinedSalesToExcel,
   exportWalkInSalesToExcel,
 } from '../../utils/excelExport';
+import { maskPhone, getExecutiveTableDlpProps } from '../../utils/rbac';
+import type { ChangeRequestTarget } from './AdminChangeRequestModal';
 import { AdminWalkInSaleModal } from './AdminWalkInSaleModal';
 import {
   Store,
@@ -32,6 +34,9 @@ interface AdminWalkInSalesTabProps {
   onDeleteSale: (id: string) => void;
   onPrintInvoice: (sale: WalkInSale) => void;
   onNotify: (msg: string, sub?: string) => void;
+  isExecutive?: boolean;
+  isSuperAdmin?: boolean;
+  onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
 }
 
 function getWalkInCollectedAmount(sale: WalkInSale): number {
@@ -57,6 +62,9 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
   onDeleteSale,
   onPrintInvoice,
   onNotify,
+  isExecutive = false,
+  isSuperAdmin = false,
+  onRequestChangeOrDelete,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<
@@ -66,6 +74,7 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSale, setEditingSale] = useState<WalkInSale | null>(null);
   const [saleToDelete, setSaleToDelete] = useState<WalkInSale | null>(null);
+  const dlpProps = getExecutiveTableDlpProps(isExecutive);
 
   // Sales KPIs comparing Website vs Walk-In Shop vs Combined Grand Total
   const websitePaidRevenue = useMemo(
@@ -161,6 +170,7 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
       : null;
 
     if (editingSaleId && existingRecord) {
+      if (isExecutive) return existingRecord;
       onUpdateSale(editingSaleId, payload);
       savedRecord = {
         ...existingRecord,
@@ -183,7 +193,7 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
       );
     }
 
-    if (printAfterSave) {
+    if (printAfterSave && !isExecutive) {
       setModalOpen(false);
       setEditingSale(null);
       onPrintInvoice(savedRecord);
@@ -193,6 +203,7 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
   };
 
   const handleDownloadWalkInSheet = () => {
+    if (isExecutive) return;
     const ok = exportWalkInSalesToExcel(walkInSales);
     if (ok) {
       onNotify(
@@ -208,6 +219,7 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
   };
 
   const handleDownloadCombinedSheet = () => {
+    if (isExecutive) return;
     const ok = exportCombinedSalesToExcel(orders, walkInSales);
     if (ok) {
       onNotify(
@@ -223,6 +235,7 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
   };
 
   const handleToggleQuickStatus = (sale: WalkInSale) => {
+    if (isExecutive) return;
     const nextStatus: 'Paid' | 'Pending' =
       sale.paymentStatus === 'Paid' ? 'Pending' : 'Paid';
     onUpdateSale(sale.id, {
@@ -238,7 +251,8 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Combined Sales Comparison Strip */}
+      {/* Combined Sales Comparison Strip (Super Admin only) */}
+      {!isExecutive && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-5 bg-gradient-to-br from-amber-500/15 via-[#141822] to-[#141822] border border-amber-500/40 rounded-xl">
           <div className="flex items-center justify-between">
@@ -304,11 +318,12 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
           <p className="text-2xl font-extrabold text-white mt-1.5 tabular-nums">
             ₹{todayWalkInTotal.toLocaleString('en-IN')}
           </p>
-          <span className="text-[11px] text-slate-400 mt-2 block">
-            Full GST / Non-GST invoice records synced to cloud
-          </span>
+            <span className="text-[11px] text-slate-400 mt-2 block">
+              Full GST / Non-GST invoice records synced to cloud
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Walk-In Register Card */}
       <div className="bg-[#141822] border border-slate-800 rounded-xl overflow-hidden shadow-lg p-4 sm:p-6 space-y-5">
@@ -319,7 +334,9 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
               <span>Walk-In / Physical Shop Sales &amp; GST Invoices (दुकान बिक्री व बिलिंग)</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Address, Qty, COD / Prepaid / Partial COD और GST % (0% से 28%) सब कुछ एडिट करें, टैक्स इनवॉइस प्रिंट करें और Excel शीट डाउनलोड करें।
+              {isExecutive
+                ? 'Add new walk-in counter invoices and view entries. Use Request Change or Request Delete for any modification.'
+                : 'Address, Qty, COD / Prepaid / Partial COD और GST % (0% से 28%) सब कुछ एडिट करें, टैक्स इनवॉइस प्रिंट करें और Excel शीट डाउनलोड करें।'}
             </p>
           </div>
 
@@ -336,25 +353,29 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
               <span>+ Add Walk-In Sale</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadWalkInSheet}
-              disabled={walkInSales.length === 0}
-              className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition-colors"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Download Walk-In Sheet (.xlsx)</span>
-            </button>
+            {!isExecutive && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadWalkInSheet}
+                  disabled={walkInSales.length === 0}
+                  className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition-colors"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Download Walk-In Sheet (.xlsx)</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadCombinedSheet}
-              disabled={walkInSales.length === 0 && orders.length === 0}
-              className="px-3.5 py-2.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition-colors"
-            >
-              <Download className="w-4 h-4" />
-              <span>Download Combined Sheet (Website + Shop)</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadCombinedSheet}
+                  disabled={walkInSales.length === 0 && orders.length === 0}
+                  className="px-3.5 py-2.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Combined Sheet (Website + Shop)</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -427,7 +448,12 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div
+            className={`overflow-x-auto ${dlpProps.className}`}
+            onCopy={dlpProps.onCopy}
+            onCut={dlpProps.onCut}
+            onContextMenu={dlpProps.onContextMenu}
+          >
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800 uppercase tracking-wider font-semibold">
                 <tr>
@@ -472,12 +498,21 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
                             minute: '2-digit',
                           })}
                         </span>
+                        {isSuperAdmin && sale.createdBy && (
+                          <span className="block text-[10px] text-slate-500 mt-0.5">
+                            By: {sale.createdBy}
+                          </span>
+                        )}
                       </td>
 
                       <td className="py-3 px-3 max-w-xs">
                         <span className="font-bold text-white block">{sale.customerName}</span>
                         <span className="text-[11px] text-slate-400 block">
-                          {sale.phone || 'Counter Customer'}
+                          {sale.phone
+                            ? isExecutive
+                              ? maskPhone(sale.phone)
+                              : sale.phone
+                            : 'Counter Customer'}
                           {sale.bikeModel ? ` · ${sale.bikeModel}` : ''}
                         </span>
                         {(sale.address || sale.city) && (
@@ -531,60 +566,114 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
                           <span className="text-[11px] font-bold text-slate-200 block">
                             {billingLabel} · {sale.paymentMethod}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleQuickStatus(sale)}
-                            title="Click to toggle Paid / Pending"
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
-                              sale.paymentStatus === 'Paid'
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
-                                : 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
-                            }`}
-                          >
-                            {sale.paymentStatus === 'Paid' ? (
-                              <CheckCircle2 className="w-3 h-3" />
-                            ) : (
-                              <Clock className="w-3 h-3" />
-                            )}
-                            <span>{sale.paymentStatus}</span>
-                          </button>
+                          {isExecutive ? (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                sale.paymentStatus === 'Paid'
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              {sale.paymentStatus === 'Paid' ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <Clock className="w-3 h-3" />
+                              )}
+                              <span>{sale.paymentStatus}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleQuickStatus(sale)}
+                              title="Click to toggle Paid / Pending"
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                                sale.paymentStatus === 'Paid'
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
+                              }`}
+                            >
+                              {sale.paymentStatus === 'Paid' ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <Clock className="w-3 h-3" />
+                              )}
+                              <span>{sale.paymentStatus}</span>
+                            </button>
+                          )}
                         </div>
                       </td>
 
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onPrintInvoice(sale)}
-                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 inline-flex items-center gap-1 font-semibold text-[11px]"
-                            title="Print Tax Invoice / Cash Memo"
-                          >
-                            <Printer className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Invoice</span>
-                          </button>
+                          {isExecutive ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestChangeOrDelete?.({
+                                    itemType: 'walkin_sale',
+                                    actionType: 'edit',
+                                    itemId: sale.id,
+                                    itemName: `Walk-In ${sale.invoiceNumber || sale.id} (${sale.customerName})`,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 inline-flex items-center gap-1 font-semibold text-[11px] cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Request Change</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onRequestChangeOrDelete?.({
+                                    itemType: 'walkin_sale',
+                                    actionType: 'delete',
+                                    itemId: sale.id,
+                                    itemName: `Walk-In ${sale.invoiceNumber || sale.id} (${sale.customerName})`,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800 inline-flex items-center gap-1 font-bold text-[11px] cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Request Delete</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onPrintInvoice(sale)}
+                                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 inline-flex items-center gap-1 font-semibold text-[11px]"
+                                title="Print Tax Invoice / Cash Memo"
+                              >
+                                <Printer className="w-3.5 h-3.5 text-amber-400" />
+                                <span>Invoice</span>
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingSale(sale);
-                              setModalOpen(true);
-                            }}
-                            className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 inline-flex items-center gap-1 font-semibold text-[11px]"
-                            title="Edit Full Walk-In Invoice Details"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            <span>Edit</span>
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSale(sale);
+                                  setModalOpen(true);
+                                }}
+                                className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 inline-flex items-center gap-1 font-semibold text-[11px]"
+                                title="Edit Full Walk-In Invoice Details"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => setSaleToDelete(sale)}
-                            className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800 inline-flex items-center gap-1 font-bold text-[11px]"
-                            title="Delete Walk-In Sale"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete</span>
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => setSaleToDelete(sale)}
+                                className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800 inline-flex items-center gap-1 font-bold text-[11px]"
+                                title="Delete Walk-In Sale"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Delete</span>
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -599,8 +688,9 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
       {/* Invoice-Aligned Add / Edit Modal */}
       {modalOpen && (
         <AdminWalkInSaleModal
-          key={editingSale ? editingSale.id : 'new-walkin-invoice'}
-          editingSale={editingSale}
+          key={!isExecutive && editingSale ? editingSale.id : 'new-walkin-invoice'}
+          editingSale={isExecutive ? null : editingSale}
+          isExecutive={isExecutive}
           products={products}
           onSave={handleSaveSale}
           onClose={() => {
@@ -610,8 +700,8 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
         />
       )}
 
-      {/* Delete Confirmation Modal */}
-      {saleToDelete && (
+      {/* Delete Confirmation Modal (Super Admin only) */}
+      {!isExecutive && saleToDelete && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#141822] border border-rose-500/40 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">

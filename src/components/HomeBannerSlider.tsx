@@ -178,6 +178,9 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
                       decoding="async"
                       draggable={false}
                       fetchPriority={isActive ? 'high' : 'low'}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
                       className="w-full h-full object-cover object-center select-none"
                     />
                   )}

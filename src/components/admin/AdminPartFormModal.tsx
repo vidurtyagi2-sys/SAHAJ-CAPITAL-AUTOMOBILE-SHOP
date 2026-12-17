@@ -47,6 +47,7 @@ interface AdminPartFormModalProps {
   onSave: (payload: PartFormPayload, editingPartId: string | null) => SparePart | void;
   onValidationError: (message: string, subText: string) => void;
   onClose: () => void;
+  isExecutive?: boolean;
 }
 
 const buildInitialFormState = (part: SparePart | null): PartFormPayload => {
@@ -122,9 +123,15 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
   onSave,
   onValidationError,
   onClose,
+  isExecutive = false,
 }) => {
-  const [newPart, setNewPart] = useState<PartFormPayload>(() => buildInitialFormState(editingPart));
-  const [activePartId, setActivePartId] = useState<string | null>(editingPart ? editingPart.id : null);
+  const effectiveEditingPart = isExecutive ? null : editingPart;
+  const [newPart, setNewPart] = useState<PartFormPayload>(() =>
+    buildInitialFormState(effectiveEditingPart)
+  );
+  const [activePartId, setActivePartId] = useState<string | null>(
+    effectiveEditingPart ? effectiveEditingPart.id : null
+  );
   const [isPhotoUploading, setIsPhotoUploading] = useState(false);
   const saveFeedback = useSaveFeedback();
 
@@ -197,7 +204,13 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
     };
 
     saveFeedback.runSave(() => {
-      const saved = onSave(payload, activePartId);
+      const saved = onSave(payload, isExecutive ? null : activePartId);
+      if (isExecutive) {
+        setTimeout(() => {
+          onClose();
+        }, 450);
+        return;
+      }
       if (saved && saved.id && !activePartId) {
         setActivePartId(saved.id);
       }
@@ -211,7 +224,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Package className="w-5 h-5 text-amber-500" />
             <span>
-              {editingPart ? 'Edit Motorcycle Spare Part' : 'Add New Spare Part'}
+              {effectiveEditingPart ? 'Edit Motorcycle Spare Part' : 'Add New Spare Part'}
             </span>
           </h2>
           <button
@@ -262,6 +275,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
               addCategory={addCategory}
               editCategory={editCategory}
               deleteCategory={deleteCategory}
+              isExecutive={isExecutive}
             />
 
             <div>
@@ -283,8 +297,9 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
               <label className="block text-slate-300 font-semibold mb-1">Selling Price (₹) *</label>
               <input
                 type="number"
+                min={0}
                 value={newPart.price}
-                onChange={(e) => setNewPart({ ...newPart, price: Number(e.target.value) })}
+                onChange={(e) => setNewPart({ ...newPart, price: Math.max(0, Number(e.target.value)) })}
                 required
                 className="w-full bg-slate-900 border border-slate-700 text-amber-400 font-bold rounded-lg px-3 py-2 focus:outline-none focus:border-amber-500"
               />
@@ -293,8 +308,9 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
               <label className="block text-slate-300 font-semibold mb-1">MRP (₹)</label>
               <input
                 type="number"
+                min={0}
                 value={newPart.mrp}
-                onChange={(e) => setNewPart({ ...newPart, mrp: Number(e.target.value) })}
+                onChange={(e) => setNewPart({ ...newPart, mrp: Math.max(0, Number(e.target.value)) })}
                 className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -302,8 +318,9 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
               <label className="block text-slate-300 font-semibold mb-1">Stock Quantity *</label>
               <input
                 type="number"
+                min={0}
                 value={newPart.stock}
-                onChange={(e) => setNewPart({ ...newPart, stock: Number(e.target.value) })}
+                onChange={(e) => setNewPart({ ...newPart, stock: Math.max(0, Number(e.target.value)) })}
                 required
                 className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 focus:outline-none focus:border-amber-500"
               />
@@ -389,7 +406,9 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
                 </span>
               ) : (
                 <span className="text-slate-400">
-                  Changes sync directly to Store &amp; Firestore without closing this form.
+                  {isExecutive
+                    ? 'New entries are logged under your staff account upon submission.'
+                    : 'Changes save directly to your store catalog.'}
                 </span>
               )}
             </div>

@@ -320,7 +320,7 @@ export async function createFshipForwardOrder(
         success: false,
         staticHostFallback: true,
         error:
-          'Backend proxy /api/fship/create-order is not reachable on this host. Use Manual Waybill Entry as fallback.',
+          'Courier service could not be reached right now. Please use Manual Waybill Entry or retry shortly.',
       };
     }
 
@@ -336,7 +336,7 @@ export async function createFshipForwardOrder(
     return {
       success: false,
       staticHostFallback: true,
-      error: 'Could not reach /api/fship/create-order. Use Manual Waybill Entry as fallback.',
+      error: 'Unable to connect to courier dispatch service. Please retry or use Manual Waybill Entry.',
     };
   }
 }

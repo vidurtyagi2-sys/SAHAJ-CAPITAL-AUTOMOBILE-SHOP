@@ -17,7 +17,9 @@ import {
   getStrictWebpProductImages,
 } from '../../utils/imageUrl';
 import { getEffectiveCompatibleBikes } from '../../utils/bikeCompatibility';
+import { getExecutiveTableDlpProps } from '../../utils/rbac';
 import { AdminSaveButton, SaveVisualState } from './AdminSaveButton';
+import type { ChangeRequestTarget } from './AdminChangeRequestModal';
 import {
   Search,
   FileSpreadsheet,
@@ -97,6 +99,9 @@ interface AdminProductsTabProps {
     homePriorityCategories: string[]
   ) => Promise<boolean>;
   onNotify?: (message: string, subText?: string) => void;
+  isExecutive?: boolean;
+  isSuperAdmin?: boolean;
+  onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
 }
 
 export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
@@ -126,8 +131,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   homePriorityCategories = [],
   onSaveCategoryDisplayOrder,
   onNotify,
+  isExecutive = false,
+  isSuperAdmin = false,
+  onRequestChangeOrDelete,
 }) => {
   const [activeSubView, setActiveSubView] = useState<'products' | 'category-priority' | 'image-audit'>('products');
+  const effectiveSubView = isExecutive ? 'products' : activeSubView;
+  const dlpProps = getExecutiveTableDlpProps(isExecutive);
   const [auditFilter, setAuditFilter] = useState<
     'flagged' | 'critical-base64' | 'non-webp' | 'missing-broken' | 'all'
   >('flagged');
@@ -1212,114 +1222,118 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-          <button
-            type="button"
-            onClick={() => {
-              const listToExport =
-                adminCategory === 'All'
-                  ? products
-                  : products.filter(
-                      (p) => p.category.trim().toLowerCase() === adminCategory.trim().toLowerCase()
-                    );
-              const titleSuffix =
-                adminCategory === 'All'
-                  ? 'All_Parts'
-                  : adminCategory.replace(/[^a-zA-Z0-9]/g, '_');
-              exportPartsToExcel(listToExport, {
-                fileName: `Sahaj_Capital_Automobile_${titleSuffix}_${new Date().toISOString().slice(0, 10)}.xlsx`,
-                sheetName: adminCategory === 'All' ? 'Spare Parts' : adminCategory,
-              });
-            }}
-            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all active:scale-95 whitespace-nowrap"
-            title="पार्ट्स की Excel Sheet (.xlsx) डाउनलोड करें"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
-            <span>
-              Excel Sheet ({adminCategory === 'All' ? products.length : filteredProducts.length})
-            </span>
-          </button>
+          {!isExecutive && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const listToExport =
+                    adminCategory === 'All'
+                      ? products
+                      : products.filter(
+                          (p) => p.category.trim().toLowerCase() === adminCategory.trim().toLowerCase()
+                        );
+                  const titleSuffix =
+                    adminCategory === 'All'
+                      ? 'All_Parts'
+                      : adminCategory.replace(/[^a-zA-Z0-9]/g, '_');
+                  exportPartsToExcel(listToExport, {
+                    fileName: `Sahaj_Capital_Automobile_${titleSuffix}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+                    sheetName: adminCategory === 'All' ? 'Spare Parts' : adminCategory,
+                  });
+                }}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all active:scale-95 whitespace-nowrap"
+                title="पार्ट्स की Excel Sheet (.xlsx) डाउनलोड करें"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
+                <span>
+                  Excel Sheet ({adminCategory === 'All' ? products.length : filteredProducts.length})
+                </span>
+              </button>
 
-          <button
-            type="button"
-            onClick={onOpenStorageInfo}
-            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-sky-500 text-sky-400 hover:text-sky-300 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-            title="डेटा कहाँ सेव होता है? (Storage Info)"
-          >
-            <Database className="w-3.5 h-3.5 text-sky-400" />
-            <span className="hidden md:inline">Storage Info</span>
-            <span className="md:hidden">Storage</span>
-          </button>
+              <button
+                type="button"
+                onClick={onOpenStorageInfo}
+                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-sky-500 text-sky-400 hover:text-sky-300 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                title="डेटा कहाँ सेव होता है? (Storage Info)"
+              >
+                <Database className="w-3.5 h-3.5 text-sky-400" />
+                <span className="hidden md:inline">Storage Info</span>
+                <span className="md:hidden">Storage</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={onOpenCategoryManager}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-500 text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-            title="कैटेगरी जोड़ें या नाम बदलें (Manage Categories)"
-          >
-            <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
-            <span>Categories ({categories.length})</span>
-          </button>
+              <button
+                type="button"
+                onClick={onOpenCategoryManager}
+                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-500 text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                title="कैटेगरी जोड़ें या नाम बदलें (Manage Categories)"
+              >
+                <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
+                <span>Categories ({categories.length})</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleDownloadProductsBackup}
-            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-500 text-cyan-300 hover:text-cyan-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-            title="Download full products catalog as formatted JSON backup"
-          >
-            <Download className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Download Products Backup (JSON)</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleDownloadProductsBackup}
+                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-500 text-cyan-300 hover:text-cyan-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Download full products catalog as formatted JSON backup"
+              >
+                <Download className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Download Products Backup (JSON)</span>
+              </button>
 
-          <input
-            ref={restoreFileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleRestoreFileSelected}
-            className="hidden"
-          />
-          <button
-            type="button"
-            disabled={restoringBackup}
-            onClick={() => restoreFileInputRef.current?.click()}
-            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed border border-slate-700 hover:border-emerald-500 text-emerald-300 hover:text-emerald-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-            title="Restore and merge products from a JSON backup file into Firestore"
-          >
-            {restoringBackup ? (
-              <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
-            ) : (
-              <Upload className="w-3.5 h-3.5 text-emerald-400" />
-            )}
-            <span>
-              {restoringBackup && restoreProgress
-                ? `Restoring ${restoreProgress.done}/${restoreProgress.total}...`
-                : 'Restore Products (JSON)'}
-            </span>
-          </button>
+              <input
+                ref={restoreFileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleRestoreFileSelected}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={restoringBackup}
+                onClick={() => restoreFileInputRef.current?.click()}
+                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed border border-slate-700 hover:border-emerald-500 text-emerald-300 hover:text-emerald-200 font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                title="Restore and merge products from a JSON backup file into Firestore"
+              >
+                {restoringBackup ? (
+                  <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>
+                  {restoringBackup && restoreProgress
+                    ? `Restoring ${restoreProgress.done}/${restoreProgress.total}...`
+                    : 'Restore Products (JSON)'}
+                </span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleRunImageScanner}
-            className={`px-3 py-2 border font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-              activeSubView === 'image-audit'
-                ? 'bg-rose-600 border-rose-500 text-white shadow-md shadow-rose-600/20'
-                : 'bg-slate-900 hover:bg-slate-800 border-rose-500/45 hover:border-rose-400 text-rose-300 hover:text-rose-200'
-            }`}
-            title="Scan all Firestore products for heavy Base64, non-WebP URLs, or missing/broken photos"
-          >
-            <ScanSearch className="w-3.5 h-3.5" />
-            <span>Scan Heavy / Non-WebP Images</span>
-            <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums ${
-                activeSubView === 'image-audit'
-                  ? 'bg-white/20 text-white'
-                  : auditSummary.flagged > 0
-                    ? 'bg-rose-500/20 text-rose-300'
-                    : 'bg-emerald-500/20 text-emerald-300'
-              }`}
-            >
-              {auditSummary.flagged}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={handleRunImageScanner}
+                className={`px-3 py-2 border font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  effectiveSubView === 'image-audit'
+                    ? 'bg-rose-600 border-rose-500 text-white shadow-md shadow-rose-600/20'
+                    : 'bg-slate-900 hover:bg-slate-800 border-rose-500/45 hover:border-rose-400 text-rose-300 hover:text-rose-200'
+                }`}
+                title="Scan all Firestore products for heavy Base64, non-WebP URLs, or missing/broken photos"
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+                <span>Scan Heavy / Non-WebP Images</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums ${
+                    effectiveSubView === 'image-audit'
+                      ? 'bg-white/20 text-white'
+                      : auditSummary.flagged > 0
+                        ? 'bg-rose-500/20 text-rose-300'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                  }`}
+                >
+                  {auditSummary.flagged}
+                </span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1377,14 +1391,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         </div>
       )}
 
-      {/* Products Sub-Navigation: Spare Parts List vs Category Display Order / Home Page Priority */}
+      {/* Products Sub-Navigation: Super Admin only */}
+      {!isExecutive && (
       <div className="flex flex-wrap items-center justify-between gap-2 bg-[#141822] p-2 rounded-xl border border-slate-800">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActiveSubView('products')}
             className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ${
-              activeSubView === 'products'
+              effectiveSubView === 'products'
                 ? 'bg-red-600 text-white shadow-sm'
                 : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-700/80'
             }`}
@@ -1397,7 +1412,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             type="button"
             onClick={() => setActiveSubView('category-priority')}
             className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ${
-              activeSubView === 'category-priority'
+              effectiveSubView === 'category-priority'
                 ? 'bg-amber-500 text-slate-950 shadow-sm'
                 : 'bg-slate-900 text-amber-300 hover:bg-slate-800 hover:text-amber-200 border border-amber-500/30'
             }`}
@@ -1407,7 +1422,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             {homeFirstCategories.length > 0 && (
               <span
                 className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
-                  activeSubView === 'category-priority'
+                  effectiveSubView === 'category-priority'
                     ? 'bg-slate-950/20 text-slate-950'
                     : 'bg-amber-500/20 text-amber-300'
                 }`}
@@ -1420,7 +1435,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             type="button"
             onClick={handleRunImageScanner}
             className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ${
-              activeSubView === 'image-audit'
+              effectiveSubView === 'image-audit'
                 ? 'bg-rose-600 text-white shadow-sm'
                 : 'bg-slate-900 text-rose-300 hover:bg-slate-800 hover:text-rose-200 border border-rose-500/35'
             }`}
@@ -1430,7 +1445,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             <span>Image Health Scanner</span>
             <span
               className={`px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums ${
-                activeSubView === 'image-audit'
+                effectiveSubView === 'image-audit'
                   ? 'bg-white/20 text-white'
                   : auditSummary.flagged > 0
                     ? 'bg-rose-500/20 text-rose-300'
@@ -1448,8 +1463,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </span>
         )}
       </div>
+      )}
 
-      {activeSubView === 'image-audit' ? (
+      {effectiveSubView === 'image-audit' ? (
         <div className="bg-[#141822] rounded-xl border border-slate-800 overflow-hidden shadow-lg">
           {/* Scanner Report Header */}
           <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1822,7 +1838,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             </table>
           </div>
         </div>
-      ) : activeSubView === 'category-priority' ? (
+      ) : effectiveSubView === 'category-priority' ? (
         <div className="bg-[#141822] rounded-xl border border-slate-800 overflow-hidden">
           <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
@@ -2009,7 +2025,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       ) : (
         <>
       {/* Heavy / Broken Images Active Filter Banner */}
-      {showHeavyBrokenOnly && (
+      {!isExecutive && showHeavyBrokenOnly && (
         <div className="p-3.5 rounded-xl border border-rose-500/50 bg-rose-950/35 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-2.5 min-w-0">
             <ImageOff className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -2035,16 +2051,22 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       {/* Inline Edit Hint */}
       <div className="px-3.5 py-2 bg-slate-900/80 border border-slate-800 rounded-xl text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
         <span>
-          Quick Inline Edit: Change <strong className="text-slate-200">Price, MRP, or Stock</strong> right inside any row and click its <strong className="text-emerald-400">Save</strong> button to sync instantly without leaving this page.
+          {isExecutive ? (
+            'View-only catalog mode — you can add new spare parts or use Request Change / Request Delete on existing items.'
+          ) : (
+            <>
+              Quick Inline Edit: Change <strong className="text-slate-200">Price, MRP, or Stock</strong> right inside any row and click its <strong className="text-emerald-400">Save</strong> button to sync instantly without leaving this page.
+            </>
+          )}
         </span>
         <span className="text-slate-500 tabular-nums">
           Showing {displayedProducts.length} part(s)
-          {showHeavyBrokenOnly ? ` of ${filteredProducts.length}` : ''}
+          {!isExecutive && showHeavyBrokenOnly ? ` of ${filteredProducts.length}` : ''}
         </span>
       </div>
 
-      {/* Active Delete Bar for Selected Spare Parts */}
-      {selectedProductIds.length > 0 && (
+      {/* Active Delete Bar for Selected Spare Parts (Super Admin only) */}
+      {!isExecutive && selectedProductIds.length > 0 && (
         <div className="bg-gradient-to-r from-rose-950/90 via-slate-900 to-rose-950/90 border-2 border-rose-500/80 p-3.5 sm:p-4 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-xl">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold text-xs border border-rose-500/30">
@@ -2082,28 +2104,37 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
       {/* Products Table */}
       <div className="bg-[#141822] border border-slate-800 rounded-xl overflow-hidden shadow-lg">
-        <div className="overflow-x-auto w-full">
+        <div
+          className={`overflow-x-auto w-full ${dlpProps.className}`}
+          onCopy={dlpProps.onCopy}
+          onCut={dlpProps.onCut}
+          onContextMenu={dlpProps.onContextMenu}
+        >
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800 uppercase tracking-wider font-semibold">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={
-                      selectedProductIds.length === filteredProducts.length &&
-                      filteredProducts.length > 0
-                    }
-                    onChange={onSelectAllProducts}
-                    className="w-4 h-4 rounded text-amber-500 bg-slate-900 border-slate-700 focus:ring-amber-500 cursor-pointer"
-                    title="Select / Deselect All Parts"
-                  />
-                </th>
+                {!isExecutive && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={
+                        selectedProductIds.length === filteredProducts.length &&
+                        filteredProducts.length > 0
+                      }
+                      onChange={onSelectAllProducts}
+                      className="w-4 h-4 rounded text-amber-500 bg-slate-900 border-slate-700 focus:ring-amber-500 cursor-pointer"
+                      title="Select / Deselect All Parts"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-4">Part / Photos</th>
                 <th className="py-3 px-4">Category &amp; OEM</th>
                 <th className="py-3 px-4">Selling Price / MRP (₹)</th>
                 <th className="py-3 px-4">Warehouse Stock</th>
                 <th className="py-3 px-4">Compatible Bikes</th>
-                <th className="py-3 px-4 text-right">Save &amp; Actions</th>
+                <th className="py-3 px-4 text-right">
+                  {isExecutive ? 'Actions' : 'Save & Actions'}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
@@ -2123,59 +2154,82 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       dirty ? 'bg-amber-500/5' : isSelected ? 'bg-amber-500/5' : ''
                     }`}
                   >
-                    <td className="py-3 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => onToggleSelectProduct(product.id)}
-                        className="w-4 h-4 rounded text-amber-500 bg-slate-900 border-slate-700 focus:ring-amber-500 cursor-pointer"
-                      />
-                    </td>
+                    {!isExecutive && (
+                      <td className="py-3 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => onToggleSelectProduct(product.id)}
+                          className="w-4 h-4 rounded text-amber-500 bg-slate-900 border-slate-700 focus:ring-amber-500 cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => onOpenQuickPhotoModal(product)}
-                          className={`relative w-12 h-12 rounded-lg bg-white p-1 border shrink-0 overflow-hidden flex items-center justify-center group transition-colors ${
-                            imageIssue
-                              ? 'border-rose-500 ring-1 ring-rose-500/40'
-                              : 'border-slate-700 hover:border-red-500'
-                          }`}
-                          title="Click to paste or change .webp Image Address (URL)"
-                        >
-                          <img
-                            src={normalizedAdminThumb}
-                            alt={product.name}
-                            width={48}
-                            height={48}
-                            loading="lazy"
-                            decoding="async"
-                            onLoad={() => {
-                              if (normalizedAdminThumb !== DEFAULT_PART_IMAGE) {
-                                clearProductImageBroken(product.id);
-                              }
-                            }}
-                            onError={(e) => {
-                              if (normalizedAdminThumb !== DEFAULT_PART_IMAGE) {
-                                markProductImageBroken(product.id);
-                              }
-                              handleImageErrorFallback(e);
-                            }}
-                            className="w-full h-full object-contain"
-                            referrerPolicy="no-referrer"
-                          />
-                          {product.images && product.images.length > 1 && (
-                            <span className="absolute bottom-0 right-0 bg-red-600 text-[8px] text-white px-1 rounded-tl font-bold">
-                              {product.images.length}P
-                            </span>
-                          )}
-                        </button>
+                        {isExecutive ? (
+                          <div className="relative w-12 h-12 rounded-lg bg-white p-1 border border-slate-700 shrink-0 overflow-hidden flex items-center justify-center">
+                            <img
+                              src={normalizedAdminThumb}
+                              alt={product.name}
+                              width={48}
+                              height={48}
+                              loading="lazy"
+                              decoding="async"
+                              onError={handleImageErrorFallback}
+                              className="w-full h-full object-contain"
+                              referrerPolicy="no-referrer"
+                            />
+                            {product.images && product.images.length > 1 && (
+                              <span className="absolute bottom-0 right-0 bg-red-600 text-[8px] text-white px-1 rounded-tl font-bold">
+                                {product.images.length}P
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenQuickPhotoModal(product)}
+                            className={`relative w-12 h-12 rounded-lg bg-white p-1 border shrink-0 overflow-hidden flex items-center justify-center group transition-colors ${
+                              imageIssue
+                                ? 'border-rose-500 ring-1 ring-rose-500/40'
+                                : 'border-slate-700 hover:border-red-500'
+                            }`}
+                            title="Click to paste or change .webp Image Address (URL)"
+                          >
+                            <img
+                              src={normalizedAdminThumb}
+                              alt={product.name}
+                              width={48}
+                              height={48}
+                              loading="lazy"
+                              decoding="async"
+                              onLoad={() => {
+                                if (normalizedAdminThumb !== DEFAULT_PART_IMAGE) {
+                                  clearProductImageBroken(product.id);
+                                }
+                              }}
+                              onError={(e) => {
+                                if (normalizedAdminThumb !== DEFAULT_PART_IMAGE) {
+                                  markProductImageBroken(product.id);
+                                }
+                                handleImageErrorFallback(e);
+                              }}
+                              className="w-full h-full object-contain"
+                              referrerPolicy="no-referrer"
+                            />
+                            {product.images && product.images.length > 1 && (
+                              <span className="absolute bottom-0 right-0 bg-red-600 text-[8px] text-white px-1 rounded-tl font-bold">
+                                {product.images.length}P
+                              </span>
+                            )}
+                          </button>
+                        )}
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <p className="font-semibold text-white truncate max-w-[200px] sm:max-w-xs">
                               {product.name}
                             </p>
-                            {imageIssue && (
+                            {!isExecutive && imageIssue && (
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase whitespace-nowrap border ${
                                   imageIssue.status === 'critical-base64'
@@ -2191,6 +2245,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                             )}
                           </div>
                           <span className="text-[11px] font-mono text-slate-400">{product.brand}</span>
+                          {isSuperAdmin && product.createdBy && (
+                            <span className="block text-[10px] text-slate-500">
+                              By: {product.createdBy}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -2202,80 +2261,105 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       </span>
                     </td>
 
-                    {/* Inline Editable Price & MRP */}
+                    {/* Price & MRP */}
                     <td className="py-3 px-4 whitespace-nowrap tabular-nums">
-                      <div className="flex flex-col gap-1.5">
-                        <label className="flex items-center gap-1.5">
-                          <span className="text-[10px] text-slate-400 w-9">Price ₹</span>
-                          <input
-                            type="number"
-                            min={0}
-                            value={draft.price}
-                            onChange={(e) =>
-                              patchRowDraft(product, { price: Math.max(0, Number(e.target.value) || 0) })
-                            }
-                            aria-label={`Selling price for ${product.name}`}
-                            className="w-20 bg-slate-900 border border-slate-700 focus:border-amber-500 rounded px-2 py-1 text-xs font-bold text-white font-mono focus:outline-none"
-                          />
-                        </label>
-                        <label className="flex items-center gap-1.5">
-                          <span className="text-[10px] text-slate-500 w-9">MRP ₹</span>
-                          <input
-                            type="number"
-                            min={0}
-                            value={draft.mrp}
-                            onChange={(e) =>
-                              patchRowDraft(product, { mrp: Math.max(0, Number(e.target.value) || 0) })
-                            }
-                            aria-label={`MRP for ${product.name}`}
-                            className="w-20 bg-slate-950 border border-slate-800 focus:border-amber-500 rounded px-2 py-0.5 text-[11px] text-slate-300 font-mono focus:outline-none"
-                          />
-                        </label>
-                      </div>
+                      {isExecutive ? (
+                        <div className="space-y-0.5">
+                          <span className="block font-bold text-white text-xs font-mono">
+                            ₹{product.price.toLocaleString('en-IN')}
+                          </span>
+                          <span className="block text-[11px] text-slate-400 font-mono">
+                            MRP ₹{product.mrp.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          <label className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-slate-400 w-9">Price ₹</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draft.price}
+                              onChange={(e) =>
+                                patchRowDraft(product, { price: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                              aria-label={`Selling price for ${product.name}`}
+                              className="w-20 bg-slate-900 border border-slate-700 focus:border-amber-500 rounded px-2 py-1 text-xs font-bold text-white font-mono focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-slate-500 w-9">MRP ₹</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draft.mrp}
+                              onChange={(e) =>
+                                patchRowDraft(product, { mrp: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                              aria-label={`MRP for ${product.name}`}
+                              className="w-20 bg-slate-950 border border-slate-800 focus:border-amber-500 rounded px-2 py-0.5 text-[11px] text-slate-300 font-mono focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                      )}
                     </td>
 
-                    {/* Inline Editable Stock */}
+                    {/* Warehouse Stock */}
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            patchRowDraft(product, { stock: Math.max(0, draft.stock - 1) })
-                          }
-                          className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center cursor-pointer"
-                          title="Decrease stock"
-                        >
-                          -
-                        </button>
-                        <input
-                          type="number"
-                          min={0}
-                          value={draft.stock}
-                          onChange={(e) =>
-                            patchRowDraft(product, {
-                              stock: Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                            })
-                          }
-                          aria-label={`Stock quantity for ${product.name}`}
-                          className={`w-14 text-center font-mono font-bold px-1.5 py-1 rounded text-xs tabular-nums border focus:outline-none focus:border-amber-500 ${
-                            draft.stock <= 5
+                      {isExecutive ? (
+                        <span
+                          className={`inline-block font-mono font-bold px-2.5 py-1 rounded text-xs tabular-nums border ${
+                            product.stock <= 5
                               ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
                               : 'bg-slate-900 text-slate-100 border-slate-700'
                           }`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => patchRowDraft(product, { stock: draft.stock + 1 })}
-                          className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center cursor-pointer"
-                          title="Increase stock"
                         >
-                          +
-                        </button>
-                      </div>
-                      {draft.stock <= 5 && (
-                        <span className="text-[10px] text-amber-400 flex items-center gap-1 mt-1">
-                          <AlertTriangle className="w-3 h-3" /> Low stock alert
+                          {product.stock} in stock
                         </span>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchRowDraft(product, { stock: Math.max(0, draft.stock - 1) })
+                              }
+                              className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+                              title="Decrease stock"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min={0}
+                              value={draft.stock}
+                              onChange={(e) =>
+                                patchRowDraft(product, {
+                                  stock: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                                })
+                              }
+                              aria-label={`Stock quantity for ${product.name}`}
+                              className={`w-14 text-center font-mono font-bold px-1.5 py-1 rounded text-xs tabular-nums border focus:outline-none focus:border-amber-500 ${
+                                draft.stock <= 5
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                  : 'bg-slate-900 text-slate-100 border-slate-700'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => patchRowDraft(product, { stock: draft.stock + 1 })}
+                              className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center cursor-pointer"
+                              title="Increase stock"
+                            >
+                              +
+                            </button>
+                          </div>
+                          {draft.stock <= 5 && (
+                            <span className="text-[10px] text-amber-400 flex items-center gap-1 mt-1">
+                              <AlertTriangle className="w-3 h-3" /> Low stock alert
+                            </span>
+                          )}
+                        </>
                       )}
                     </td>
 
@@ -2312,41 +2396,78 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
-                        <AdminSaveButton
-                          state={saveState}
-                          onClick={() => handleSaveRow(product)}
-                          dirty={dirty}
-                          compact
-                          label="Save"
-                          savedLabel="Saved!"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => onOpenQuickPhotoModal(product)}
-                          className="px-2.5 py-1.5 bg-red-600/15 hover:bg-red-600 text-red-300 hover:text-white rounded-lg border border-red-500/40 flex items-center gap-1 text-[11px] font-bold transition-colors"
-                          title="Paste Image Address (फोटो का Image Address डालें)"
-                        >
-                          <Link2 className="w-3.5 h-3.5" />
-                          <span>Photo</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenEditModal(product)}
-                          className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 flex items-center gap-1 text-[11px] font-semibold transition-colors"
-                          title="Edit Full Part Details (पार्ट एडिट करें)"
-                        >
-                          <Edit3 className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeletePartRequest(product)}
-                          className="px-2.5 py-1.5 bg-rose-950/70 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800/80 flex items-center gap-1 text-[11px] font-bold transition-colors shadow-sm"
-                          title="Delete Part (पार्ट हटाएं)"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-                          <span>Delete</span>
-                        </button>
+                        {isExecutive ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onRequestChangeOrDelete?.({
+                                  itemType: 'product',
+                                  actionType: 'edit',
+                                  itemId: product.id,
+                                  itemName: `${product.name} (${product.partNumber})`,
+                                })
+                              }
+                              className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-sky-400" />
+                              <span>Request Change</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onRequestChangeOrDelete?.({
+                                  itemType: 'product',
+                                  actionType: 'delete',
+                                  itemId: product.id,
+                                  itemName: `${product.name} (${product.partNumber})`,
+                                })
+                              }
+                              className="px-2.5 py-1.5 bg-rose-950/70 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800/80 flex items-center gap-1 text-[11px] font-bold transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                              <span>Request Delete</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <AdminSaveButton
+                              state={saveState}
+                              onClick={() => handleSaveRow(product)}
+                              dirty={dirty}
+                              compact
+                              label="Save"
+                              savedLabel="Saved!"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => onOpenQuickPhotoModal(product)}
+                              className="px-2.5 py-1.5 bg-red-600/15 hover:bg-red-600 text-red-300 hover:text-white rounded-lg border border-red-500/40 flex items-center gap-1 text-[11px] font-bold transition-colors"
+                              title="Paste Image Address (फोटो का Image Address डालें)"
+                            >
+                              <Link2 className="w-3.5 h-3.5" />
+                              <span>Photo</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditModal(product)}
+                              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 flex items-center gap-1 text-[11px] font-semibold transition-colors"
+                              title="Edit Full Part Details (पार्ट एडिट करें)"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-amber-400" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeletePartRequest(product)}
+                              className="px-2.5 py-1.5 bg-rose-950/70 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800/80 flex items-center gap-1 text-[11px] font-bold transition-colors shadow-sm"
+                              title="Delete Part (पार्ट हटाएं)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                              <span>Delete</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -2354,7 +2475,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               })}
               {displayedProducts.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10 px-4 text-center text-xs text-slate-400">
+                  <td colSpan={isExecutive ? 6 : 7} className="py-10 px-4 text-center text-xs text-slate-400">
                     {showHeavyBrokenOnly
                       ? 'No flagged product images found in this view.'
                       : 'No products found'}

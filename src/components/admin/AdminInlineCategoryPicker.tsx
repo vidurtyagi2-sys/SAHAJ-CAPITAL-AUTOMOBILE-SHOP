@@ -10,6 +10,7 @@ interface AdminInlineCategoryPickerProps {
   addCategory: (name: string) => { success: boolean; message: string };
   editCategory: (oldName: string, newName: string) => { success: boolean; message: string };
   deleteCategory: (name: string) => { success: boolean; message: string };
+  isExecutive?: boolean;
 }
 
 export const AdminInlineCategoryPicker: React.FC<AdminInlineCategoryPickerProps> = ({
@@ -20,6 +21,7 @@ export const AdminInlineCategoryPicker: React.FC<AdminInlineCategoryPickerProps>
   addCategory,
   editCategory,
   deleteCategory,
+  isExecutive = false,
 }) => {
   const [showAddCategoryInline, setShowAddCategoryInline] = useState(false);
   const [newCategoryNameInput, setNewCategoryNameInput] = useState('');
@@ -134,24 +136,26 @@ export const AdminInlineCategoryPicker: React.FC<AdminInlineCategoryPickerProps>
             <span>+ Add Category</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowEditCategoryInline(!showEditCategoryInline);
-              setShowAddCategoryInline(false);
-              setEditingCategoryTarget(null);
-              setCategoryActionMessage(null);
-            }}
-            className={`text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded transition-all ${
-              showEditCategoryInline
-                ? 'bg-sky-500 text-black'
-                : 'bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/30'
-            }`}
-            title="Edit or rename existing categories"
-          >
-            <Edit2 className="w-3 h-3" />
-            <span>Edit (बदलें)</span>
-          </button>
+          {!isExecutive && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowEditCategoryInline(!showEditCategoryInline);
+                setShowAddCategoryInline(false);
+                setEditingCategoryTarget(null);
+                setCategoryActionMessage(null);
+              }}
+              className={`text-[11px] font-bold flex items-center gap-1 px-2 py-0.5 rounded transition-all ${
+                showEditCategoryInline
+                  ? 'bg-sky-500 text-black'
+                  : 'bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/30'
+              }`}
+              title="Edit or rename existing categories"
+            >
+              <Edit2 className="w-3 h-3" />
+              <span>Edit (बदलें)</span>
+            </button>
+          )}
         </div>
       </div>
 

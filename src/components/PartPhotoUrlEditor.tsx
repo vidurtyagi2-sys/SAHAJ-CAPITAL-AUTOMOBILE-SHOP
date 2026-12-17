@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { useStore } from '../context/StoreContext';
 import { apiUrl } from '../utils/apiBase';
 import {
   getOptimizedProductImageUrl,
@@ -101,6 +102,7 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({
   onValidityChange,
   onUploadBusyChange,
 }) => {
+  const { staffSession } = useStore();
   // Track load state per slot index: 'idle' | 'loaded' | 'error'
   const [slotStatus, setSlotStatus] = useState<Record<number, 'idle' | 'loaded' | 'error'>>({});
   const [uploadingSlots, setUploadingSlots] = useState<Record<number, boolean>>({});
@@ -199,7 +201,8 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({
     const summaryParts: string[] = [];
     const errorParts: string[] = [];
 
-    const idToken = (await auth.currentUser?.getIdToken().catch(() => '')) || '';
+    const idToken =
+      (await auth.currentUser?.getIdToken().catch(() => '')) || staffSession?.token || '';
 
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];

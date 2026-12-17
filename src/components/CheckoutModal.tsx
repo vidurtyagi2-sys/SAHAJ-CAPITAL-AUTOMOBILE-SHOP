@@ -781,7 +781,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         return {
           ok: false,
           error:
-            'Payment server is unreachable. Please verify VITE_API_URL or contact support at 95489 84717.',
+            'Payment service is temporarily unavailable. Please try again in a moment or contact support at 95489 84717.',
         };
       }
 

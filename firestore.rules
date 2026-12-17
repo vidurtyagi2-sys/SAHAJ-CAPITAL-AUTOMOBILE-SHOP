@@ -34,14 +34,12 @@ service cloud.firestore {
       return id is string && id.size() >= 12 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Verified store owner admin emails (zero DB reads - safe for list & single-doc rules)
+    // Verified sole Super Admin email (zero DB reads - safe for list & single-doc rules)
     function isBootstrappedAdmin() {
       return isVerifiedSignedIn()
         && request.auth.token.email is string
         && request.auth.token.email.lower() in [
-          'vidurtyagi3@gmail.com',
-          'vidurtyagi2@gmail.com',
-          'sahajcapitalautomobile@gmail.com'
+          'vidurtyagi2@gmail.com'
         ];
     }
 
@@ -62,7 +60,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'name', 'partNumber', 'category', 'brand', 'compatibleBikes', 'isUniversal', 'isTestProduct',
           'price', 'mrp', 'stock', 'imageUrl', 'images', 'description',
-          'specs', 'isGenuineOem', 'rating', 'reviewCount', 'createdAt', 'updatedAt'
+          'specs', 'isGenuineOem', 'rating', 'reviewCount', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
@@ -84,6 +82,8 @@ service cloud.firestore {
         && data.isGenuineOem is bool
         && data.rating is number && data.rating >= 0 && data.rating <= 5
         && data.reviewCount is number && data.reviewCount >= 0 && data.reviewCount <= 1000000
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150))
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -118,7 +118,7 @@ service cloud.firestore {
           'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
           'transactionRef', 'razorpayPaymentId', 'razorpay_payment_id', 'paidAt',
           'gstBillingAddress', 'pickupAddress', 'rtoAddress',
-          'notes', 'statusHistory',
+          'notes', 'statusHistory', 'createdBy', 'createdByEmail',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -153,6 +153,8 @@ service cloud.firestore {
         && (!('rtoAddress' in data) || (data.rtoAddress is string && data.rtoAddress.size() <= 400))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 20))
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150))
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -297,7 +299,7 @@ service cloud.firestore {
           'subtotal', 'discount', 'shippingFee', 'gstMode', 'gstPercent', 'gstAmount', 'total',
           'billingType', 'paymentMethod', 'paymentStatus', 'advancePaid', 'balanceDue',
           'courierName', 'trackingNumber', 'transactionRef',
-          'notes', 'deductedStock', 'createdAt', 'updatedAt'
+          'notes', 'deductedStock', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64))
@@ -330,6 +332,8 @@ service cloud.firestore {
         && (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('deductedStock' in data) || data.deductedStock is bool)
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150))
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -338,7 +342,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'name', 'email', 'phone', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'name', 'email', 'phone', 'address', 'city', 'state', 'pincode',
-          'bikeModel', 'notes', 'deleted', 'createdAt', 'updatedAt'
+          'bikeModel', 'notes', 'deleted', 'createdBy', 'createdByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -351,6 +355,8 @@ service cloud.firestore {
         && (!('bikeModel' in data) || (data.bikeModel is string && data.bikeModel.size() <= 120))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('deleted' in data) || data.deleted is bool)
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150))
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -364,7 +370,7 @@ service cloud.firestore {
           'id', 'orderNumber', 'customerUid', 'customerName', 'contact', 'phone', 'email',
           'requestType', 'reason', 'itemDetails', 'refundUpiOrBank', 'customerNotes',
           'status', 'returnTrackingNumber', 'refundAmount', 'refundRef', 'adminNotes',
-          'createdAt', 'updatedAt'
+          'createdBy', 'createdByEmail', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 80
@@ -383,6 +389,8 @@ service cloud.firestore {
         && data.refundAmount is number && data.refundAmount >= 0 && data.refundAmount <= 10000000
         && (!('refundRef' in data) || (data.refundRef is string && data.refundRef.size() <= 120))
         && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500))
+        && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150))
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

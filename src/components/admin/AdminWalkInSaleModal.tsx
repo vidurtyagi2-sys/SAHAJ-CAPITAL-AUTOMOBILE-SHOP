@@ -28,6 +28,7 @@ import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 
 interface AdminWalkInSaleModalProps {
   editingSale: WalkInSale | null;
+  isExecutive?: boolean;
   products: SparePart[];
   onSave: (
     payload: Omit<WalkInSale, 'id' | 'createdAt'>,
@@ -70,11 +71,13 @@ function toDatetimeLocalValue(isoString?: string): string {
 }
 
 export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
-  editingSale,
+  editingSale: rawEditingSale,
+  isExecutive = false,
   products,
   onSave,
   onClose,
 }) => {
+  const editingSale = isExecutive ? null : rawEditingSale;
   // Invoice & Customer Billing Address
   const [activeSaleId, setActiveSaleId] = useState<string | null>(editingSale ? editingSale.id : null);
   const saveFeedback = useSaveFeedback();
@@ -378,7 +381,11 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
       deductedStock: activeSaleId ? (editingSale?.deductedStock ?? true) : deductStock,
     };
 
-    if (printAfterSave) {
+    if (isExecutive && activeSaleId) {
+      return;
+    }
+
+    if (printAfterSave && !isExecutive) {
       const saved = onSave(payload, activeSaleId, activeSaleId ? false : deductStock, true);
       if (saved && saved.id && !activeSaleId) {
         setActiveSaleId(saved.id);
@@ -387,8 +394,17 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
     }
 
     saveFeedback.runSave(() => {
-      const saved = onSave(payload, activeSaleId, activeSaleId ? false : deductStock, false);
-      if (saved && saved.id && !activeSaleId) {
+      const saved = onSave(
+        payload,
+        isExecutive ? null : activeSaleId,
+        activeSaleId ? false : deductStock,
+        false
+      );
+      if (isExecutive) {
+        window.setTimeout(() => {
+          onClose();
+        }, 450);
+      } else if (saved && saved.id && !activeSaleId) {
         setActiveSaleId(saved.id);
       }
     });
@@ -1166,18 +1182,20 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
             >
               Close
             </button>
-            <button
-              type="button"
-              onClick={() => submitForm(true)}
-              className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold rounded-lg inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>{activeSaleId ? 'Save & Print Invoice' : 'Save & Print Invoice'}</span>
-            </button>
+            {!isExecutive && (
+              <button
+                type="button"
+                onClick={() => submitForm(true)}
+                className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold rounded-lg inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{activeSaleId ? 'Save & Print Invoice' : 'Save & Print Invoice'}</span>
+              </button>
+            )}
             <AdminSaveButton
               state={saveFeedback.state}
               onClick={() => submitForm(false)}
-              label={activeSaleId ? 'Save Changes' : 'Save Sale'}
+              label={!isExecutive && activeSaleId ? 'Save Changes' : 'Save Sale'}
             />
           </div>
         </div>

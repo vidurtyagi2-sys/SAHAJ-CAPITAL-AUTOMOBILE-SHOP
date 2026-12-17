@@ -75,6 +75,14 @@
         "reviewCount": {
           "type": "number"
         },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -225,6 +233,14 @@
         },
         "statusHistory": {
           "type": "array"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 120
         },
         "createdAt": {
           "type": "string",
@@ -739,6 +755,14 @@
         "deductedStock": {
           "type": "boolean"
         },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -812,6 +836,14 @@
         },
         "deleted": {
           "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 120
         },
         "createdAt": {
           "type": "string",
@@ -907,6 +939,14 @@
         "adminNotes": {
           "type": "string",
           "maxLength": 500
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdByEmail": {
+          "type": "string",
+          "maxLength": 120
         },
         "createdAt": {
           "type": "string",

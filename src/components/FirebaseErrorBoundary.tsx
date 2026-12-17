@@ -16,17 +16,12 @@ export class FirebaseErrorBoundary extends Component<Props, State> {
     errorMessage: '',
   };
 
-  public static getDerivedStateFromError(error: Error): State {
-    let readable = error.message || 'An unexpected application error occurred.';
-    try {
-      const parsed = JSON.parse(error.message);
-      if (parsed?.error && parsed?.operationType) {
-        readable = `Firebase (${parsed.operationType} on ${parsed.path || 'database'}): ${parsed.error}`;
-      }
-    } catch {
-      // plain error string
-    }
-    return { hasError: true, errorMessage: readable };
+  public static getDerivedStateFromError(): State {
+    return {
+      hasError: true,
+      errorMessage:
+        'We encountered a temporary display issue while rendering this page. Your cart and saved orders are safe.',
+    };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -43,17 +38,17 @@ export class FirebaseErrorBoundary extends Component<Props, State> {
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-white">Firebase Sync Notice</h2>
+                <h2 className="text-base font-bold text-white">Display Recovery</h2>
                 <p className="text-xs text-slate-400">Sahaj Capital Automobile</p>
               </div>
             </div>
-            <p className="text-xs text-rose-200 bg-rose-950/60 border border-rose-900 rounded-xl p-3 font-mono break-words">
+            <p className="text-xs text-slate-300 bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 leading-relaxed">
               {this.state.errorMessage}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="w-full py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition"
+              className="w-full py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>Reload Website</span>

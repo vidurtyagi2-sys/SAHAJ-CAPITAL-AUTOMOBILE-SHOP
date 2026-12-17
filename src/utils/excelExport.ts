@@ -1,6 +1,16 @@
 import * as XLSX from 'xlsx';
 import { SparePart, Order, WalkInSale } from '../types';
 
+let executiveExportBlocked = false;
+
+export function setExecutiveExportBlocked(blocked: boolean) {
+  executiveExportBlocked = Boolean(blocked);
+}
+
+export function isExecutiveExportBlocked(): boolean {
+  return executiveExportBlocked;
+}
+
 export interface ExcelExportOptions {
   fileName?: string;
   sheetName?: string;
@@ -10,8 +20,10 @@ export interface ExcelExportOptions {
  * Exports spare parts list to a formatted Excel (.xlsx) file
  */
 export function exportPartsToExcel(parts: SparePart[], options?: ExcelExportOptions) {
+  if (executiveExportBlocked) {
+    return;
+  }
   if (!parts || parts.length === 0) {
-    alert('डाउनलोड करने के लिए कोई पार्ट उपलब्ध नहीं है (No parts to export)');
     return;
   }
 
@@ -93,8 +105,10 @@ export function exportPartsToExcel(parts: SparePart[], options?: ExcelExportOpti
  * Exports orders list to a formatted Excel (.xlsx) file
  */
 export function exportOrdersToExcel(orders: Order[], options?: ExcelExportOptions) {
+  if (executiveExportBlocked) {
+    return;
+  }
   if (!orders || orders.length === 0) {
-    alert('डाउनलोड करने के लिए कोई आर्डर नहीं है (No orders to export)');
     return;
   }
 
@@ -182,6 +196,9 @@ export function exportOrdersToExcel(orders: Order[], options?: ExcelExportOption
  * Exports Partial COD & Cash on Delivery (COD) orders report with token advance & collectible balance to Excel (.xlsx)
  */
 export function exportCodReportToExcel(orders: Order[], options?: ExcelExportOptions) {
+  if (executiveExportBlocked) {
+    return;
+  }
   const codOrders = orders.filter(
     (o) =>
       o.paymentMethod === 'Partial COD' ||
@@ -294,6 +311,7 @@ export function exportWalkInSalesToExcel(
   sales: WalkInSale[],
   options?: ExcelExportOptions
 ): boolean {
+  if (executiveExportBlocked) return false;
   if (!sales || sales.length === 0) return false;
 
   const rows: Record<string, string | number>[] = sales.map((sale, index) => {
@@ -429,6 +447,9 @@ export function exportCombinedSalesToExcel(
   walkInSales: WalkInSale[],
   options?: ExcelExportOptions
 ): boolean {
+  if (executiveExportBlocked) {
+    return false;
+  }
   if ((!orders || orders.length === 0) && (!walkInSales || walkInSales.length === 0)) {
     return false;
   }

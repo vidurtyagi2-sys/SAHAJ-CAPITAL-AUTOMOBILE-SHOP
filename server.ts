@@ -7,6 +7,12 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  SUPER_ADMIN_EMAIL,
+  getActiveStaffSessionFromHeader,
+  registerRbacRoutes,
+} from './serverRbac';
+import { registerSeoSitemapRoutes } from './serverSitemap';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,6 +46,8 @@ function isTrustedStorefrontOrigin(origin: string): boolean {
 
 const ADMIN_ROUTE_PREFIXES = [
   '/api/admin/',
+  '/api/rbac/',
+  '/api/staff/',
   '/api/delhivery/shipment',
   '/api/delhivery/label',
   '/api/fship/create-order',
@@ -743,20 +751,13 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 const AUTHORIZED_ADMIN_EMAILS_SERVER = new Set([
-  'vidurtyagi3@gmail.com',
-  'vidurtyagi2@gmail.com',
-  'sahajcapitalautomobile@gmail.com',
+  SUPER_ADMIN_EMAIL,
 ]);
 
-async function isAuthorizedAdminToken(authHeader: string | undefined): Promise<boolean> {
+async function isSuperAdminFirebaseToken(authHeader: string | undefined): Promise<boolean> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
   const token = authHeader.slice(7).trim();
   if (!token) return false;
-
-  const session = adminSessions.get(token);
-  if (session && session.expiresAt >= Date.now()) {
-    return true;
-  }
 
   const firebaseApiKey = (FIREBASE_SERVER_CONFIG?.apiKey || '').trim();
   if (!firebaseApiKey) return false;
@@ -780,13 +781,26 @@ async function isAuthorizedAdminToken(authHeader: string | undefined): Promise<b
       };
       const user = data?.users?.[0];
       const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-      return Boolean(user?.emailVerified && email && AUTHORIZED_ADMIN_EMAILS_SERVER.has(email));
+      return Boolean(user?.emailVerified && email === SUPER_ADMIN_EMAIL);
     } finally {
       clearTimeout(timer);
     }
   } catch {
     return false;
   }
+}
+
+async function isAuthorizedAdminToken(authHeader: string | undefined): Promise<boolean> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!token) return false;
+
+  const session = adminSessions.get(token);
+  if (session && session.expiresAt >= Date.now()) {
+    return true;
+  }
+
+  return isSuperAdminFirebaseToken(authHeader);
 }
 
 const DEFAULT_MAKE_WEBHOOK_URL =
@@ -1429,7 +1443,7 @@ async function startServer() {
     const isAdminRoute = ADMIN_ROUTE_PREFIXES.some((prefix) => reqPath.startsWith(prefix));
 
     const baseOpts: CorsOptions = {
-      methods: ['GET', 'POST', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'x-fship-signature'],
       maxAge: 86400,
       optionsSuccessStatus: 204,
@@ -4133,10 +4147,11 @@ ${deliveryMetaHtml}
   });
 
   app.post('/api/admin/upload-webp', async (req: Request, res: Response) => {
-    const authorized = await isAuthorizedAdminToken(req.headers.authorization);
-    if (!authorized) {
+    const isSuperAdmin = await isAuthorizedAdminToken(req.headers.authorization);
+    const isStaff = Boolean(getActiveStaffSessionFromHeader(req.headers.authorization));
+    if (!isSuperAdmin && !isStaff) {
       res.status(401).json({
-        error: 'Admin Google Sign-In required to upload WebP images. Please sign in as Admin.',
+        error: 'Admin or Staff sign-in required to upload WebP images.',
       });
       return;
     }
@@ -4223,6 +4238,17 @@ ${deliveryMetaHtml}
       res.status(500).json({ error: 'Failed to store WebP image on server.' });
     }
   });
+
+  // --------------------------------------------------------------------------
+  // RBAC, Staff Auth, Approval Requests, Audit Logs & DLP Workspace API Routes
+  // --------------------------------------------------------------------------
+  registerRbacRoutes(app, isSuperAdminFirebaseToken);
+
+  // --------------------------------------------------------------------------
+  // Dynamic SEO Sitemap (/sitemap.xml) & Robots (/robots.txt) Routes
+  // Mounted BEFORE Vite / static middleware so live data updates immediately
+  // --------------------------------------------------------------------------
+  registerSeoSitemapRoutes(app, FIREBASE_SERVER_CONFIG);
 
   // --------------------------------------------------------------------------
   // Frontend Mounting (Vite middleware in dev, dist static or API health in production)

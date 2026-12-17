@@ -328,8 +328,19 @@ async function collectCatalogData() {
     if (productDocsRes.status === 'fulfilled') {
       for (const doc of productDocsRes.value) {
         const d = doc.data || {};
-        // Exclude internal ₹1 test products from public SEO sitemap
-        if (d.isTestProduct === true) continue;
+        const status = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+        // Exclude internal test, inactive, deleted, or draft products from public SEO sitemap
+        if (
+          d.isTestProduct === true ||
+          d.deleted === true ||
+          d.isDraft === true ||
+          d.draft === true ||
+          d.isActive === false ||
+          d.active === false ||
+          ['draft', 'inactive', 'archived', 'disabled', 'hidden'].includes(status)
+        ) {
+          continue;
+        }
         const id = String(doc.id || doc.docId || '').trim();
         const name = String(d.name || '').trim();
         if (!id || !name) continue;
@@ -432,11 +443,24 @@ function buildSitemapXml({ categories, products, blogs, today }) {
   }
 
   // 2. Every Category URL
+  const categoryLastmodMap = new Map();
+  for (const product of products) {
+    const cSlug = slugify(product.category);
+    if (!cSlug) continue;
+    const d = formatIsoDate(product.updatedAt, today);
+    const prev = categoryLastmodMap.get(cSlug) || '';
+    if (d > prev) categoryLastmodMap.set(cSlug, d);
+  }
   const sortedCategories = [...categories].sort((a, b) => a.localeCompare(b));
   for (const category of sortedCategories) {
     const catSlug = slugify(category);
     if (!catSlug) continue;
-    addEntry(`/category/${catSlug}`, today, 'daily', '0.85');
+    addEntry(
+      `/category/${catSlug}`,
+      categoryLastmodMap.get(catSlug) || today,
+      'daily',
+      '0.85'
+    );
   }
 
   // 3. Every Individual Spare Part Product URL

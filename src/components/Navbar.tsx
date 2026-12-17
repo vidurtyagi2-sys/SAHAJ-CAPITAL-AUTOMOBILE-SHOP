@@ -401,6 +401,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 loading="lazy"
                 decoding="async"
                 draggable={false}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-4 h-4 object-contain shrink-0"
               />
               <span className="max-w-[68px] sm:max-w-[100px] truncate">{currentUser.name}</span>
@@ -416,6 +419,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 loading="lazy"
                 decoding="async"
                 draggable={false}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-4 h-4 object-contain shrink-0"
               />
               <span className="hidden lg:inline">Customer Login</span>

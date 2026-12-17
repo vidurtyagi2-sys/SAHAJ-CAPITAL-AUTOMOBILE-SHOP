@@ -33,6 +33,8 @@ export interface SparePart {
   hasHeavyBase64Image?: boolean;
   /** Runtime-only approximate KB size of the stripped Base64 string for Admin diagnostics */
   heavyBase64SizeKb?: number;
+  createdBy?: string;
+  createdByEmail?: string;
 }
 
 export interface CustomerUser {
@@ -64,6 +66,8 @@ export interface CustomerAccount {
   notes?: string;
   deleted?: boolean;
   createdAt: string;
+  createdBy?: string;
+  createdByEmail?: string;
 }
 
 export interface CartItem {
@@ -128,6 +132,8 @@ export interface Order {
   gstAmount?: number;
   isWalkInBill?: boolean;
   notes?: string;
+  createdBy?: string;
+  createdByEmail?: string;
   statusHistory?: Array<{
     status: string;
     title: string;
@@ -257,6 +263,8 @@ export interface WalkInSale {
   notes?: string;
   deductedStock?: boolean;
   createdAt: string;
+  createdBy?: string;
+  createdByEmail?: string;
 }
 
 export type ReturnRequestType = 'return' | 'exchange';
@@ -290,7 +298,86 @@ export interface ReturnRequest {
   adminNotes?: string;
   createdAt: string;
   updatedAt?: string;
+  createdBy?: string;
+  createdByEmail?: string;
 }
+
+export type StaffStatus = 'Active' | 'Inactive';
+
+export interface StaffAccount {
+  id: string;
+  name: string;
+  email: string;
+  status: StaffStatus;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  lastLoginAt?: string;
+}
+
+export interface StaffSession {
+  token: string;
+  role: 'executive';
+  staff: StaffAccount;
+  expiresInMs?: number;
+}
+
+export type ApprovalItemType =
+  | 'product'
+  | 'order'
+  | 'walkin_sale'
+  | 'customer'
+  | 'return'
+  | 'category'
+  | 'team'
+  | 'blog';
+
+export type ApprovalActionType = 'edit' | 'delete';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ApprovalRequest {
+  id: string;
+  itemType: ApprovalItemType;
+  actionType: ApprovalActionType;
+  itemId: string;
+  itemName: string;
+  reason: string;
+  proposedChanges?: string;
+  status: ApprovalStatus;
+  requestedByName: string;
+  requestedByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  decisionNote?: string;
+}
+
+export type AuditEventType =
+  | 'executive_login'
+  | 'entry_created'
+  | 'request_submitted'
+  | 'request_approved'
+  | 'request_rejected'
+  | 'staff_created'
+  | 'staff_updated'
+  | 'staff_password_reset'
+  | 'staff_deleted';
+
+export interface AuditLogEntry {
+  id: string;
+  eventType: AuditEventType;
+  actorEmail: string;
+  actorName: string;
+  actorRole: 'super_admin' | 'executive';
+  targetType?: string;
+  targetId?: string;
+  targetName?: string;
+  summary: string;
+  details?: string;
+  timestamp: string;
+}
+
 
 
 

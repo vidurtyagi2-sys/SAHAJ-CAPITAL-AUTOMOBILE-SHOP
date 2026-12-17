@@ -1,7 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Order } from '../../types';
 import { exportOrdersToExcel } from '../../utils/excelExport';
+import { maskPhone, getExecutiveTableDlpProps } from '../../utils/rbac';
 import { AdminSaveButton, SaveVisualState } from './AdminSaveButton';
+import type { ChangeRequestTarget } from './AdminChangeRequestModal';
 import {
   Truck,
   Banknote,
@@ -54,6 +56,9 @@ interface AdminOrdersTabProps {
   onOpenLabelModal: (order: Order) => void;
   onOpenTrackingModal: (order: Order) => void;
   onCopyOrderAwb: (orderId: string, awb: string) => void;
+  isExecutive?: boolean;
+  isSuperAdmin?: boolean;
+  onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
 }
 
 const COURIER_PRESETS = [
@@ -91,10 +96,14 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   onOpenLabelModal,
   onOpenTrackingModal,
   onCopyOrderAwb,
+  isExecutive = false,
+  isSuperAdmin = false,
+  onRequestChangeOrDelete,
 }) => {
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderQuickDraft>>({});
   const [orderSaveStates, setOrderSaveStates] = useState<Record<string, SaveVisualState>>({});
   const timersRef = useRef<number[]>([]);
+  const dlpProps = getExecutiveTableDlpProps(isExecutive);
 
   useEffect(() => {
     return () => {
@@ -179,7 +188,9 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             <span>Orders &amp; FShip / Delhivery Dispatch Console ({orders.length})</span>
           </h3>
           <p className="text-xs text-slate-400">
-            Update Status, Courier Partner &amp; AWB Tracking directly on any order card and click Save Changes without exiting.
+            {isExecutive
+              ? 'View order status, shipping destination, and items. Use Request Change or Request Delete for modifications.'
+              : 'Update Status, Courier Partner & AWB Tracking directly on any order card and click Save Changes without exiting.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -191,16 +202,18 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             <Banknote className="w-4 h-4" />
             <span>COD Report ({codOrdersCount})</span>
           </button>
-          <button
-            type="button"
-            onClick={() => exportOrdersToExcel(orders)}
-            disabled={orders.length === 0}
-            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all active:scale-95"
-            title="सभी ऑर्डर्स की Excel Sheet (.xlsx) डाउनलोड करें"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
-            <span>Export Orders (.xlsx)</span>
-          </button>
+          {!isExecutive && (
+            <button
+              type="button"
+              onClick={() => exportOrdersToExcel(orders)}
+              disabled={orders.length === 0}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition-all active:scale-95"
+              title="सभी ऑर्डर्स की Excel Sheet (.xlsx) डाउनलोड करें"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
+              <span>Export Orders (.xlsx)</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -292,7 +305,12 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
         </span>
       </div>
 
-      <div className="space-y-4">
+      <div
+        className={`space-y-4 ${dlpProps.className}`}
+        onCopy={dlpProps.onCopy}
+        onCut={dlpProps.onCut}
+        onContextMenu={dlpProps.onContextMenu}
+      >
         {filteredPipelineOrders.length === 0 ? (
           <div className="p-8 text-center text-slate-400 bg-[#141822] rounded-xl border border-slate-800">
             <ShoppingCart className="w-10 h-10 mx-auto text-slate-600 mb-2" />
@@ -328,67 +346,122 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                       )}
                     </div>
                     <p className="text-sm font-bold text-white mt-0.5 break-words">
-                      {order.customer.fullName} ({order.customer.phone})
+                      {order.customer.fullName} ({isExecutive ? maskPhone(order.customer.phone) : order.customer.phone})
                     </p>
+                    {isSuperAdmin && order.createdBy && (
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        Created by: <span className="text-slate-200 font-semibold">{order.createdBy}</span>
+                      </p>
+                    )}
                   </div>
 
-                  {/* Status Badges & Edit/Delete */}
+                  {/* Status Badges & Edit/Delete or Request Change/Delete */}
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdatePaymentStatus(
-                          order.id,
-                          order.paymentStatus?.toLowerCase() === 'paid' ? 'pending' : 'paid'
-                        )
-                      }
-                      className={`text-xs px-2.5 py-1 rounded font-bold uppercase transition-colors max-w-full truncate ${
-                        order.paymentStatus?.toLowerCase() === 'paid'
-                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                          : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                      }`}
-                      title={
-                        order.razorpayPaymentId
-                          ? `Razorpay ID: ${order.razorpayPaymentId} · Click to toggle Paid/Pending`
-                          : 'Click to toggle Paid/Pending'
-                      }
-                    >
-                      {order.paymentStatus} ({order.paymentMethod})
-                      {order.razorpayPaymentId ? ` · ${order.razorpayPaymentId}` : ''}
-                    </button>
+                    {isExecutive ? (
+                      <span
+                        className={`text-xs px-2.5 py-1 rounded font-bold uppercase max-w-full truncate ${
+                          order.paymentStatus?.toLowerCase() === 'paid'
+                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                        }`}
+                      >
+                        {order.paymentStatus} ({order.paymentMethod})
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePaymentStatus(
+                            order.id,
+                            order.paymentStatus?.toLowerCase() === 'paid' ? 'pending' : 'paid'
+                          )
+                        }
+                        className={`text-xs px-2.5 py-1 rounded font-bold uppercase transition-colors max-w-full truncate ${
+                          order.paymentStatus?.toLowerCase() === 'paid'
+                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                        }`}
+                        title={
+                          order.razorpayPaymentId
+                            ? `Razorpay ID: ${order.razorpayPaymentId} · Click to toggle Paid/Pending`
+                            : 'Click to toggle Paid/Pending'
+                        }
+                      >
+                        {order.paymentStatus} ({order.paymentMethod})
+                        {order.razorpayPaymentId ? ` · ${order.razorpayPaymentId}` : ''}
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenEditOrder(order)}
-                      className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm"
-                      title="Edit Complete Order Details (पूरा आर्डर एडिट करें)"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Full Edit</span>
-                    </button>
+                    {isExecutive ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestChangeOrDelete?.({
+                              itemType: 'order',
+                              actionType: 'edit',
+                              itemId: order.id,
+                              itemName: `Order #${order.id} (${order.customer.fullName})`,
+                            })
+                          }
+                          className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-sky-400" />
+                          <span>Request Change</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestChangeOrDelete?.({
+                              itemType: 'order',
+                              actionType: 'delete',
+                              itemId: order.id,
+                              itemName: `Order #${order.id} (${order.customer.fullName})`,
+                            })
+                          }
+                          className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                          <span>Request Delete</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEditOrder(order)}
+                          className="px-2.5 py-1.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white rounded-lg border border-sky-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm"
+                          title="Edit Complete Order Details (पूरा आर्डर एडिट करें)"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-sky-400" />
+                          <span>Full Edit</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteOrderRequest(order)}
-                      className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm"
-                      title="Delete Order (आर्डर हटाएं)"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-                      <span>Delete</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteOrderRequest(order)}
+                          className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 hover:text-white rounded-lg border border-rose-800 flex items-center gap-1 font-semibold text-xs transition-colors shadow-sm"
+                          title="Delete Order (आर्डर हटाएं)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                          <span>Delete</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onViewInvoice(order)}
-                      className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
-                      title="Print Tax Invoice"
-                    >
-                      <Printer className="w-4 h-4" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => onViewInvoice(order)}
+                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
+                          title="Print Tax Invoice"
+                        >
+                          <Printer className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {/* DIRECT INLINE SAVE BAR: Order Status, Payment Status, Courier & AWB Tracking */}
+                {/* DIRECT INLINE SAVE BAR: Hidden for Executives */}
+                {!isExecutive && (
                 <div className="p-3 bg-slate-950/85 border border-slate-800 rounded-xl space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
@@ -484,10 +557,11 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* 1-CLICK SHIPPING WORKFLOW ACTION BAR */}
                 <div className="flex flex-wrap items-center gap-2 bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5">
-                  {order.orderStatus === 'pending' && (
+                  {!isExecutive && order.orderStatus === 'pending' && (
                     <button
                       type="button"
                       onClick={() => onQuickConfirmOrder(order)}
@@ -498,7 +572,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                     </button>
                   )}
 
-                  {order.orderStatus !== 'cancelled' && order.orderStatus !== 'delivered' && (
+                  {!isExecutive && order.orderStatus !== 'cancelled' && order.orderStatus !== 'delivered' && (
                     <button
                       type="button"
                       onClick={() => onOpenShippingPrompt(order.id, order.trackingNumber)}
@@ -513,14 +587,22 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenLabelModal(order)}
-                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition"
-                  >
-                    <Tag className="w-3.5 h-3.5" />
-                    <span>Generate Label (लेबल प्रिंट)</span>
-                  </button>
+                  {!isExecutive && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLabelModal(order)}
+                      className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-1.5 shadow-sm transition"
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                      <span>Generate Label (लेबल प्रिंट)</span>
+                    </button>
+                  )}
+
+                  {isExecutive && (
+                    <span className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 font-bold uppercase text-[10px]">
+                      Status: {order.orderStatus}
+                    </span>
+                  )}
 
                   <button
                     type="button"
@@ -641,23 +723,25 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                       </span>
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onCopyOrderAwb(order.id, order.trackingNumber!)}
-                        className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-sky-500/40 text-sky-200 text-[11px] font-bold inline-flex items-center gap-1"
-                      >
-                        {copiedAwbOrderId === order.id ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-400" />
-                            <span>AWB Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span>Copy AWB</span>
-                          </>
-                        )}
-                      </button>
+                      {!isExecutive && (
+                        <button
+                          type="button"
+                          onClick={() => onCopyOrderAwb(order.id, order.trackingNumber!)}
+                          className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-sky-500/40 text-sky-200 text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          {copiedAwbOrderId === order.id ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span>AWB Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy AWB</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onOpenTrackingModal(order)}

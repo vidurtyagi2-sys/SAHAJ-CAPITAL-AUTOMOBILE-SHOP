@@ -34,7 +34,14 @@ import {
   BlogPost,
   WalkInSale,
   ReturnRequest,
+  StaffSession,
+  ApprovalRequest,
+  ApprovalItemType,
+  ApprovalActionType,
 } from '../types';
+import { AdminRole, SUPER_ADMIN_EMAIL, isSuperAdminEmail } from '../utils/rbac';
+import { apiUrl } from '../utils/apiBase';
+import { setExecutiveExportBlocked } from '../utils/excelExport';
 import {
   INITIAL_PRODUCTS,
   INITIAL_ORDERS,
@@ -361,6 +368,25 @@ interface StoreContextType {
   updateReturnRequest: (id: string, updates: Partial<ReturnRequest>) => void;
   deleteReturnRequest: (id: string) => void;
   resetToDefaults: () => void;
+  // RBAC & DLP additions
+  adminRole: AdminRole | null;
+  isSuperAdmin: boolean;
+  isExecutive: boolean;
+  staffSession: StaffSession | null;
+  myApprovalRequests: ApprovalRequest[];
+  pendingApprovalsCount: number;
+  loginStaffExecutive: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  logoutStaffExecutive: () => Promise<void>;
+  refreshExecutiveWorkspace: () => Promise<void>;
+  submitApprovalRequest: (input: {
+    itemType: ApprovalItemType;
+    actionType: ApprovalActionType;
+    itemId: string;
+    itemName: string;
+    reason: string;
+    proposedChanges?: string;
+  }) => Promise<{ success: boolean; request?: ApprovalRequest; error?: string }>;
+  syncSnapshotWithRbacServer: (acknowledgedIds?: string[]) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
@@ -404,6 +430,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [returnRequests]);
 
   const [adminMode, setAdminMode] = useState<boolean>(false);
+  // In-memory only: Executive Bearer token is NEVER stored in localStorage or sessionStorage
+  const [staffSession, setStaffSession] = useState<StaffSession | null>(null);
+  const [executiveWorkspace, setExecutiveWorkspace] = useState<{
+    products: SparePart[];
+    orders: Order[];
+    walkInSales: WalkInSale[];
+    customerAccounts: CustomerAccount[];
+    returnRequests: ReturnRequest[];
+    categories: string[];
+    teamMembers: TeamMember[];
+    blogs: BlogPost[];
+    settings: StoreSettings;
+    myApprovalRequests: ApprovalRequest[];
+  } | null>(null);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
+  const processedPendingEntryIdsRef = useRef<Set<string>>(new Set());
+
   const [selectedBike, setSelectedBike] = useState<SelectedBike | null>(loadInitialSelectedBike);
   const [includeUniversalParts, setIncludeUniversalParts] = useState<boolean>(() => {
     const saved = safeLocalGet('sahaj_include_universal');
@@ -467,6 +510,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [authError, setAuthError] = useState<string | null>(null);
   const [remoteSettingsCategories, setRemoteSettingsCategories] = useState<string[]>([]);
   const [pendingLocalChangesCount, setPendingLocalChangesCount] = useState<number>(countPendingLocalChanges);
+
+  const isSuperAdmin = Boolean(isFirebaseAdmin && isSuperAdminEmail(firebaseUser?.email));
+  const isExecutive = Boolean(!isSuperAdmin && staffSession);
+  const adminRole: AdminRole | null = isSuperAdmin
+    ? 'super_admin'
+    : isExecutive
+      ? 'executive'
+      : null;
+
+  useEffect(() => {
+    setExecutiveExportBlocked(isExecutive);
+  }, [isExecutive]);
 
   const productCreatedAtRef = useRef<Map<string, Timestamp>>(new Map());
   const orderMetaRef = useRef<Map<string, OrderDocMeta>>(new Map());
@@ -587,18 +642,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       if (isAuthorizedAdminEmail(user.email)) {
         setIsFirebaseAdmin(true);
+        setStaffSession(null);
+        setExecutiveWorkspace(null);
         setFirebaseAuthReady(true);
         return;
       }
 
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-        setIsFirebaseAdmin(adminSnap.exists());
-      } catch {
-        setIsFirebaseAdmin(false);
-      } finally {
-        setFirebaseAuthReady(true);
-      }
+      setIsFirebaseAdmin(false);
+      setFirebaseAuthReady(true);
     });
 
     return () => unsubAuth();
@@ -611,7 +662,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const path = 'products';
     const PRODUCTS_QUERY_LIMIT = 3000;
     const productsQuery = query(collection(db, path), limit(PRODUCTS_QUERY_LIMIT));
-    const useRealtimeAdminListener = isFirebaseAdmin || adminMode;
+    const useRealtimeAdminListener = isSuperAdmin || (adminMode && !isExecutive);
     let cancelled = false;
     let unsub: (() => void) | null = null;
 
@@ -1320,12 +1371,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       if (isAuthorizedAdminEmail(user.email)) {
         setIsFirebaseAdmin(true);
+        setStaffSession(null);
+        setExecutiveWorkspace(null);
         return { isAdmin: true, emailVerified: true };
       }
-      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-      const allowed = adminSnap.exists();
-      setIsFirebaseAdmin(allowed);
-      return { isAdmin: allowed, emailVerified: true };
+      setIsFirebaseAdmin(false);
+      return { isAdmin: false, emailVerified: true };
     } catch {
       return { isAdmin: false, emailVerified: Boolean(auth.currentUser?.emailVerified) };
     }
@@ -1336,7 +1387,273 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     await signOut(auth);
   };
 
+  const fetchExecutiveWorkspace = async (tokenOverride?: string) => {
+    const token = tokenOverride || staffSession?.token;
+    if (!token) return;
+    try {
+      const resp = await fetch(apiUrl('/api/staff/workspace'), {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (resp.status === 401) {
+        setStaffSession(null);
+        setExecutiveWorkspace(null);
+        setAdminMode(false);
+        return;
+      }
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data) return;
+      setExecutiveWorkspace({
+        products: Array.isArray(data.products) ? data.products : [],
+        orders: Array.isArray(data.orders) ? data.orders : [],
+        walkInSales: Array.isArray(data.walkInSales) ? data.walkInSales : [],
+        customerAccounts: Array.isArray(data.customerAccounts) ? data.customerAccounts : [],
+        returnRequests: Array.isArray(data.returnRequests) ? data.returnRequests : [],
+        categories: Array.isArray(data.categories) ? data.categories : [],
+        teamMembers: Array.isArray(data.teamMembers) ? data.teamMembers : [],
+        blogs: Array.isArray(data.blogs) ? data.blogs : [],
+        settings: data.settings ? mergeFirestoreSettingsDoc(INITIAL_SETTINGS, data.settings) : INITIAL_SETTINGS,
+        myApprovalRequests: Array.isArray(data.myApprovalRequests) ? data.myApprovalRequests : [],
+      });
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  const loginStaffExecutive = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const resp = await fetch(apiUrl('/api/staff/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        success?: boolean;
+        token?: string;
+        staff?: StaffSession['staff'];
+        expiresInMs?: number;
+        error?: string;
+      };
+      if (!resp.ok || !data.success || !data.token || !data.staff) {
+        return { success: false, error: data.error || 'Invalid executive credentials.' };
+      }
+      const nextSession: StaffSession = {
+        token: data.token,
+        role: 'executive',
+        staff: data.staff,
+        expiresInMs: data.expiresInMs || 12 * 60 * 60 * 1000,
+      };
+      setStaffSession(nextSession);
+      await fetchExecutiveWorkspace(nextSession.token);
+      setAdminMode(true);
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Unable to reach staff authentication service.',
+      };
+    }
+  };
+
+  const logoutStaffExecutive = async () => {
+    const token = staffSession?.token;
+    setStaffSession(null);
+    setExecutiveWorkspace(null);
+    setAdminMode(false);
+    if (!token) return;
+    await fetch(apiUrl('/api/staff/logout'), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {
+      // Best-effort server revocation
+    });
+  };
+
+  const refreshExecutiveWorkspace = async () => {
+    if (!staffSession?.token) return;
+    await fetchExecutiveWorkspace(staffSession.token);
+  };
+
+  const submitApprovalRequest: StoreContextType['submitApprovalRequest'] = async (input) => {
+    if (!staffSession?.token) {
+      return { success: false, error: 'Executive session expired. Please log in again.' };
+    }
+    try {
+      const resp = await fetch(apiUrl('/api/staff/approval-requests'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${staffSession.token}`,
+        },
+        body: JSON.stringify(input),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        success?: boolean;
+        request?: ApprovalRequest;
+        error?: string;
+      };
+      if (resp.status === 401) {
+        setStaffSession(null);
+        setExecutiveWorkspace(null);
+        setAdminMode(false);
+        return { success: false, error: 'Your executive session was deactivated or expired.' };
+      }
+      if (!resp.ok || !data.success || !data.request) {
+        return { success: false, error: data.error || 'Could not submit request.' };
+      }
+      const createdReq = data.request;
+      setExecutiveWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              myApprovalRequests: [
+                createdReq,
+                ...prev.myApprovalRequests.filter((r) => r.id !== createdReq.id),
+              ],
+            }
+          : prev
+      );
+      return { success: true, request: createdReq };
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Unable to submit request right now.',
+      };
+    }
+  };
+
+  const syncSnapshotWithRbacServer = async (acknowledgedIds?: string[]) => {
+    if (!isSuperAdmin || !auth.currentUser) return;
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (!token) return;
+      const resp = await fetch(apiUrl('/api/rbac/sync-snapshot'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          products: productsRef.current,
+          orders: ordersRef.current,
+          walkInSales: walkInSalesRef.current,
+          customerAccounts: customerAccountsRef.current,
+          returnRequests: returnRequestsRef.current,
+          categories: effectiveCategories,
+          teamMembers,
+          blogs,
+          settings,
+          ...(Array.isArray(acknowledgedIds) && acknowledgedIds.length > 0
+            ? { acknowledgedEntryIds: acknowledgedIds }
+            : {}),
+        }),
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json().catch(() => null)) as {
+        pendingApprovalsCount?: number;
+        pendingEntries?: Array<{
+          id: string;
+          entryType: 'product' | 'walkin_sale' | 'customer' | 'return';
+          payload: Record<string, unknown>;
+          createdBy: string;
+          createdByEmail: string;
+          createdAt: string;
+        }>;
+      } | null;
+      if (!data) return;
+      if (typeof data.pendingApprovalsCount === 'number') {
+        setPendingApprovalsCount(data.pendingApprovalsCount);
+      }
+
+      if (Array.isArray(data.pendingEntries) && data.pendingEntries.length > 0) {
+        const newlyAckIds: string[] = [];
+        for (const entry of data.pendingEntries) {
+          newlyAckIds.push(entry.id);
+          if (processedPendingEntryIdsRef.current.has(entry.id)) continue;
+          processedPendingEntryIdsRef.current.add(entry.id);
+
+          if (entry.entryType === 'product') {
+            const p = mapFirestoreProductDoc(entry.id, entry.payload);
+            p.createdBy = entry.createdBy;
+            p.createdByEmail = entry.createdByEmail;
+            if (!productsRef.current.some((cur) => cur.id === p.id)) {
+              setProducts((prev) => sortStoreProducts([p, ...prev.filter((x) => x.id !== p.id)]));
+              void persistProductDoc(p, true, productCreatedAtRef.current);
+            }
+          } else if (entry.entryType === 'walkin_sale') {
+            const w = mapFirestoreWalkInDoc(entry.id, entry.payload);
+            w.createdBy = entry.createdBy;
+            w.createdByEmail = entry.createdByEmail;
+            if (!walkInSalesRef.current.some((cur) => cur.id === w.id)) {
+              const nextSales = sortWalkInSales([w, ...walkInSalesRef.current]);
+              setWalkInSales(nextSales);
+              saveLocalWalkInSales(nextSales);
+              void persistWalkInSaleDoc(w, true, walkInCreatedAtRef.current);
+            }
+          } else if (entry.entryType === 'customer') {
+            const c = mapFirestoreCustomerDoc(entry.id, entry.payload);
+            c.createdBy = entry.createdBy;
+            c.createdByEmail = entry.createdByEmail;
+            if (!customerAccountsRef.current.some((cur) => cur.id === c.id)) {
+              setCustomerAccounts((prev) => [c, ...prev.filter((x) => x.id !== c.id)]);
+              void persistCustomerProfileDoc(c, true, customerCreatedAtRef.current);
+            }
+          } else if (entry.entryType === 'return') {
+            const r = mapFirestoreReturnRequestDoc(entry.id, entry.payload);
+            r.createdBy = entry.createdBy;
+            r.createdByEmail = entry.createdByEmail;
+            if (!returnRequestsRef.current.some((cur) => cur.id === r.id)) {
+              const nextReqs = sortReturnRequests([r, ...returnRequestsRef.current]);
+              setReturnRequests(nextReqs);
+              saveLocalReturnRequests(nextReqs);
+              void createReturnRequestDoc(r);
+            }
+          }
+        }
+        if (newlyAckIds.length > 0 && !acknowledgedIds) {
+          window.setTimeout(() => {
+            void syncSnapshotWithRbacServer(newlyAckIds);
+          }, 250);
+        }
+      }
+    } catch {
+      // Non-blocking sync
+    }
+  };
+
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    const timer = window.setTimeout(() => {
+      void syncSnapshotWithRbacServer();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [
+    isSuperAdmin,
+    adminMode,
+    products,
+    orders,
+    walkInSales,
+    customerAccounts,
+    returnRequests,
+    effectiveCategories,
+    settings,
+    teamMembers,
+    blogs,
+  ]);
+
   const syncLocalDataToFirebase = async () => {
+    if (!isSuperAdmin) {
+      return {
+        success: false,
+        syncedProducts: 0,
+        syncedOrders: 0,
+        error: 'Only Super Admin can sync directly to Firebase.',
+      };
+    }
     setFirebaseSyncing(true);
     try {
       const result = await syncAllLocalDataToFirestore({
@@ -1540,12 +1857,99 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCurrentUser((prev) => (prev ? { ...prev, ...data } : null));
   };
 
+  const syncExecutiveEntryToServer = async (
+    entryType: 'product' | 'walkin_sale' | 'customer' | 'return',
+    payload: Record<string, unknown>,
+    tempId: string
+  ) => {
+    if (!staffSession?.token) return;
+    try {
+      const resp = await fetch(apiUrl('/api/staff/entries'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${staffSession.token}`,
+        },
+        body: JSON.stringify({ entryType, payload }),
+      });
+      if (resp.status === 401) {
+        setStaffSession(null);
+        setExecutiveWorkspace(null);
+        setAdminMode(false);
+        return;
+      }
+      const data = (await resp.json().catch(() => null)) as {
+        success?: boolean;
+        entry?: Record<string, unknown>;
+      } | null;
+      if (!resp.ok || !data?.success || !data.entry) {
+        return;
+      }
+      const serverEntry = data.entry;
+      setExecutiveWorkspace((prev) => {
+        if (!prev) return prev;
+        if (entryType === 'product') {
+          const mapped = mapFirestoreProductDoc(String(serverEntry.id || tempId), serverEntry);
+          return {
+            ...prev,
+            products: sortStoreProducts([
+              mapped,
+              ...prev.products.filter((p) => p.id !== tempId && p.id !== mapped.id),
+            ]),
+          };
+        }
+        if (entryType === 'walkin_sale') {
+          const mapped = mapFirestoreWalkInDoc(String(serverEntry.id || tempId), serverEntry);
+          return {
+            ...prev,
+            walkInSales: sortWalkInSales([
+              mapped,
+              ...prev.walkInSales.filter((s) => s.id !== tempId && s.id !== mapped.id),
+            ]),
+          };
+        }
+        if (entryType === 'customer') {
+          const mapped = mapFirestoreCustomerDoc(String(serverEntry.id || tempId), serverEntry);
+          return {
+            ...prev,
+            customerAccounts: [
+              mapped,
+              ...prev.customerAccounts.filter((c) => c.id !== tempId && c.id !== mapped.id),
+            ],
+          };
+        }
+        const mapped = mapFirestoreReturnRequestDoc(String(serverEntry.id || tempId), serverEntry);
+        return {
+          ...prev,
+          returnRequests: sortReturnRequests([
+            mapped,
+            ...prev.returnRequests.filter((r) => r.id !== tempId && r.id !== mapped.id),
+          ]),
+        };
+      });
+    } catch {
+      // Non-blocking fallback
+    }
+  };
+
   // ============================================================================
   // Catalog, Category, Cart & Order Operations
   // ============================================================================
   const addProduct = (partData: Omit<SparePart, 'id' | 'createdAt' | 'rating' | 'reviewCount'>) => {
     const cleanImages = getValidProductImages(partData.imageUrl, partData.images);
     const cleanCategory = (partData.category || 'Brakes').trim() || 'Brakes';
+    const createdByLabel =
+      isExecutive && staffSession
+        ? `${staffSession.staff.name} (${staffSession.staff.email})`
+        : isSuperAdmin
+          ? `Super Admin (${SUPER_ADMIN_EMAIL})`
+          : undefined;
+    const createdByEmailValue =
+      isExecutive && staffSession
+        ? staffSession.staff.email
+        : isSuperAdmin
+          ? SUPER_ADMIN_EMAIL
+          : undefined;
 
     const newPart: SparePart = {
       ...partData,
@@ -1556,10 +1960,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createdAt: new Date().toISOString(),
       rating: 5.0,
       reviewCount: 1,
+      ...(createdByLabel ? { createdBy: createdByLabel } : {}),
+      ...(createdByEmailValue ? { createdByEmail: createdByEmailValue } : {}),
     };
+
+    if (isExecutive && staffSession) {
+      setExecutiveWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              products: sortStoreProducts([newPart, ...prev.products]),
+              categories: mergeCategoriesWithProducts(prev.categories, [newPart]),
+            }
+          : prev
+      );
+      void syncExecutiveEntryToServer('product', newPart as unknown as Record<string, unknown>, newPart.id);
+      return newPart;
+    }
+
     setProducts((prev) => sortStoreProducts([newPart, ...prev]));
     setCategories((prev) => mergeCategoriesWithProducts(prev, [newPart]));
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       void persistProductToFirestore(newPart);
       if (!effectiveCategories.some((c) => c.toLowerCase() === cleanCategory.toLowerCase())) {
         void persistSettingsToFirestore(settings, [...effectiveCategories, cleanCategory]);
@@ -1575,6 +1996,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateProduct = (id: string, updatedFields: Partial<SparePart>) => {
+    if (isExecutive) return;
     const existing = productsRef.current.find((p) => p.id === id);
     if (!existing) return;
 
@@ -1610,7 +2032,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCart((prev) => prev.map((item) => (item.part.id === id ? { ...item, part: finalPart } : item)));
     setCategories((prev) => mergeCategoriesWithProducts(prev, [finalPart]));
 
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       void persistProductToFirestore(finalPart);
     } else {
       const pending = readPendingLocalProducts();
@@ -1625,6 +2047,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     id: string,
     updatedFields: Partial<SparePart>
   ): Promise<boolean> => {
+    if (isExecutive) return false;
     const existing = productsRef.current.find((p) => p.id === id);
     if (!existing) return false;
 
@@ -1655,7 +2078,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       heavyBase64SizeKb: nextBase64Kb,
     };
 
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       const ok = await persistProductDoc(finalPart, true, productCreatedAtRef.current);
       if (!ok) return false;
 
@@ -1684,6 +2107,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     items,
     onProgress
   ) => {
+    if (isExecutive || !isSuperAdmin) {
+      return {
+        success: false,
+        restoredCount: 0,
+        updatedCount: 0,
+        createdCount: 0,
+        skippedCount: items.length,
+        failedCount: 0,
+        error: 'Only Super Admin can restore product backups.',
+      };
+    }
     const res = await restoreProductsBackupToFirestore(items, {
       isFirebaseAdmin,
       existingProducts: productsRef.current,
@@ -1700,7 +2134,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         readPendingLocalCategories()
       );
       setCategories(nextCats);
-      if (isFirebaseAdmin && nextCats.length !== effectiveCategories.length) {
+      if (isSuperAdmin && nextCats.length !== effectiveCategories.length) {
         void persistSettingsToFirestore(settings, nextCats, res.mergedProducts);
       }
       markSyncedNow();
@@ -1718,9 +2152,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteProduct = (id: string) => {
+    if (isExecutive) return;
     setProducts((prev) => prev.filter((p) => p.id !== id));
     removeFromCart(id);
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       const pending = readPendingLocalProducts();
       if (pending.upserts[id]) {
         delete pending.upserts[id];
@@ -1740,14 +2175,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const addCategory = (name: string): { success: boolean; message: string } => {
     const trimmed = name.trim();
     if (!trimmed) {
-      return { success: false, message: 'Category name cannot be empty (कैटेगरी का नाम खाली नहीं हो सकता)' };
+      return { success: false, message: 'Category name cannot be empty' };
     }
-    if (effectiveCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
-      return { success: false, message: `Category "${trimmed}" already exists (यह कैटेगरी पहले से मौजूद है)` };
+    const currentCats =
+      isExecutive && executiveWorkspace?.categories?.length
+        ? executiveWorkspace.categories
+        : effectiveCategories;
+    if (currentCats.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      return { success: false, message: `Category "${trimmed}" already exists` };
     }
-    const nextCats = [...effectiveCategories, trimmed];
+    const nextCats = [...currentCats, trimmed];
+    if (isExecutive) {
+      setExecutiveWorkspace((prev) => (prev ? { ...prev, categories: nextCats } : prev));
+      return { success: true, message: `Category "${trimmed}" added for new part entry.` };
+    }
     setCategories(nextCats);
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       void persistSettingsToFirestore(settings, nextCats);
     } else {
       const pendingCats = readPendingLocalCategories();
@@ -1756,19 +2199,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshPendingCounter();
       }
     }
-    return { success: true, message: `Category "${trimmed}" successfully added (कैटेगरी जोड़ दी गई)!` };
+    return { success: true, message: `Category "${trimmed}" successfully added!` };
   };
 
   const editCategory = (oldName: string, newName: string): { success: boolean; message: string } => {
+    if (isExecutive) {
+      return { success: false, message: 'Executives cannot edit categories. Request a change instead.' };
+    }
     const trimmed = newName.trim();
     if (!trimmed) {
-      return { success: false, message: 'New category name cannot be empty (नया नाम खाली नहीं हो सकता)' };
+      return { success: false, message: 'New category name cannot be empty' };
     }
     if (
       trimmed.toLowerCase() !== oldName.toLowerCase() &&
       effectiveCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())
     ) {
-      return { success: false, message: `Category name "${trimmed}" already in use (यह नाम पहले से मौजूद है)` };
+      return { success: false, message: `Category name "${trimmed}" already in use` };
     }
     const nextCats = effectiveCategories.map((c) => (c === oldName ? trimmed : c));
     setCategories(nextCats);
@@ -1779,7 +2225,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     setProducts((prev) => prev.map((p) => affectedMap.get(p.id) || p));
     if (selectedCategory === oldName) setSelectedCategory(trimmed);
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       void persistSettingsToFirestore(settings, nextCats);
       affectedProducts.forEach((p) => void persistProductToFirestore(p));
     } else {
@@ -1801,11 +2247,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     categoryName: string,
     moveProductsToCategory?: string
   ): { success: boolean; message: string } => {
+    if (isExecutive) {
+      return { success: false, message: 'Executives cannot delete categories. Request a deletion instead.' };
+    }
     const targetLower = categoryName.trim().toLowerCase();
     if (effectiveCategories.length <= 1) {
       return {
         success: false,
-        message: 'At least one category must exist (कम से कम 1 कैटेगरी रहना ज़रूरी है).',
+        message: 'At least one category must exist.',
       };
     }
 
@@ -1813,7 +2262,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (nextCats.length === 0) {
       return {
         success: false,
-        message: 'At least one category must exist (कम से कम 1 कैटेगरी रहना ज़रूरी है).',
+        message: 'At least one category must exist.',
       };
     }
 
@@ -1850,7 +2299,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setSelectedCategory('All');
     }
 
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       reassignedProducts.forEach((p) => void persistProductToFirestore(p));
       void persistSettingsToFirestore(settings, nextCats, nextProductsList);
     } else {
@@ -1877,11 +2326,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateStock = (id: string, delta: number, queueIfNonAdmin = true) => {
+    if (isExecutive) return;
     const existing = productsRef.current.find((p) => p.id === id);
     if (!existing) return;
     const finalPart: SparePart = { ...existing, stock: Math.max(0, existing.stock + delta) };
     setProducts((prev) => prev.map((p) => (p.id === id ? finalPart : p)));
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       void persistProductToFirestore(finalPart);
     } else if (queueIfNonAdmin) {
       const pending = readPendingLocalProducts();
@@ -2204,6 +2654,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     courierName?: string,
     trackingNumber?: string
   ) => {
+    if (isExecutive) return;
     const existing = ordersRef.current.find((o) => o.id === orderId);
     if (!existing) return;
     const updatedOrder = buildUpdatedOrderStatusRecord(existing, status, courierName, trackingNumber);
@@ -2212,6 +2663,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updatePaymentStatus = (orderId: string, status: Order['paymentStatus']) => {
+    if (isExecutive) return;
     const existing = ordersRef.current.find((o) => o.id === orderId);
     if (!existing) return;
     const updatedOrder: Order = { ...existing, paymentStatus: status };
@@ -2220,6 +2672,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const editOrder = (orderId: string, updatedFields: Partial<Order>) => {
+    if (isExecutive) return;
     const existing = ordersRef.current.find((o) => o.id === orderId);
     if (!existing) return;
     const merged: Order = {
@@ -2232,6 +2685,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteOrder = (orderId: string) => {
+    if (isExecutive) return;
     setOrders((prev) => {
       const next = prev.filter((o) => o.id !== orderId);
       try {
@@ -2251,10 +2705,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const bulkDeleteProducts = (productIds: string[]) => {
-    if (!productIds || productIds.length === 0) return;
+    if (isExecutive || !productIds || productIds.length === 0) return;
     const idSet = new Set(productIds);
     setProducts((prev) => prev.filter((p) => !idSet.has(p.id)));
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       productIds.forEach((id) => {
         removeFromCart(id);
         void deleteProductFromFirestore(id);
@@ -2272,6 +2726,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateSettings = (newSettings: Partial<StoreSettings>) => {
+    if (isExecutive) return;
     const merged = { ...settings, ...newSettings };
     setSettings(merged);
     void persistSettingsToFirestore(merged, effectiveCategories);
@@ -2281,6 +2736,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     priorityOrder: string[],
     homePriorityCategories: string[]
   ): Promise<boolean> => {
+    if (isExecutive) return false;
     const cleanOrder = Array.from(
       new Set(priorityOrder.map((c) => c.trim()).filter(Boolean))
     ).slice(0, 50);
@@ -2304,17 +2760,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateFshipApiSignature = (signature: string) => {
+    if (isExecutive) return;
     const clean = signature.trim();
     setFshipApiSignature(clean);
     saveLocalFshipSignature(clean);
-    if (isFirebaseAdmin) {
-      void persistFshipSecretsDoc(clean, isFirebaseAdmin).then((ok) => {
+    if (isSuperAdmin) {
+      void persistFshipSecretsDoc(clean, isSuperAdmin).then((ok) => {
         if (ok) markSyncedNow();
       });
     }
   };
 
   const addTeamMember = (memberInput: Omit<TeamMember, 'id' | 'createdAt' | 'order'>): TeamMember => {
+    if (isExecutive) {
+      return {
+        ...memberInput,
+        id: '',
+        order: 0,
+        createdAt: new Date().toISOString(),
+      };
+    }
     const maxOrder = teamMembers.reduce((max, m) => Math.max(max, m.order ?? 0), -1);
     const newMember: TeamMember = {
       ...memberInput,
@@ -2325,11 +2790,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const next = sortTeamMembers([...teamMembers, newMember]);
     setTeamMembers(next);
     saveLocalTeamMembers(next);
-    if (isFirebaseAdmin) {
-      // Ensure starter items are also persisted when admin starts customizing team
+    if (isSuperAdmin) {
       next.forEach((m) => {
         if (m.id === newMember.id || !teamCreatedAtRef.current.has(m.id)) {
-          void persistTeamMemberDoc(m, isFirebaseAdmin, teamCreatedAtRef.current);
+          void persistTeamMemberDoc(m, isSuperAdmin, teamCreatedAtRef.current);
         }
       });
     }
@@ -2337,27 +2801,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateTeamMember = (id: string, updates: Partial<TeamMember>) => {
+    if (isExecutive) return;
     const existing = teamMembers.find((m) => m.id === id);
     if (!existing) return;
     const updated: TeamMember = { ...existing, ...updates, id };
     const next = sortTeamMembers(teamMembers.map((m) => (m.id === id ? updated : m)));
     setTeamMembers(next);
     saveLocalTeamMembers(next);
-    if (isFirebaseAdmin) {
-      void persistTeamMemberDoc(updated, isFirebaseAdmin, teamCreatedAtRef.current);
+    if (isSuperAdmin) {
+      void persistTeamMemberDoc(updated, isSuperAdmin, teamCreatedAtRef.current);
     }
   };
 
   const deleteTeamMember = (id: string) => {
+    if (isExecutive) return;
     const next = teamMembers.filter((m) => m.id !== id);
     setTeamMembers(next);
     saveLocalTeamMembers(next);
-    if (isFirebaseAdmin) {
-      void deleteTeamMemberDoc(id, isFirebaseAdmin, teamCreatedAtRef.current);
+    if (isSuperAdmin) {
+      void deleteTeamMemberDoc(id, isSuperAdmin, teamCreatedAtRef.current);
     }
   };
 
   const reorderTeamMember = (id: string, direction: 'up' | 'down') => {
+    if (isExecutive) return;
     const ordered = sortTeamMembers(teamMembers);
     const idx = ordered.findIndex((m) => m.id === id);
     if (idx === -1) return;
@@ -2370,9 +2837,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const normalized = copy.map((m, i) => ({ ...m, order: i }));
     setTeamMembers(normalized);
     saveLocalTeamMembers(normalized);
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       normalized.forEach((m) => {
-        void persistTeamMemberDoc(m, isFirebaseAdmin, teamCreatedAtRef.current);
+        void persistTeamMemberDoc(m, isSuperAdmin, teamCreatedAtRef.current);
       });
     }
   };
@@ -2380,6 +2847,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const addBlogPost = (
     postInput: Omit<BlogPost, 'id' | 'createdAt' | 'slug'> & { slug?: string }
   ): BlogPost => {
+    if (isExecutive) {
+      return {
+        ...postInput,
+        id: '',
+        slug: '',
+        createdAt: new Date().toISOString(),
+      };
+    }
     const slug =
       (postInput.slug || postInput.title || 'auto-care-guide')
         .toLowerCase()
@@ -2396,10 +2871,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const next = sortBlogPosts([newPost, ...blogs]);
     setBlogs(next);
     saveLocalBlogPosts(next);
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       next.forEach((p) => {
         if (p.id === newPost.id || !blogCreatedAtRef.current.has(p.id)) {
-          void persistBlogPostDoc(p, isFirebaseAdmin, blogCreatedAtRef.current);
+          void persistBlogPostDoc(p, isSuperAdmin, blogCreatedAtRef.current);
         }
       });
     }
@@ -2407,23 +2882,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateBlogPost = (id: string, updates: Partial<BlogPost>) => {
+    if (isExecutive) return;
     const existing = blogs.find((p) => p.id === id);
     if (!existing) return;
     const updated: BlogPost = { ...existing, ...updates, id };
     const next = sortBlogPosts(blogs.map((p) => (p.id === id ? updated : p)));
     setBlogs(next);
     saveLocalBlogPosts(next);
-    if (isFirebaseAdmin) {
-      void persistBlogPostDoc(updated, isFirebaseAdmin, blogCreatedAtRef.current);
+    if (isSuperAdmin) {
+      void persistBlogPostDoc(updated, isSuperAdmin, blogCreatedAtRef.current);
     }
   };
 
   const deleteBlogPost = (id: string) => {
+    if (isExecutive) return;
     const next = blogs.filter((p) => p.id !== id);
     setBlogs(next);
     saveLocalBlogPosts(next);
-    if (isFirebaseAdmin) {
-      void deleteBlogPostDoc(id, isFirebaseAdmin, blogCreatedAtRef.current);
+    if (isSuperAdmin) {
+      void deleteBlogPostDoc(id, isSuperAdmin, blogCreatedAtRef.current);
     }
   };
 
@@ -2435,12 +2912,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     deductStock = true
   ): WalkInSale => {
     const randomSix = Math.floor(100000 + Math.random() * 900000);
+    const createdByLabel =
+      isExecutive && staffSession
+        ? `${staffSession.staff.name} (${staffSession.staff.email})`
+        : isSuperAdmin
+          ? `Super Admin (${SUPER_ADMIN_EMAIL})`
+          : undefined;
+    const createdByEmailValue =
+      isExecutive && staffSession
+        ? staffSession.staff.email
+        : isSuperAdmin
+          ? SUPER_ADMIN_EMAIL
+          : undefined;
+
     const newSale: WalkInSale = {
       ...saleInput,
       id: `SCA-SHOP-${randomSix}`,
       deductedStock: deductStock,
       createdAt: new Date().toISOString(),
+      ...(createdByLabel ? { createdBy: createdByLabel } : {}),
+      ...(createdByEmailValue ? { createdByEmail: createdByEmailValue } : {}),
     };
+
+    if (isExecutive && staffSession) {
+      setExecutiveWorkspace((prev) =>
+        prev ? { ...prev, walkInSales: sortWalkInSales([newSale, ...prev.walkInSales]) } : prev
+      );
+      void syncExecutiveEntryToServer(
+        'walkin_sale',
+        newSale as unknown as Record<string, unknown>,
+        newSale.id
+      );
+      return newSale;
+    }
+
     const next = sortWalkInSales([newSale, ...walkInSalesRef.current]);
     setWalkInSales(next);
     saveLocalWalkInSales(next);
@@ -2453,8 +2958,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
     }
 
-    if (isFirebaseAdmin) {
-      void persistWalkInSaleDoc(newSale, isFirebaseAdmin, walkInCreatedAtRef.current).then(
+    if (isSuperAdmin) {
+      void persistWalkInSaleDoc(newSale, isSuperAdmin, walkInCreatedAtRef.current).then(
         (ok) => {
           if (ok) markSyncedNow();
         }
@@ -2464,14 +2969,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateWalkInSale = (id: string, updates: Partial<WalkInSale>) => {
+    if (isExecutive) return;
     const existing = walkInSalesRef.current.find((s) => s.id === id);
     if (!existing) return;
     const updated: WalkInSale = { ...existing, ...updates, id };
     const next = sortWalkInSales(walkInSalesRef.current.map((s) => (s.id === id ? updated : s)));
     setWalkInSales(next);
     saveLocalWalkInSales(next);
-    if (isFirebaseAdmin) {
-      void persistWalkInSaleDoc(updated, isFirebaseAdmin, walkInCreatedAtRef.current).then(
+    if (isSuperAdmin) {
+      void persistWalkInSaleDoc(updated, isSuperAdmin, walkInCreatedAtRef.current).then(
         (ok) => {
           if (ok) markSyncedNow();
         }
@@ -2480,11 +2986,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteWalkInSale = (id: string) => {
+    if (isExecutive) return;
     const next = walkInSalesRef.current.filter((s) => s.id !== id);
     setWalkInSales(next);
     saveLocalWalkInSales(next);
-    if (isFirebaseAdmin) {
-      void deleteWalkInSaleDoc(id, isFirebaseAdmin, walkInCreatedAtRef.current).then((ok) => {
+    if (isSuperAdmin) {
+      void deleteWalkInSaleDoc(id, isSuperAdmin, walkInCreatedAtRef.current).then((ok) => {
         if (ok) markSyncedNow();
       });
     }
@@ -2499,6 +3006,47 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const cleanEmail = (input.email || '').trim().toLowerCase();
     const cleanPhone = (input.phone || '').trim();
     const phoneDigits = cleanPhone.replace(/\D/g, '').slice(-10);
+    const createdByLabel =
+      isExecutive && staffSession
+        ? `${staffSession.staff.name} (${staffSession.staff.email})`
+        : isSuperAdmin
+          ? `Super Admin (${SUPER_ADMIN_EMAIL})`
+          : undefined;
+    const createdByEmailValue =
+      isExecutive && staffSession
+        ? staffSession.staff.email
+        : isSuperAdmin
+          ? SUPER_ADMIN_EMAIL
+          : undefined;
+
+    if (isExecutive && staffSession) {
+      const execAccount: CustomerAccount = {
+        id: `cust-${Date.now()}`,
+        name: (input.name || 'Customer').trim() || 'Customer',
+        email: cleanEmail,
+        phone: cleanPhone,
+        address: (input.address || '').trim(),
+        city: (input.city || '').trim(),
+        state: (input.state || '').trim(),
+        pincode: (input.pincode || '').replace(/\D/g, '').slice(0, 6),
+        bikeModel: (input.bikeModel || '').trim(),
+        notes: input.notes?.trim() || undefined,
+        password: '',
+        deleted: false,
+        createdAt: new Date().toISOString(),
+        ...(createdByLabel ? { createdBy: createdByLabel } : {}),
+        ...(createdByEmailValue ? { createdByEmail: createdByEmailValue } : {}),
+      };
+      setExecutiveWorkspace((prev) =>
+        prev ? { ...prev, customerAccounts: [execAccount, ...prev.customerAccounts] } : prev
+      );
+      void syncExecutiveEntryToServer(
+        'customer',
+        execAccount as unknown as Record<string, unknown>,
+        execAccount.id
+      );
+      return execAccount;
+    }
 
     // If an old deleted tombstone matches this email/phone, reuse & reactivate it
     const existingTombstone = customerAccountsRef.current.find((a) => {
@@ -2522,6 +3070,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       password: existingTombstone?.password || '',
       deleted: false,
       createdAt: existingTombstone?.createdAt || new Date().toISOString(),
+      ...(createdByLabel ? { createdBy: createdByLabel } : {}),
+      ...(createdByEmailValue ? { createdByEmail: createdByEmailValue } : {}),
     };
 
     setCustomerAccounts((prev) => {
@@ -2531,8 +3081,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return [newAccount, ...prev];
     });
 
-    if (isFirebaseAdmin) {
-      void persistCustomerProfileDoc(newAccount, isFirebaseAdmin, customerCreatedAtRef.current).then(
+    if (isSuperAdmin) {
+      void persistCustomerProfileDoc(newAccount, isSuperAdmin, customerCreatedAtRef.current).then(
         (ok) => {
           if (ok) markSyncedNow();
         }
@@ -2552,6 +3102,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       orderIds?: string[];
     }
   ): CustomerAccount => {
+    if (isExecutive) {
+      return {
+        id: accountId || '',
+        name: updates.name || '',
+        email: '',
+        phone: '',
+        password: '',
+        createdAt: new Date().toISOString(),
+      };
+    }
     const matchEmail = (options?.matchEmail || '').trim().toLowerCase();
     const matchPhoneDigits = (options?.matchPhone || '').replace(/\D/g, '').slice(-10);
 
@@ -2590,8 +3150,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return [merged, ...prev];
     });
 
-    if (isFirebaseAdmin) {
-      void persistCustomerProfileDoc(merged, isFirebaseAdmin, customerCreatedAtRef.current).then(
+    if (isSuperAdmin) {
+      void persistCustomerProfileDoc(merged, isSuperAdmin, customerCreatedAtRef.current).then(
         (ok) => {
           if (ok) markSyncedNow();
         }
@@ -2638,14 +3198,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     orderIds?: string[];
     deleteOrders?: boolean;
   }) => {
+    if (isExecutive) return;
     const emailKey = (target.email || '').trim().toLowerCase();
     const phoneDigits = (target.phone || '').replace(/\D/g, '').slice(-10);
-    const matchingOrderIds = target.orderIds || [];
-
-    // Optionally delete associated orders if admin explicitly checked that option
-    if (target.deleteOrders && matchingOrderIds.length > 0) {
-      matchingOrderIds.forEach((oid) => deleteOrder(oid));
-    }
 
     const existingAccounts = customerAccountsRef.current.filter((a) => {
       if (target.accountId && a.id === target.accountId) return true;
@@ -2654,10 +3209,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return Boolean(eMatch || pMatch);
     });
 
+    const resolvedEmailKey =
+      emailKey || (existingAccounts[0]?.email || '').trim().toLowerCase();
+    const resolvedPhoneDigits =
+      phoneDigits || (existingAccounts[0]?.phone || '').replace(/\D/g, '').slice(-10);
+
+    const matchingOrderIds =
+      target.orderIds ||
+      ordersRef.current
+        .filter((o) => {
+          const oe = (o.customer.email || '').trim().toLowerCase();
+          const op = (o.customer.phone || '').replace(/\D/g, '').slice(-10);
+          return Boolean(
+            (resolvedEmailKey && oe === resolvedEmailKey) ||
+              (resolvedPhoneDigits && op === resolvedPhoneDigits)
+          );
+        })
+        .map((o) => o.id);
+
+    // Optionally delete associated orders if admin explicitly checked that option
+    if (target.deleteOrders && matchingOrderIds.length > 0) {
+      matchingOrderIds.forEach((oid) => deleteOrder(oid));
+    }
+
     const hasRemainingOrders = !target.deleteOrders && matchingOrderIds.length > 0;
 
     if (hasRemainingOrders) {
-      // Keep order history intact, but store a deleted tombstone so this buyer stays removed from Customers Directory
       const primary = existingAccounts[0];
       const tombstone: CustomerAccount = {
         id: primary?.id || target.accountId || `cust-del-${Date.now()}`,
@@ -2684,30 +3261,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return [tombstone, ...cleaned];
       });
 
-      if (isFirebaseAdmin) {
+      if (isSuperAdmin) {
         void persistCustomerProfileDoc(
           tombstone,
-          isFirebaseAdmin,
+          isSuperAdmin,
           customerCreatedAtRef.current
         ).then((ok) => {
           if (ok) markSyncedNow();
         });
         duplicateIds.forEach((dupId) => {
-          void deleteCustomerProfileDoc(dupId, isFirebaseAdmin, customerCreatedAtRef.current);
+          void deleteCustomerProfileDoc(dupId, isSuperAdmin, customerCreatedAtRef.current);
         });
       }
       return;
     }
 
-    // No remaining orders: permanently delete the customer record locally and in Firestore
     const removeIds = new Set(existingAccounts.map((a) => a.id));
     if (target.accountId) removeIds.add(target.accountId);
 
     setCustomerAccounts((prev) => prev.filter((a) => !removeIds.has(a.id)));
 
-    if (isFirebaseAdmin) {
+    if (isSuperAdmin) {
       removeIds.forEach((cid) => {
-        void deleteCustomerProfileDoc(cid, isFirebaseAdmin, customerCreatedAtRef.current).then(
+        void deleteCustomerProfileDoc(cid, isSuperAdmin, customerCreatedAtRef.current).then(
           (ok) => {
             if (ok) markSyncedNow();
           }
@@ -2721,6 +3297,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const randSuffix = Math.floor(100000 + Math.random() * 900000);
     const isVerifiedUid =
       firebaseUser && firebaseUser.emailVerified ? firebaseUser.uid : undefined;
+    const createdByLabel =
+      isExecutive && staffSession
+        ? `${staffSession.staff.name} (${staffSession.staff.email})`
+        : isSuperAdmin
+          ? `Super Admin (${SUPER_ADMIN_EMAIL})`
+          : undefined;
+    const createdByEmailValue =
+      isExecutive && staffSession
+        ? staffSession.staff.email
+        : isSuperAdmin
+          ? SUPER_ADMIN_EMAIL
+          : undefined;
 
     const newReq: ReturnRequest = {
       id: `RET-${randSuffix}`,
@@ -2735,14 +3323,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       itemDetails: input.itemDetails.trim(),
       refundUpiOrBank: input.refundUpiOrBank?.trim() || undefined,
       customerNotes: input.customerNotes?.trim() || undefined,
-      status: isFirebaseAdmin && input.status ? input.status : 'review',
+      status: isSuperAdmin && input.status ? input.status : 'review',
       returnTrackingNumber: input.returnTrackingNumber?.trim() || undefined,
-      refundAmount: isFirebaseAdmin && typeof input.refundAmount === 'number' ? input.refundAmount : 0,
-      refundRef: isFirebaseAdmin ? input.refundRef?.trim() || undefined : undefined,
-      adminNotes: isFirebaseAdmin ? input.adminNotes?.trim() || undefined : undefined,
+      refundAmount: isSuperAdmin && typeof input.refundAmount === 'number' ? input.refundAmount : 0,
+      refundRef: isSuperAdmin ? input.refundRef?.trim() || undefined : undefined,
+      adminNotes: isSuperAdmin ? input.adminNotes?.trim() || undefined : undefined,
       createdAt: nowIso,
       updatedAt: nowIso,
+      ...(createdByLabel ? { createdBy: createdByLabel } : {}),
+      ...(createdByEmailValue ? { createdByEmail: createdByEmailValue } : {}),
     };
+
+    if (isExecutive && adminMode && staffSession) {
+      setExecutiveWorkspace((prev) =>
+        prev ? { ...prev, returnRequests: sortReturnRequests([newReq, ...prev.returnRequests]) } : prev
+      );
+      void syncExecutiveEntryToServer('return', newReq as unknown as Record<string, unknown>, newReq.id);
+      return newReq;
+    }
 
     setReturnRequests((prev) => {
       const next = sortReturnRequests([newReq, ...prev]);
@@ -2758,6 +3356,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const updateReturnRequest = (id: string, updates: Partial<ReturnRequest>) => {
+    if (isExecutive) return;
     const existing = returnRequestsRef.current.find((r) => r.id === id);
     if (!existing) return;
 
@@ -2775,8 +3374,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return next;
     });
 
-    if (isFirebaseAdmin) {
-      void updateReturnRequestDoc(updated, isFirebaseAdmin, returnCreatedAtRef.current).then(
+    if (isSuperAdmin) {
+      void updateReturnRequestDoc(updated, isSuperAdmin, returnCreatedAtRef.current).then(
         (ok) => {
           if (ok) markSyncedNow();
         }
@@ -2785,20 +3384,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteReturnRequest = (id: string) => {
+    if (isExecutive) return;
     setReturnRequests((prev) => {
       const next = prev.filter((r) => r.id !== id);
       saveLocalReturnRequests(next);
       return next;
     });
 
-    if (isFirebaseAdmin) {
-      void deleteReturnRequestDoc(id, isFirebaseAdmin, returnCreatedAtRef.current).then((ok) => {
+    if (isSuperAdmin) {
+      void deleteReturnRequestDoc(id, isSuperAdmin, returnCreatedAtRef.current).then((ok) => {
         if (ok) markSyncedNow();
       });
     }
   };
 
   const resetToDefaults = () => {
+    if (isExecutive || !isSuperAdmin) return;
     void clearCachedProductsFromIDB();
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
@@ -2815,7 +3416,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     connected: firebaseConnected,
     authReady: firebaseAuthReady,
     user: firebaseUser,
-    isAdmin: isFirebaseAdmin,
+    isAdmin: isSuperAdmin,
     syncing: firebaseSyncing,
     cloudProductsCount,
     cloudOrdersCount,
@@ -2826,23 +3427,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     recoveredCategoriesCount,
   };
 
+  // Enforce Data Loss Prevention (DLP) projections for Executive logins
+  const exposedProducts =
+    isExecutive && adminMode && executiveWorkspace && executiveWorkspace.products.length > 0
+      ? executiveWorkspace.products
+      : products;
+  const exposedOrders = isExecutive ? executiveWorkspace?.orders || [] : orders;
+  const exposedWalkInSales = isExecutive ? executiveWorkspace?.walkInSales || [] : walkInSales;
+  const exposedCustomerAccounts = isExecutive
+    ? executiveWorkspace?.customerAccounts || []
+    : customerAccounts;
+  const exposedReturnRequests = isExecutive
+    ? executiveWorkspace?.returnRequests || []
+    : returnRequests;
+  const exposedSettings =
+    isExecutive && adminMode && executiveWorkspace ? executiveWorkspace.settings : settings;
+  const exposedCategories =
+    isExecutive && adminMode && executiveWorkspace && executiveWorkspace.categories.length > 0
+      ? executiveWorkspace.categories
+      : effectiveCategories;
+  const exposedFshipApiSignature = isExecutive ? '' : fshipApiSignature;
+
   return (
     <StoreContext.Provider
       value={{
-        products,
-        orders,
+        products: exposedProducts,
+        orders: exposedOrders,
         cart,
         wishlist,
-        settings,
+        settings: exposedSettings,
         adminMode,
         currentUser,
-        customerAccounts,
+        customerAccounts: exposedCustomerAccounts,
         selectedBike,
         includeUniversalParts,
         setIncludeUniversalParts,
         searchQuery,
         selectedCategory,
-        categories: effectiveCategories,
+        categories: exposedCategories,
         deliveryPincode,
         setDeliveryPincode,
         preferredPaymentType,
@@ -2891,7 +3513,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         bulkDeleteProducts,
         updateSettings,
         saveCategoryDisplayOrder,
-        fshipApiSignature,
+        fshipApiSignature: exposedFshipApiSignature,
         updateFshipApiSignature,
         teamMembers,
         addTeamMember,
@@ -2902,18 +3524,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addBlogPost,
         updateBlogPost,
         deleteBlogPost,
-        walkInSales,
+        walkInSales: exposedWalkInSales,
         addWalkInSale,
         updateWalkInSale,
         deleteWalkInSale,
         addCustomerDirectoryEntry,
         updateCustomerDirectoryEntry,
         deleteCustomerDirectoryEntry,
-        returnRequests,
+        returnRequests: exposedReturnRequests,
         submitReturnRequest,
         updateReturnRequest,
         deleteReturnRequest,
         resetToDefaults,
+        adminRole,
+        isSuperAdmin,
+        isExecutive,
+        staffSession,
+        myApprovalRequests: executiveWorkspace?.myApprovalRequests || [],
+        pendingApprovalsCount,
+        loginStaffExecutive,
+        logoutStaffExecutive,
+        refreshExecutiveWorkspace,
+        submitApprovalRequest,
+        syncSnapshotWithRbacServer,
       }}
     >
       {children}
