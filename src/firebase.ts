@@ -298,6 +298,21 @@ export function sanitizeOrderForFirestore(
   if (order.courierName) payload.courierName = clampStr(order.courierName, 100);
   if (order.fshipOrderId) payload.fshipOrderId = clampStr(order.fshipOrderId, 80);
   if (typeof order.pickupRegistered === 'boolean') payload.pickupRegistered = order.pickupRegistered;
+  if (order.invoiceNumber) payload.invoiceNumber = clampStr(order.invoiceNumber, 64);
+  if (order.customerGstin) payload.customerGstin = clampStr(order.customerGstin, 32).toUpperCase();
+  if (order.gstMode && (['inclusive', 'exclusive', 'none'] as const).includes(order.gstMode)) {
+    payload.gstMode = order.gstMode;
+  } else if (!order.isWalkInBill) {
+    payload.gstMode = 'inclusive';
+  }
+  if (typeof order.gstPercent === 'number' && Number.isFinite(order.gstPercent)) {
+    payload.gstPercent = Math.max(0, Math.min(50, order.gstPercent));
+  } else if (!order.isWalkInBill) {
+    payload.gstPercent = 18;
+  }
+  if (typeof order.gstAmount === 'number' && Number.isFinite(order.gstAmount)) {
+    payload.gstAmount = Math.max(0, Math.min(10000000, Math.round((order.gstAmount + Number.EPSILON) * 100) / 100));
+  }
   if (order.gstBillingAddress) payload.gstBillingAddress = clampStr(order.gstBillingAddress, 400);
   if (order.pickupAddress) payload.pickupAddress = clampStr(order.pickupAddress, 400);
   if (order.rtoAddress) payload.rtoAddress = clampStr(order.rtoAddress, 400);
@@ -330,6 +345,10 @@ export function buildOrderPaymentConfirmUpdate(params: {
   isPartialCod: boolean;
   codBalanceDue?: number;
   statusHistory?: Order['statusHistory'];
+  invoiceNumber?: string;
+  gstMode?: Order['gstMode'];
+  gstPercent?: number;
+  gstAmount?: number;
 }): Record<string, unknown> {
   const cleanPid = clampStr(params.razorpayPaymentId, 100);
   const paymentStatus: Order['paymentStatus'] = params.isPartialCod
@@ -351,6 +370,19 @@ export function buildOrderPaymentConfirmUpdate(params: {
     paidAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+
+  if (params.invoiceNumber) {
+    payload.invoiceNumber = clampStr(params.invoiceNumber, 64);
+  }
+  if (params.gstMode && (['inclusive', 'exclusive', 'none'] as const).includes(params.gstMode)) {
+    payload.gstMode = params.gstMode;
+  }
+  if (typeof params.gstPercent === 'number' && Number.isFinite(params.gstPercent)) {
+    payload.gstPercent = Math.max(0, Math.min(50, params.gstPercent));
+  }
+  if (typeof params.gstAmount === 'number' && Number.isFinite(params.gstAmount)) {
+    payload.gstAmount = Math.max(0, Math.min(10000000, Math.round((params.gstAmount + Number.EPSILON) * 100) / 100));
+  }
 
   if (Array.isArray(params.statusHistory) && params.statusHistory.length > 0) {
     payload.statusHistory = params.statusHistory.slice(0, 20).map((entry) => ({

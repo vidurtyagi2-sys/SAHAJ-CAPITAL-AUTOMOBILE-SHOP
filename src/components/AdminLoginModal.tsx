@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { BrandLogo } from './BrandLogo';
-import { BOOTSTRAPPED_ADMIN_EMAIL, isAuthorizedAdminEmail } from '../firebase';
+import { isAuthorizedAdminEmail } from '../firebase';
 
 interface AdminLoginModalProps {
   isOpen: boolean;
@@ -38,7 +38,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     signOutFirebase,
   } = useStore();
 
-  const [email, setEmail] = useState(BOOTSTRAPPED_ADMIN_EMAIL);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -185,10 +185,10 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             </div>
           </div>
           <h3 className="text-lg font-black text-slate-900 mb-1">
-            SAHAJ CAPITAL AUTOMOBILE Admin
+            Admin Sign In
           </h3>
           <p className="text-xs text-slate-500 leading-relaxed">
-            Sign in with authorized Store Admin account (<strong>{BOOTSTRAPPED_ADMIN_EMAIL}</strong>) via Google or Email/Password.
+            Sign in with your authorized Store Admin account.
           </p>
         </div>
 
@@ -251,7 +251,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 <span>Admin Permission Required</span>
               </p>
               <p>
-                Signed in as <strong className="break-all">{firebaseState.user?.email}</strong>, which does not have Store Admin access. Sign in with <strong>{BOOTSTRAPPED_ADMIN_EMAIL}</strong>.
+                Signed in as <strong className="break-all">{firebaseState.user?.email}</strong>, which does not have Store Admin access. Please sign in with an authorized admin account.
               </p>
             </div>
 
@@ -275,7 +275,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               className="w-full py-3 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-xs rounded-xl shadow-md shadow-red-600/20 flex items-center justify-center gap-2 transition-colors"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-              <span>Sign in with Google ({BOOTSTRAPPED_ADMIN_EMAIL})</span>
+              <span>Sign in with Google</span>
             </button>
 
             <div className="relative flex items-center py-1">
@@ -289,14 +289,14 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             {/* Option 2: Firebase Email & Password Sign-In */}
             <form onSubmit={handleEmailAdminSignIn} className="space-y-3 text-left text-xs">
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Admin Email</label>
+                <label className="block text-slate-700 font-bold mb-1">Email</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                   <input
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder={BOOTSTRAPPED_ADMIN_EMAIL}
+                    placeholder="Email"
                     required
                     className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                   />
@@ -321,7 +321,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter Firebase password"
+                    placeholder="Password"
                     required
                     className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                   />

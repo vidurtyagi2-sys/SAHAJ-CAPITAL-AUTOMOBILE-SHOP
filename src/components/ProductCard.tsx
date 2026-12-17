@@ -59,11 +59,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
       className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden md:transition-all md:duration-300 flex flex-col h-full md:shadow-sm md:hover:shadow-xl md:hover:shadow-red-950/10 min-w-0 select-none"
     >
       {/* Product Image Container (fixed height prevents layout shifts) */}
-      <div className="relative h-[220px] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center p-3">
+      <div className="relative h-[220px] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center px-3 pb-3 pt-9">
         {!isImageLoaded && (
           <div
             aria-hidden="true"
-            className="absolute inset-3 rounded-lg bg-slate-200/75 animate-pulse"
+            className="absolute inset-x-3 bottom-3 top-9 rounded-lg bg-slate-200/75 animate-pulse"
           />
         )}
         <img
@@ -71,7 +71,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
           src={imgSrc}
           alt={product.name}
           width={260}
-          height={200}
+          height={176}
           loading="lazy"
           decoding="async"
           fetchPriority="low"
@@ -87,50 +87,47 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
             }
           }}
           referrerPolicy="no-referrer"
-          className={`max-h-[200px] w-full object-contain transition-opacity duration-200 md:group-hover:scale-105 md:transition-all md:duration-300 select-none ${
+          className={`max-h-[176px] w-full object-contain transition-opacity duration-200 md:group-hover:scale-105 md:transition-all md:duration-300 select-none ${
             isImageLoaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
 
-        {/* Highlighted Test Product or Discount badge */}
-        {product.isTestProduct ? (
-          <div className="absolute top-3 left-3 bg-violet-600 text-white text-[10.5px] font-black px-2.5 py-1 rounded-lg md:shadow-md md:shadow-violet-600/30 tracking-tight">
-            TEST ₹1 · FREE SHIPPING
+        {/* Non-overlapping top badges bar */}
+        <div className="absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-1.5 pointer-events-none">
+          <div className="shrink-0">
+            {discountPercent > 0 ? (
+              <span className="inline-block bg-red-600 text-white text-[10.5px] font-black px-2 py-0.5 rounded-lg md:shadow-md md:shadow-red-600/30 tracking-tight">
+                {discountPercent}% OFF
+              </span>
+            ) : null}
           </div>
-        ) : discountPercent > 0 ? (
-          <div className="absolute top-3 left-3 bg-red-600 text-white text-[11px] font-black px-2.5 py-1 rounded-lg md:shadow-md md:shadow-red-600/30 tracking-tight">
-            {discountPercent}% OFF
-          </div>
-        ) : null}
 
-        {/* Top-right Fitment / Universal badge */}
-        {selectedBike ? (
-          <div className="absolute top-3 right-3 max-w-[65%]">
-            {fitmentStatus === 'exact' ? (
-              <span className="bg-emerald-600 text-white text-[10.5px] font-bold px-2 py-1 rounded-lg flex items-center gap-1 md:shadow-md truncate">
-                <Check className="w-3 h-3 text-white shrink-0" />
-                <span className="truncate">Fits Your Bike</span>
+          <div className="min-w-0 max-w-[60%] ml-auto">
+            {selectedBike ? (
+              fitmentStatus === 'exact' ? (
+                <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1 md:shadow-md truncate">
+                  <Check className="w-3 h-3 text-white shrink-0" />
+                  <span className="truncate">Fits Your Bike</span>
+                </span>
+              ) : fitmentStatus === 'universal' ? (
+                <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1 md:shadow-md truncate">
+                  <Check className="w-3 h-3 text-white shrink-0" />
+                  <span className="truncate">Universal Fit</span>
+                </span>
+              ) : (
+                <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1 truncate">
+                  <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                  <span className="truncate">Not for {selectedBike.model}</span>
+                </span>
+              )
+            ) : universalFlag ? (
+              <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1 truncate">
+                <Sparkles className="w-3 h-3 text-emerald-600 shrink-0" />
+                <span className="truncate">Universal Fit</span>
               </span>
-            ) : fitmentStatus === 'universal' ? (
-              <span className="bg-emerald-600 text-white text-[10.5px] font-bold px-2 py-1 rounded-lg flex items-center gap-1 md:shadow-md">
-                <Check className="w-3 h-3 text-white shrink-0" />
-                <span>Universal Fit</span>
-              </span>
-            ) : (
-              <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold px-2 py-1 rounded-lg flex items-center gap-1">
-                <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
-                <span>Not for {selectedBike.model}</span>
-              </span>
-            )}
+            ) : null}
           </div>
-        ) : universalFlag ? (
-          <div className="absolute top-3 right-3">
-            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10.5px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-emerald-600 shrink-0" />
-              <span>Universal Fit</span>
-            </span>
-          </div>
-        ) : null}
+        </div>
 
         {/* Quick view button overlay (desktop hover only; omitted on mobile to avoid extra GPU layers & backdrop-blur) */}
         <div className="hidden md:flex absolute inset-0 bg-red-950/20 opacity-0 group-hover:opacity-100 transition-opacity items-center justify-center gap-2 md:backdrop-blur-[2px]">

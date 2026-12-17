@@ -1,14 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { SparePart } from '../../types';
-import { Link2, X, CheckCircle2 } from 'lucide-react';
-import { PartPhotoUrlEditor } from '../PartPhotoUrlEditor';
+import { Link2, X, CheckCircle2, AlertCircle } from 'lucide-react';
+import { PartPhotoUrlEditor, validatePhotoEditorSlots } from '../PartPhotoUrlEditor';
 import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
-import { getValidProductImages } from '../../utils/imageUrl';
 import {
-  compressImageDataUrl,
-  getDataUrlByteSize,
-  PRODUCT_PHOTO_COMPRESS_OPTIONS,
-} from '../../utils/photoCompress';
+  getStrictWebpProductImages,
+  getValidProductImages,
+  WEBP_ONLY_VALIDATION_ERROR,
+} from '../../utils/imageUrl';
 
 interface AdminQuickPhotoModalProps {
   part: SparePart;
@@ -22,31 +21,36 @@ export const AdminQuickPhotoModal: React.FC<AdminQuickPhotoModalProps> = ({
   onClose,
 }) => {
   const [quickPhotoUrls, setQuickPhotoUrls] = useState<string[]>(() => {
-    const currentList = getValidProductImages(part.imageUrl, part.images);
+    const currentList = part.hasHeavyBase64Image
+      ? []
+      : getValidProductImages(part.imageUrl, part.images).filter(
+          (u) => !/^data:/i.test(u.trim())
+        );
     return currentList.length >= 4
       ? [...currentList]
       : [...currentList, ...Array(4 - currentList.length).fill('')];
   });
+  const [isPhotoUploading, setIsPhotoUploading] = useState(false);
   const saveFeedback = useSaveFeedback();
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const photoValidation = useMemo(
+    () => validatePhotoEditorSlots(quickPhotoUrls),
+    [quickPhotoUrls]
+  );
+
+  const handleUploadBusyChange = useCallback((busy: boolean) => {
+    setIsPhotoUploading(busy);
+  }, []);
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const rawCleaned = getValidProductImages(quickPhotoUrls[0], quickPhotoUrls);
-    const compressedImages = await Promise.all(
-      rawCleaned.map(async (imgUrl) => {
-        if (imgUrl.startsWith('data:image/') && getDataUrlByteSize(imgUrl) > 45 * 1024) {
-          try {
-            const compressed = await compressImageDataUrl(imgUrl, PRODUCT_PHOTO_COMPRESS_OPTIONS);
-            return compressed.dataUrl;
-          } catch {
-            return imgUrl;
-          }
-        }
-        return imgUrl;
-      })
-    );
+    if (!photoValidation.isValid || isPhotoUploading) return;
+
+    const strictWebpImages = getStrictWebpProductImages(quickPhotoUrls[0], quickPhotoUrls);
+    if (strictWebpImages.length === 0) return;
+
     saveFeedback.runSave(() => {
-      onSave(part.id, part.name, compressedImages);
+      onSave(part.id, part.name, strictWebpImages);
     });
   };
 
@@ -57,7 +61,7 @@ export const AdminQuickPhotoModal: React.FC<AdminQuickPhotoModalProps> = ({
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
               <Link2 className="w-4 h-4 text-red-500 shrink-0" />
-              <span className="truncate">Update Photos via Image Address — {part.name}</span>
+              <span className="truncate">Replace / Update .webp Photos — {part.name}</span>
             </h3>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
               OEM: {part.partNumber} · {part.category}
@@ -73,11 +77,24 @@ export const AdminQuickPhotoModal: React.FC<AdminQuickPhotoModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 max-h-[80vh] overflow-y-auto">
-          <PartPhotoUrlEditor images={quickPhotoUrls} onChange={setQuickPhotoUrls} />
+          <PartPhotoUrlEditor
+            images={quickPhotoUrls}
+            onChange={setQuickPhotoUrls}
+            onUploadBusyChange={handleUploadBusyChange}
+          />
 
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-800">
             <div className="text-[11px]">
-              {saveFeedback.isSaved ? (
+              {!photoValidation.isValid ? (
+                <span className="inline-flex items-center gap-1.5 text-rose-400 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{WEBP_ONLY_VALIDATION_ERROR}</span>
+                </span>
+              ) : isPhotoUploading ? (
+                <span className="text-sky-400 font-semibold">
+                  Converting &amp; uploading .webp image...
+                </span>
+              ) : saveFeedback.isSaved ? (
                 <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>Photos saved &amp; live on storefront!</span>
@@ -97,6 +114,7 @@ export const AdminQuickPhotoModal: React.FC<AdminQuickPhotoModalProps> = ({
               <AdminSaveButton
                 type="submit"
                 state={saveFeedback.state}
+                disabled={!photoValidation.isValid || isPhotoUploading}
                 label="Save Photos"
                 className="px-5 py-2.5 rounded-xl"
               />

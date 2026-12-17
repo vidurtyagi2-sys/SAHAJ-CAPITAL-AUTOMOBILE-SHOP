@@ -183,3 +183,92 @@ export async function compressImageFileToDataUrl(
 
   return compressImageDataUrl(rawDataUrl, options);
 }
+
+export const MAX_RAW_UPLOAD_FILE_BYTES = 2 * 1024 * 1024; // 2 MB raw input limit
+export const MAX_COMPRESSED_WEBP_BYTES = 150 * 1024; // 150 KB (0.15 MB) strict post-compression cap
+
+export const STRICT_PRODUCT_WEBP_UPLOAD_OPTIONS = {
+  maxWidth: 800,
+  maxHeight: 800,
+  quality: 0.75,
+  maxRawBytes: MAX_RAW_UPLOAD_FILE_BYTES,
+  maxCompressedBytes: MAX_COMPRESSED_WEBP_BYTES,
+} as const;
+
+/**
+ * Strictly converts a direct Admin product photo upload to WebP
+ * (max width/height: 800x800px, quality: 0.75).
+ * - Rejects raw input files larger than 2 MB before processing.
+ * - Enforces a strict 150 KB (0.15 MB) post-compression limit:
+ *   if the compressed WebP still exceeds 150 KB, throws with exact KB size so upload is blocked.
+ */
+export async function compressProductUploadToWebp(
+  file: File
+): Promise<CompressedPhotoResult> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Only valid image files can be converted to WebP.');
+  }
+
+  if (file.size > STRICT_PRODUCT_WEBP_UPLOAD_OPTIONS.maxRawBytes) {
+    const rawMb = (file.size / (1024 * 1024)).toFixed(2);
+    throw new Error(
+      `File "${file.name}" is ${rawMb} MB (max allowed raw upload: 2.00 MB). Upload rejected — please pick a smaller image.`
+    );
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read selected image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () =>
+      reject(new Error('Could not decode image. Please select a valid JPG, PNG, or WebP file.'));
+    image.src = rawDataUrl;
+  });
+
+  const maxW = STRICT_PRODUCT_WEBP_UPLOAD_OPTIONS.maxWidth;
+  const maxH = STRICT_PRODUCT_WEBP_UPLOAD_OPTIONS.maxHeight;
+  const scale = Math.min(1, maxW / Math.max(1, img.width), maxH / Math.max(1, img.height));
+  const targetWidth = Math.max(1, Math.round(img.width * scale));
+  const targetHeight = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser canvas is unavailable for WebP conversion.');
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, targetWidth, targetHeight);
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+  const webpDataUrl = canvas.toDataURL('image/webp', STRICT_PRODUCT_WEBP_UPLOAD_OPTIONS.quality);
+  if (!webpDataUrl.startsWith('data:image/webp')) {
+    throw new Error(
+      'This browser could not encode WebP format directly. Please paste a hosted .webp HTTPS URL instead.'
+    );
+  }
+
+  const byteSize = getDataUrlByteSize(webpDataUrl);
+  const sizeKb = Math.max(1, Math.round(byteSize / 1024));
+
+  if (byteSize > STRICT_PRODUCT_WEBP_UPLOAD_OPTIONS.maxCompressedBytes) {
+    throw new Error(
+      `Compressed WebP size is ${sizeKb} KB, which exceeds the 150 KB (0.15 MB) limit. Upload blocked — please choose a smaller image.`
+    );
+  }
+
+  return {
+    dataUrl: webpDataUrl,
+    byteSize,
+    sizeKb,
+    width: targetWidth,
+    height: targetHeight,
+  };
+}

@@ -94,13 +94,13 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            Full Name (पूरा नाम) *
+            Full Name *
           </label>
           <input
             type="text"
             value={customer.fullName}
             onChange={(e) => setCustomer({ ...customer, fullName: e.target.value })}
-            placeholder="Enter your full name"
+            placeholder="Full Name"
             className={`w-full bg-white border ${formErrors.fullName ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600`}
           />
           {formErrors.fullName && <p className="text-[11px] text-rose-600 mt-1">{formErrors.fullName}</p>}
@@ -108,7 +108,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            Mobile Number (फ़ोन नंबर) *
+            Phone Number *
           </label>
           <div
             className={`flex items-stretch w-full bg-white border ${
@@ -130,14 +130,11 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
                 const digits = extractIndianMobileDigits(e.target.value);
                 setCustomer({ ...customer, phone: digits ? `+91 ${digits}` : '+91 ' });
               }}
-              placeholder="10-digit mobile number"
+              placeholder="Phone Number"
               maxLength={14}
               className="w-full bg-white text-slate-900 px-3 py-2 text-sm focus:outline-none font-mono"
             />
           </div>
-          <p className="text-[10px] text-slate-500 mt-0.5">
-            +91 fixed hai — sirf apna 10-digit mobile number dalein (SMS update ke liye)
-          </p>
           {formErrors.phone && <p className="text-[11px] text-rose-600 mt-1">{formErrors.phone}</p>}
         </div>
       </div>
@@ -145,26 +142,26 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            Email Address (ईमेल)
+            Email
           </label>
           <input
             type="email"
             value={customer.email}
             onChange={(e) => setCustomer({ ...customer, email: e.target.value })}
-            placeholder="Enter your email address"
+            placeholder="Email"
             className="w-full bg-white border border-slate-300 text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
           />
         </div>
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            Your Bike Model (बाइक का मॉडल)
+            Bike Model
           </label>
           <input
             type="text"
             value={customer.bikeModel}
             onChange={(e) => setCustomer({ ...customer, bikeModel: e.target.value })}
-            placeholder="Enter your motorcycle brand & model"
+            placeholder="Bike Model"
             className="w-full bg-white border border-slate-300 text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
           />
         </div>
@@ -172,13 +169,13 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
 
       <div>
         <label className="block text-xs font-bold text-slate-700 mb-1">
-          House / Street Address (मकान नंबर / पता) *
+          Delivery Address *
         </label>
         <textarea
           rows={2}
           value={customer.street}
           onChange={(e) => setCustomer({ ...customer, street: e.target.value })}
-          placeholder="House / Flat No., Landmark, Colony or Street name"
+          placeholder="Street Address"
           className={`w-full bg-white border ${formErrors.street ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600`}
         />
         {formErrors.street && <p className="text-[11px] text-rose-600 mt-1">{formErrors.street}</p>}
@@ -186,7 +183,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">Pincode (पिनकोड) *</label>
+          <label className="block text-xs font-bold text-slate-700 mb-1">PIN Code *</label>
           <div className="flex gap-1.5">
             <input
               type="text"
@@ -205,7 +202,7 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
                   setPincodeResult(null);
                 }
               }}
-              placeholder="6-digit PIN"
+              placeholder="PIN Code"
               maxLength={6}
               className={`w-full bg-white border ${formErrors.pincode ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-2.5 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-mono`}
             />
@@ -214,7 +211,6 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
               disabled={pincodeCheckLoading || customer.pincode.trim().length !== 6}
               onClick={() => onCheckPincode()}
               className="px-2.5 py-2 bg-slate-900 hover:bg-red-600 disabled:opacity-40 text-white text-[11px] font-bold rounded-lg whitespace-nowrap transition-colors flex items-center gap-1"
-              title="Fetch city, state & delivery zone from PIN code"
             >
               {pincodeCheckLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Check'}
             </button>
@@ -226,36 +222,32 @@ export const CheckoutAddressStep: React.FC<CheckoutAddressStepProps> = ({
             </p>
           ) : pincodeResult?.serviceable && pincodeResult.city ? (
             <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">
-              ✓ Auto-filled: {pincodeResult.city}
+              ✓ {pincodeResult.city}
               {pincodeResult.state ? `, ${pincodeResult.state}` : ''}
             </p>
-          ) : (
-            <p className="text-[10px] text-slate-500 mt-0.5">
-              6-digit PIN dalte hi City &amp; State auto-fill hoga
-            </p>
-          )}
+          ) : null}
           {formErrors.pincode && <p className="text-[11px] text-rose-600 mt-1">{formErrors.pincode}</p>}
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">City (शहर) *</label>
+          <label className="block text-xs font-bold text-slate-700 mb-1">City *</label>
           <input
             type="text"
             value={customer.city}
             onChange={(e) => setCustomer({ ...customer, city: e.target.value })}
-            placeholder={pincodeCheckLoading ? 'Fetching city...' : 'Auto-fills from Pincode'}
+            placeholder="City"
             className={`w-full bg-white border ${formErrors.city ? 'border-rose-500' : 'border-slate-300'} text-slate-900 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600`}
           />
           {formErrors.city && <p className="text-[11px] text-rose-600 mt-1">{formErrors.city}</p>}
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">State (राज्य)</label>
+          <label className="block text-xs font-bold text-slate-700 mb-1">State</label>
           <input
             type="text"
             value={customer.state}
             onChange={(e) => setCustomer({ ...customer, state: e.target.value })}
-            placeholder={pincodeCheckLoading ? 'Fetching state...' : 'Auto-fills from Pincode'}
+            placeholder="State"
             className="w-full bg-white border border-slate-300 text-slate-900 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
           />
         </div>

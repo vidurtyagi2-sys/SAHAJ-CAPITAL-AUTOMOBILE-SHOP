@@ -323,13 +323,13 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
 
               <div>
                 <label className="block text-slate-300 font-semibold text-[11px] mb-1">
-                  Razorpay Live Key ID (Publishable Key — e.g. rzp_live_xxxxxxxxxxxx)
+                  Razorpay Publishable Key ID
                 </label>
                 <input
                   type="text"
                   value={draft.razorpayKeyId || ''}
                   onChange={(e) => patchDraft({ razorpayKeyId: e.target.value, enableRazorpay: true })}
-                  placeholder="rzp_live_... or rzp_test_..."
+                  placeholder="Razorpay Key ID"
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sky-300 font-mono text-xs focus:outline-none focus:border-sky-500"
                 />
                 {!(draft.razorpayKeyId || '').trim() && (
@@ -398,7 +398,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
           {/* Pincode Shipping Zone Estimator Tester (Pure Local Estimator) */}
           <div className="space-y-2">
             <label className="block text-slate-300 font-semibold text-[11px]">
-              Test Pincode Delivery Estimator (Local Pan-India Shipping Calculator from PIN 201016)
+              Pincode Delivery Estimator (from PIN 201016)
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -406,7 +406,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 maxLength={6}
                 value={testPincode}
                 onChange={(e) => setTestPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="Enter 6-digit pincode (e.g. 201016)"
+                placeholder="6-digit PIN Code"
                 className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono text-xs focus:outline-none focus:border-red-500"
               />
               <button
@@ -543,13 +543,13 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
 
           <div>
             <label className="block text-slate-300 font-semibold mb-1">
-              Owner UPI ID for Online QR Code Payments (वर्तमान: 9548984717@okbizaxis)
+              Owner UPI ID for Online QR Code Payments
             </label>
             <input
               type="text"
               value={draft.upiId}
               onChange={(e) => patchDraft({ upiId: e.target.value })}
-              placeholder="9548984717@okbizaxis"
+              placeholder="UPI ID"
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-amber-400 font-mono text-sm focus:outline-none focus:border-amber-500 font-bold"
             />
             <p className="text-[11px] text-slate-500 mt-1">
@@ -606,7 +606,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 type="email"
                 value={draft.email}
                 onChange={(e) => patchDraft({ email: e.target.value })}
-                placeholder="sahajcapitalautomobile@zohomail.in"
+                placeholder="Store Email"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -619,7 +619,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 type="text"
                 value={draft.gstin || '09BJDPT6746B1Z0'}
                 onChange={(e) => patchDraft({ gstin: e.target.value })}
-                placeholder="09BJDPT6746B1Z0"
+                placeholder="GSTIN"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-amber-400 font-mono font-bold focus:outline-none focus:border-amber-500 uppercase tracking-wider"
               />
             </div>
@@ -804,7 +804,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               rows={2}
               value={draft.address}
               onChange={(e) => patchDraft({ address: e.target.value })}
-              placeholder="82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009"
+              placeholder="Billing Address"
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -817,7 +817,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               rows={2}
               value={draft.warehouseAddress ?? DEFAULT_WAREHOUSE_ADDRESS}
               onChange={(e) => patchDraft({ warehouseAddress: e.target.value })}
-              placeholder={DEFAULT_WAREHOUSE_ADDRESS}
+              placeholder="Warehouse Address"
               className="w-full bg-slate-900 border border-emerald-500/40 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-emerald-400"
             />
           </div>
@@ -831,7 +831,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 rows={2}
                 value={draft.rtoAddress ?? draft.warehouseAddress ?? DEFAULT_WAREHOUSE_ADDRESS}
                 onChange={(e) => patchDraft({ rtoAddress: e.target.value })}
-                placeholder={DEFAULT_WAREHOUSE_ADDRESS}
+                placeholder="RTO Address"
                 className="w-full bg-slate-900 border border-sky-500/40 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-sky-400"
               />
             </div>
@@ -848,7 +848,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                     fshipSourcePincode: e.target.value.replace(/\D/g, '').slice(0, 6),
                   })
                 }
-                placeholder="201016"
+                placeholder="Origin PIN Code"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-amber-300 font-mono font-bold text-sm focus:outline-none focus:border-amber-500"
               />
               <p className="text-[10px] text-slate-500 mt-1">
@@ -912,7 +912,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               className="px-3.5 py-1.5 bg-rose-950/80 text-rose-300 hover:bg-rose-900 text-xs font-semibold rounded-lg border border-rose-800 flex items-center gap-1.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Demo Data</span>
+              <span>Reset Store Data</span>
             </button>
           )}
         </div>

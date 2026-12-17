@@ -244,7 +244,7 @@ export function resolveLocalIndianPincodeCity(rawPin: string): PincodeLocationRe
       city: '',
       state: '',
       source: 'local',
-      error: 'Enter a valid 6-digit Indian PIN code (e.g. 201016, 110001, 400001).',
+      error: 'Enter a valid 6-digit Indian PIN code.',
     };
   }
 
@@ -295,7 +295,7 @@ export async function lookupIndianPincode(
       city: '',
       state: '',
       source: 'local',
-      error: 'Enter a valid 6-digit Indian PIN code (e.g. 201016, 110001, 400001).',
+      error: 'Enter a valid 6-digit Indian PIN code.',
     };
   }
 

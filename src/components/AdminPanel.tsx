@@ -51,6 +51,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     deleteCategory,
     addProduct,
     updateProduct,
+    updateProductAndSync,
     restoreProductsFromBackup,
     deleteProduct,
     bulkDeleteProducts,
@@ -188,47 +189,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         p.category.trim().toLowerCase() === adminCategory.trim().toLowerCase())
     );
   });
-
-  const activeTestProduct = products.find((p) => Boolean(p.isTestProduct)) || null;
-
-  const handleToggleTestProduct = () => {
-    if (activeTestProduct) {
-      setPartToDelete(activeTestProduct);
-      return;
-    }
-
-    const created = addProduct({
-      name: '₹1 Live Payment Test Item (Free Shipping)',
-      partNumber: 'SCA-TEST-1INR',
-      category: categories[0] || 'Brakes',
-      brand: 'Sahaj Test Mode',
-      compatibleBikes: [],
-      isUniversal: true,
-      isTestProduct: true,
-      price: 1,
-      mrp: 1,
-      stock: 999,
-      imageUrl: '',
-      images: [],
-      description:
-        'Internal ₹1 live payment test product with ₹0 free shipping to test Razorpay checkout, Order Successful screen, EmailJS confirmation, and Make.com SMS webhook.',
-      specs: {
-        material: 'Live Checkout Test Item',
-        warranty: 'Test Mode Only',
-        origin: 'India',
-        placement: 'Payment & Webhook Verification',
-        boxContents: '₹1 Test Checkout (No Physical Dispatch)',
-      },
-      isGenuineOem: true,
-    });
-
-    showToast(
-      `✓ Created ₹1 Test Product (${created.partNumber})`,
-      'Live on storefront & synced to Firestore with ₹0 Free Shipping. Add it to cart to test real ₹1 Razorpay payment, EmailJS & SMS.',
-      created.name,
-      7000
-    );
-  };
 
   const handleQuickConfirmOrder = (order: Order) => {
     updateOrderStatus(order.id, 'confirmed');
@@ -393,13 +353,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onDeletePartRequest={setPartToDelete}
             onUpdateStock={updateStock}
             onQuickSaveProduct={handleQuickSaveProduct}
+            onConvertProductPhotosToWebp={updateProductAndSync}
+            isFirebaseAdmin={firebaseState.isAdmin}
             onRestoreProductsBackup={restoreProductsFromBackup}
             categoryPriorityOrder={settings.categoryPriorityOrder || []}
             homePriorityCategories={settings.homePriorityCategories || []}
             onSaveCategoryDisplayOrder={saveCategoryDisplayOrder}
             onNotify={(msg, sub) => showToast(msg, sub, undefined, 6000)}
-            activeTestProduct={activeTestProduct}
-            onToggleTestProduct={handleToggleTestProduct}
           />
         )}
 
@@ -430,8 +390,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onOpenLabelModal={setLabelOrder}
             onOpenTrackingModal={setTrackingOrder}
             onCopyOrderAwb={handleCopyOrderAwb}
-            activeTestProduct={Boolean(activeTestProduct)}
-            onToggleTestProduct={handleToggleTestProduct}
           />
         )}
 

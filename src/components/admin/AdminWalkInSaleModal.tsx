@@ -84,9 +84,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
   const [phone, setPhone] = useState(editingSale?.phone || '');
   const [email, setEmail] = useState(editingSale?.email || '');
   const [customerGstin, setCustomerGstin] = useState(editingSale?.customerGstin || '');
-  const [address, setAddress] = useState(
-    editingSale?.address || 'Walk-In Counter Purchase — Sahaj Capital Automobile Shop'
-  );
+  const [address, setAddress] = useState(editingSale?.address || '');
   const [pincode, setPincode] = useState(editingSale?.pincode || '201016');
   const [city, setCity] = useState(editingSale?.city || 'Ghaziabad');
   const [stateName, setStateName] = useState(editingSale?.state || 'Uttar Pradesh');
@@ -462,7 +460,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={invoiceNumber}
                   onChange={(e) => setInvoiceNumber(e.target.value)}
-                  placeholder={editingSale ? `INV-${editingSale.id}` : 'Auto: INV-SCA-SHOP-...'}
+                  placeholder={editingSale ? `INV-${editingSale.id}` : 'Invoice Number'}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -488,7 +486,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   required
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="e.g. Rajesh Kumar / Workshop"
+                  placeholder="Customer Name"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -501,7 +499,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="e.g. 98765 43210"
+                  placeholder="Mobile Number"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -514,7 +512,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Shop / House No., Street, Colony, Landmark"
+                  placeholder="Billing Address"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -530,7 +528,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   maxLength={6}
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="201016"
+                  placeholder="PIN Code"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -543,7 +541,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  placeholder="Ghaziabad"
+                  placeholder="City"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -556,7 +554,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={stateName}
                   onChange={(e) => setStateName(e.target.value)}
-                  placeholder="Uttar Pradesh"
+                  placeholder="State"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -569,7 +567,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={bikeModel}
                   onChange={(e) => setBikeModel(e.target.value)}
-                  placeholder="e.g. Splendor+ / Classic 350"
+                  placeholder="Bike Model"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -583,7 +581,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   maxLength={20}
                   value={customerGstin}
                   onChange={(e) => setCustomerGstin(e.target.value.toUpperCase())}
-                  placeholder="09XXXXX1234X1Z5"
+                  placeholder="Customer GSTIN"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono uppercase focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -596,7 +594,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="customer@email.com"
+                  placeholder="Email"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -634,7 +632,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                     type="text"
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Search part name, SKU, brand..."
+                    placeholder="Search spare parts"
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
                   />
                 </div>
@@ -686,7 +684,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                         type="text"
                         value={item.name}
                         onChange={(e) => handleUpdateItem(idx, { name: e.target.value })}
-                        placeholder="Part Name (e.g. Front Brake Pad)"
+                        placeholder="Part Name"
                         className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
                       />
                     </div>
@@ -695,7 +693,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                         type="text"
                         value={item.partNumber}
                         onChange={(e) => handleUpdateItem(idx, { partNumber: e.target.value })}
-                        placeholder="OEM / SKU"
+                        placeholder="Part Number"
                         className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-amber-500"
                       />
                     </div>
@@ -704,7 +702,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                         type="text"
                         value={item.hsnCode || ''}
                         onChange={(e) => handleUpdateItem(idx, { hsnCode: e.target.value })}
-                        placeholder="8714"
+                        placeholder="HSN"
                         className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-xs text-slate-300 font-mono focus:outline-none focus:border-amber-500"
                       />
                     </div>
@@ -718,7 +716,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                             price: Math.max(0, Number(e.target.value) || 0),
                           })
                         }
-                        placeholder="Rate ₹"
+                        placeholder="Rate"
                         className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white tabular-nums focus:outline-none focus:border-amber-500"
                       />
                     </div>
@@ -992,7 +990,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   min={0}
                   value={shippingFee}
                   onChange={(e) => setShippingFee(Math.max(0, Number(e.target.value) || 0))}
-                  placeholder="0 for FREE / Shop Pickup"
+                  placeholder="Shipping Charge"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white tabular-nums focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -1020,7 +1018,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                     type="text"
                     value={transactionRef}
                     onChange={(e) => setTransactionRef(e.target.value)}
-                    placeholder="UTR / UPI Ref / Receipt #"
+                    placeholder="Transaction Reference"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
                   />
                 </div>
@@ -1034,7 +1032,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={courierName}
                   onChange={(e) => setCourierName(e.target.value)}
-                  placeholder="Shop Counter Pickup / Local Delivery"
+                  placeholder="Courier Partner"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -1048,7 +1046,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                     type="text"
                     value={transactionRef}
                     onChange={(e) => setTransactionRef(e.target.value)}
-                    placeholder="UTR / UPI Ref"
+                    placeholder="Transaction Reference"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
                   />
                 </div>
@@ -1062,7 +1060,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={trackingNumber}
                   onChange={(e) => setTrackingNumber(e.target.value)}
-                  placeholder="Leave blank for Counter Pickup"
+                  placeholder="AWB Number"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -1075,7 +1073,7 @@ export const AdminWalkInSaleModal: React.FC<AdminWalkInSaleModalProps> = ({
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Fitted at Ghaziabad shop, 6-month OEM warranty"
+                  placeholder="Invoice Notes"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>

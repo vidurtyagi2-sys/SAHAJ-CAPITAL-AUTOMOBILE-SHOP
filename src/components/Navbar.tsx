@@ -47,11 +47,16 @@ export const Navbar: React.FC<NavbarProps> = ({
     currentUser,
     searchQuery,
     setSearchQuery,
+    setSelectedCategory,
   } = useStore();
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const [draftSearch, setDraftSearch] = useState(searchQuery);
   const navMenuRef = useRef<HTMLDivElement>(null);
   const totalCartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
+
+  useEffect(() => {
+    setDraftSearch(searchQuery);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (!navMenuOpen) return;
@@ -79,7 +84,20 @@ export const Navbar: React.FC<NavbarProps> = ({
   const handleNavSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (adminMode) setAdminMode(false);
-    setMobileSearchOpen(false);
+    setSearchQuery(draftSearch.trim());
+    onNavigatePage('home', 'catalog-section');
+  };
+
+  const handleClearNavSearch = () => {
+    setDraftSearch('');
+    setSearchQuery('');
+  };
+
+  const handleAllPartsClick = () => {
+    setNavMenuOpen(false);
+    setSelectedCategory('All');
+    setDraftSearch('');
+    setSearchQuery('');
     onNavigatePage('home', 'catalog-section');
   };
 
@@ -129,9 +147,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Top Bar: 3-dot Menu + Brand Wordmark | Quick Search | Account & Cart */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-6">
-        {/* Zone 1: 3-Dot Navigation Menu beside Brand Logo */}
+      {/* Top Bar: Row 1 (Menu + Logo + Brand | Desktop Search | Account & Cart) */}
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-5">
+        {/* Zone 1: 3-Dot Navigation Menu beside Brand Logo & Desktop All Parts Button */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 flex-1 md:flex-initial min-w-0">
           <div ref={navMenuRef} className="relative shrink-0">
             <button
@@ -177,7 +195,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() => handleOpenPage('home', 'catalog-section')}
+                  onClick={handleAllPartsClick}
                   className="w-full px-4 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-red-50 hover:text-red-600 transition-colors flex items-center gap-3 cursor-pointer"
                 >
                   <Grid2x2 className="w-4 h-4 text-red-600 shrink-0" />
@@ -310,53 +328,65 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => handleOpenPage('home')}
             className="flex items-center gap-1.5 sm:gap-2 text-left min-w-0 flex-1 md:flex-initial group focus:outline-none cursor-pointer"
           >
-            <BrandLogo size="md" className="shrink-0" />
+            <BrandLogo size="sm" className="md:hidden shrink-0" />
+            <BrandLogo size="md" className="hidden md:flex shrink-0" />
             <div className="flex flex-col min-w-0">
-              <span className="text-xs sm:text-base lg:text-lg font-black tracking-tight text-black truncate sm:whitespace-nowrap leading-tight">
+              <span className="text-[11px] sm:text-sm lg:text-lg font-black tracking-tight text-black truncate sm:whitespace-nowrap leading-tight">
                 SAHAJ CAPITAL AUTOMOBILE
               </span>
-              <span className="text-[9.5px] sm:text-[10px] text-slate-500 font-semibold tracking-wide truncate">
+              <span className="hidden sm:block text-[10px] text-slate-500 font-semibold tracking-wide truncate">
                 Bike Spare Parts &amp; Accessories
               </span>
             </div>
           </button>
+
+          <button
+            type="button"
+            onClick={handleAllPartsClick}
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 hover:border-red-600 text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-2xs"
+            title="View All Spare Parts"
+          >
+            <Grid2x2 className="w-3.5 h-3.5 shrink-0" />
+            <span>All Parts</span>
+          </button>
         </div>
 
-        {/* Zone 2: Clean Desktop Quick Search Bar */}
+        {/* Zone 2: Clean Desktop Quick Search Bar (Type part name, then click Search) */}
         <div className="hidden md:flex items-center flex-1 justify-center min-w-0 max-w-md mx-auto">
-          <form onSubmit={handleNavSearchSubmit} className="relative w-full">
-            <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder='Search "chain set", brake shoe, SKU, or bike...'
-              aria-label="Search spare parts"
-              className="w-full bg-slate-100 hover:bg-slate-50 focus:bg-white border border-slate-200 focus:border-red-500 rounded-xl pl-10 pr-8 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-100 transition-all"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-red-600"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+          <form onSubmit={handleNavSearchSubmit} className="flex items-center gap-1.5 w-full">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              <input
+                type="text"
+                value={draftSearch}
+                onChange={(e) => setDraftSearch(e.target.value)}
+                placeholder="Search spare parts"
+                aria-label="Search spare parts"
+                className="w-full bg-slate-100 hover:bg-slate-50 focus:bg-white border border-slate-200 focus:border-red-500 rounded-xl pl-9 pr-7 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-100 transition-all"
+              />
+              {draftSearch && (
+                <button
+                  type="button"
+                  onClick={handleClearNavSearch}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl shrink-0 inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer active:scale-95"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Search</span>
+            </button>
           </form>
         </div>
 
-        {/* Zone 3: Quick Search (Mobile), Customer Account & Cart */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileSearchOpen((v) => !v)}
-            aria-label="Search spare parts"
-            className="md:hidden p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-red-50 text-slate-700 hover:text-red-600 transition-colors"
-          >
-            {mobileSearchOpen ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
-          </button>
+        {/* Zone 3: Customer Account & Cart */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
 
           {/* Customer Login / My Account Pill */}
           {currentUser ? (
@@ -388,8 +418,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 draggable={false}
                 className="w-4 h-4 object-contain shrink-0"
               />
-              <span className="hidden sm:inline">Customer Login</span>
-              <span className="sm:hidden">Login</span>
+              <span className="hidden lg:inline">Customer Login</span>
+              <span className="lg:hidden">Login</span>
             </button>
           )}
 
@@ -410,25 +440,36 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Expandable Mobile Search Bar */}
-      {mobileSearchOpen && (
-        <div className="md:hidden border-t border-slate-200 bg-white px-4 py-2.5">
-          <form onSubmit={handleNavSearchSubmit} className="max-w-7xl mx-auto flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
+      {/* Mobile Row 2: Dedicated non-overlapping All Parts + Search Bar */}
+      <div className="md:hidden border-t border-slate-200/80 bg-slate-50/85 px-3 py-2">
+        <div className="max-w-7xl mx-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleAllPartsClick}
+            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-red-50 active:bg-red-600 text-red-700 active:text-white border border-red-200 text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+            title="View All Spare Parts"
+          >
+            <Grid2x2 className="w-3.5 h-3.5 shrink-0" />
+            <span>All Parts</span>
+          </button>
+
+          <form onSubmit={handleNavSearchSubmit} className="flex-1 min-w-0 flex items-center gap-1.5">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
                 type="text"
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder='Search "chain set", "brake shoe", OEM code or bike...'
-                className="w-full bg-slate-50 border border-slate-300 focus:border-red-600 rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-100"
+                value={draftSearch}
+                onChange={(e) => setDraftSearch(e.target.value)}
+                placeholder="Search spare parts"
+                aria-label="Search spare parts"
+                className="w-full bg-white border border-slate-300 focus:border-red-600 rounded-xl pl-8 pr-7 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-red-100"
               />
-              {searchQuery && (
+              {draftSearch && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-red-600"
+                  onClick={handleClearNavSearch}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-600 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -436,13 +477,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
             <button
               type="submit"
-              className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl shrink-0"
+              className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl shrink-0 inline-flex items-center gap-1 cursor-pointer"
             >
-              Find
+              <Search className="w-3.5 h-3.5" />
+              <span>Search</span>
             </button>
           </form>
         </div>
-      )}
+      </div>
     </header>
   );
 };

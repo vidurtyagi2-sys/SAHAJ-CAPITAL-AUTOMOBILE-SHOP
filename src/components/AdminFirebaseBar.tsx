@@ -132,7 +132,7 @@ export const AdminFirebaseBar: React.FC<AdminFirebaseBarProps> = ({
               ) : (
                 <LogIn className="w-3.5 h-3.5" />
               )}
-              <span>Sign in with Google Admin (Firebase लिखने के लिए)</span>
+              <span>Sign in with Google Admin</span>
             </button>
           ) : (
             <>
@@ -200,7 +200,7 @@ export const AdminFirebaseBar: React.FC<AdminFirebaseBarProps> = ({
                   <strong>{firebaseState.pendingLocalChangesCount} local change(s)</strong> safely saved hain.{' '}
                 </>
               )}
-              Firebase Cloud mein permanently save karne ke liye upar <strong>Sign in with Google Admin (vidurtyagi2@gmail.com)</strong> par click karein.
+              Firebase Cloud mein permanently save karne ke liye upar <strong>Sign in with Google Admin</strong> par click karein.
             </span>
           </div>
         )}
@@ -222,7 +222,7 @@ export const AdminFirebaseBar: React.FC<AdminFirebaseBarProps> = ({
         <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-800 text-[11px] text-amber-200 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
           <span>
-            Signed in as <strong>{firebaseState.user.email}</strong> (Customer view). To save Parts, Orders &amp; Settings to Firebase Cloud, sign in with your Store Owner Google account (<strong>vidurtyagi2@gmail.com</strong>).
+            Signed in as <strong>{firebaseState.user.email}</strong> (Customer view). To save Parts, Orders &amp; Settings to Cloud, sign in with your Store Owner Google account.
           </span>
         </div>
       )}

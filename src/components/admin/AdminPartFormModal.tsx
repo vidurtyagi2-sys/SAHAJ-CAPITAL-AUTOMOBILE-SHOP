@@ -1,17 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { SparePart } from '../../types';
-import { Package, X, CheckCircle2 } from 'lucide-react';
-import { PartPhotoUrlEditor } from '../PartPhotoUrlEditor';
+import { Package, X, CheckCircle2, AlertCircle } from 'lucide-react';
+import { PartPhotoUrlEditor, validatePhotoEditorSlots } from '../PartPhotoUrlEditor';
 import { CompatibleBikesSelector } from './CompatibleBikesSelector';
 import { AdminInlineCategoryPicker } from './AdminInlineCategoryPicker';
 import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
-import { getValidProductImages, normalizeImageUrl } from '../../utils/imageUrl';
-import { extractCompatibleBikesFromText } from '../../utils/bikeCompatibility';
 import {
-  compressImageDataUrl,
-  getDataUrlByteSize,
-  PRODUCT_PHOTO_COMPRESS_OPTIONS,
-} from '../../utils/photoCompress';
+  getStrictWebpProductImages,
+  getValidProductImages,
+  validateStrictWebpProductImageUrl,
+  WEBP_ONLY_VALIDATION_ERROR,
+} from '../../utils/imageUrl';
+import { extractCompatibleBikesFromText } from '../../utils/bikeCompatibility';
 
 export interface PartFormPayload {
   name: string;
@@ -51,11 +51,15 @@ interface AdminPartFormModalProps {
 
 const buildInitialFormState = (part: SparePart | null): PartFormPayload => {
   if (part) {
-    const currentValid = getValidProductImages(part.imageUrl, part.images);
+    const rawCandidates = part.hasHeavyBase64Image
+      ? []
+      : getValidProductImages(part.imageUrl, part.images).filter(
+          (u) => !/^data:/i.test(u.trim())
+        );
     const existingImages =
-      currentValid.length >= 4
-        ? currentValid
-        : [...currentValid, ...Array(4 - currentValid.length).fill('')];
+      rawCandidates.length >= 4
+        ? rawCandidates
+        : [...rawCandidates, ...Array(4 - rawCandidates.length).fill('')];
 
     return {
       name: part.name,
@@ -68,7 +72,7 @@ const buildInitialFormState = (part: SparePart | null): PartFormPayload => {
       price: part.price,
       mrp: part.mrp,
       stock: part.stock,
-      imageUrl: currentValid[0] || '',
+      imageUrl: rawCandidates[0] || '',
       images: existingImages,
       description: part.description,
       specs: {
@@ -121,18 +125,31 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
 }) => {
   const [newPart, setNewPart] = useState<PartFormPayload>(() => buildInitialFormState(editingPart));
   const [activePartId, setActivePartId] = useState<string | null>(editingPart ? editingPart.id : null);
+  const [isPhotoUploading, setIsPhotoUploading] = useState(false);
   const saveFeedback = useSaveFeedback();
 
+  const photoValidation = useMemo(
+    () => validatePhotoEditorSlots(newPart.images),
+    [newPart.images]
+  );
+
+  const handleUploadBusyChange = useCallback((busy: boolean) => {
+    setIsPhotoUploading(busy);
+  }, []);
+
   const handleImagesChange = (nextImages: string[]) => {
-    const firstValid = nextImages.map((u) => normalizeImageUrl(u)).find(Boolean) || '';
+    const firstValidWebp =
+      nextImages
+        .map((u) => validateStrictWebpProductImageUrl(u))
+        .find((res) => res.valid)?.normalizedUrl || '';
     setNewPart((prev) => ({
       ...prev,
       images: nextImages,
-      imageUrl: firstValid,
+      imageUrl: firstValidWebp,
     }));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPart.name.trim() || !newPart.partNumber.trim()) {
       onValidationError(
@@ -142,21 +159,31 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
       return;
     }
 
-    const rawCleanedImages = getValidProductImages(newPart.imageUrl, newPart.images);
-    // Guarantee every uploaded Base64 image (including gallery images) is strictly compressed via photoCompress.ts
-    const compressedImages = await Promise.all(
-      rawCleanedImages.map(async (imgUrl) => {
-        if (imgUrl.startsWith('data:image/') && getDataUrlByteSize(imgUrl) > 45 * 1024) {
-          try {
-            const compressed = await compressImageDataUrl(imgUrl, PRODUCT_PHOTO_COMPRESS_OPTIONS);
-            return compressed.dataUrl;
-          } catch {
-            return imgUrl;
-          }
-        }
-        return imgUrl;
-      })
-    );
+    if (isPhotoUploading) {
+      onValidationError(
+        'WebP upload still in progress',
+        'Please wait for the photo upload to finish before saving.'
+      );
+      return;
+    }
+
+    if (!photoValidation.isValid) {
+      onValidationError(
+        WEBP_ONLY_VALIDATION_ERROR,
+        photoValidation.errorMessage ||
+          'Provide a valid HTTPS .webp URL or upload an image (<= 150 KB WebP).'
+      );
+      return;
+    }
+
+    const strictWebpImages = getStrictWebpProductImages(newPart.imageUrl, newPart.images);
+    if (strictWebpImages.length === 0) {
+      onValidationError(
+        WEBP_ONLY_VALIDATION_ERROR,
+        'Main photo URL must be a valid .webp image (max 150 KB).'
+      );
+      return;
+    }
 
     const detectedFromText = extractCompatibleBikesFromText(newPart.name, newPart.description);
     const mergedBikes = Array.from(
@@ -165,8 +192,8 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
     const payload: PartFormPayload = {
       ...newPart,
       compatibleBikes: mergedBikes,
-      imageUrl: compressedImages[0],
-      images: compressedImages,
+      imageUrl: strictWebpImages[0],
+      images: strictWebpImages,
     };
 
     saveFeedback.runSave(() => {
@@ -184,10 +211,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Package className="w-5 h-5 text-amber-500" />
             <span>
-              {editingPart ? 'Edit Motorcycle Spare Part' : 'Add New Spare Part (नया पार्ट जोड़ें)'}
-            </span>
-            <span className="text-[10px] bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded font-mono">
-              4 PHOTOS ATTACHMENT
+              {editingPart ? 'Edit Motorcycle Spare Part' : 'Add New Spare Part'}
             </span>
           </h2>
           <button
@@ -209,7 +233,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
                 type="text"
                 value={newPart.name}
                 onChange={(e) => setNewPart({ ...newPart, name: e.target.value })}
-                placeholder="e.g. Front Disc Brake Rotor 300mm"
+                placeholder="Part Name"
                 required
                 className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 focus:outline-none focus:border-amber-500"
               />
@@ -221,7 +245,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
                 type="text"
                 value={newPart.partNumber}
                 onChange={(e) => setNewPart({ ...newPart, partNumber: e.target.value })}
-                placeholder="e.g. SCA-BRK-9902"
+                placeholder="Part Number"
                 required
                 className="w-full bg-slate-900 border border-slate-700 text-white font-mono rounded-lg px-3 py-2 focus:outline-none focus:border-amber-500 uppercase"
               />
@@ -248,7 +272,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
                 type="text"
                 value={newPart.brand}
                 onChange={(e) => setNewPart({ ...newPart, brand: e.target.value })}
-                placeholder="e.g. Brembo / Endurance / Rolon"
+                placeholder="Brand"
                 className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -286,34 +310,12 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
             </div>
           </div>
 
-          {/* ₹1 Live Payment Test Product Toggle */}
-          <label className="flex items-start gap-3 p-3 rounded-xl bg-violet-950/35 border border-violet-500/40 cursor-pointer hover:bg-violet-950/50 transition-colors">
-            <input
-              type="checkbox"
-              checked={Boolean(newPart.isTestProduct)}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setNewPart((prev) => ({
-                  ...prev,
-                  isTestProduct: checked,
-                  price: checked ? 1 : prev.price,
-                  mrp: checked ? 1 : prev.mrp,
-                }));
-              }}
-              className="mt-0.5 w-4 h-4 rounded text-violet-500 bg-slate-900 border-violet-500/60 focus:ring-violet-500 cursor-pointer"
-            />
-            <div className="min-w-0">
-              <span className="font-bold text-violet-200 block">
-                ₹1 Test Product (Free Shipping · Bypass Minimum Order)
-              </span>
-              <span className="text-[11px] text-violet-300/80 block">
-                When enabled, automatically bypasses minimum order amount and sets delivery charge to ₹0 during checkout so you can test Razorpay, EmailJS, and SMS webhook for ₹1.
-              </span>
-            </div>
-          </label>
-
-          {/* PARTS PHOTOS SYSTEM: IMAGE ADDRESS (URL) + LIVE PREVIEW */}
-          <PartPhotoUrlEditor images={newPart.images} onChange={handleImagesChange} />
+          {/* PARTS PHOTOS SYSTEM: STRICT WEBP URL + AUTO-CONVERTER */}
+          <PartPhotoUrlEditor
+            images={newPart.images}
+            onChange={handleImagesChange}
+            onUploadBusyChange={handleUploadBusyChange}
+          />
 
           {/* Compatible Bikes Multi-Selector (Linked with Part Name & Description) */}
           <CompatibleBikesSelector
@@ -348,7 +350,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
                     specs: { ...newPart.specs, warranty: e.target.value },
                   })
                 }
-                placeholder="e.g. 1 Year Replacement"
+                placeholder="Warranty"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white"
               />
             </div>
@@ -363,7 +365,7 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
                     specs: { ...newPart.specs, boxContents: e.target.value },
                   })
                 }
-                placeholder="e.g. 1 Rotor + 2 Brake Pads"
+                placeholder="Box Contents"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-white"
               />
             </div>
@@ -371,7 +373,16 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
 
           <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="text-[11px]">
-              {saveFeedback.isSaved ? (
+              {!photoValidation.isValid ? (
+                <span className="inline-flex items-center gap-1.5 text-rose-400 font-bold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{WEBP_ONLY_VALIDATION_ERROR}</span>
+                </span>
+              ) : isPhotoUploading ? (
+                <span className="text-sky-400 font-semibold">
+                  Converting &amp; uploading .webp photo... Save unlocks when ready.
+                </span>
+              ) : saveFeedback.isSaved ? (
                 <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>Saved successfully! You can keep editing or click Close.</span>
@@ -393,7 +404,8 @@ export const AdminPartFormModal: React.FC<AdminPartFormModalProps> = ({
               <AdminSaveButton
                 type="submit"
                 state={saveFeedback.state}
-                label={activePartId ? 'Save Changes (पार्ट सेव करें)' : 'Save & Publish (पार्ट सेव करें)'}
+                disabled={!photoValidation.isValid || isPhotoUploading}
+                label={activePartId ? 'Save Changes' : 'Save & Publish'}
                 className="px-5 py-2.5 rounded-xl"
               />
             </div>

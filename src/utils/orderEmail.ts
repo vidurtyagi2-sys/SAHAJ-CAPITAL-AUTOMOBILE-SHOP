@@ -1,6 +1,7 @@
 import emailjs, { EmailJSResponseStatus } from '@emailjs/browser';
 import { Order } from '../types';
 import { BUSINESS_DETAILS } from '../data/policiesData';
+import { formatCurrency2, resolveOrderGstDetails } from './gstCalculator';
 
 export const EMAILJS_SERVICE_ID =
   (import.meta.env.VITE_EMAILJS_SERVICE_ID as string | undefined)?.trim() || 'service_7e4m0on';
@@ -109,6 +110,13 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     ? order.refundDueIfAny ?? Math.max(0, 150 - order.total)
     : 0;
 
+  const gstDetails = resolveOrderGstDetails(order);
+  const gstSummaryText = gstDetails.isNonGstInvoice
+    ? 'Non-GST Retail Bill'
+    : gstDetails.isIntraState
+      ? `CGST (${gstDetails.gstPercent / 2}%): Rs.${formatCurrency2(gstDetails.cgstAmount)} + SGST (${gstDetails.gstPercent / 2}%): Rs.${formatCurrency2(gstDetails.sgstAmount)} (Incl.)`
+      : `IGST (${gstDetails.gstPercent}%): Rs.${formatCurrency2(gstDetails.igstAmount)} (Incl.)`;
+
   const baseTemplateParams = {
     to_name: customerName,
     customer_name: customerName,
@@ -117,6 +125,11 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     phone: order.customer.phone || '',
     customer_email: customerEmail,
     order_id: order.id,
+    invoice_number: gstDetails.invoiceNumber,
+    taxable_value: `Rs.${formatCurrency2(gstDetails.taxableValue)}`,
+    gst_percent: `${gstDetails.gstPercent}%`,
+    gst_amount: `Rs.${formatCurrency2(gstDetails.gstAmount)}`,
+    gst_summary: gstSummaryText,
     items: orderedItemsText,
     order_items: orderedItemsText,
     subtotal: formattedSubtotal,
@@ -168,16 +181,7 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
         }, EMAILJS_TIMEOUT_MS);
       });
 
-      const response = await Promise.race([sendPromise, timeoutPromise]);
-      console.log('[EmailJS] Order confirmation email sent successfully:', {
-        serviceId: EMAILJS_SERVICE_ID,
-        templateId: EMAILJS_TEMPLATE_ID,
-        orderId: order.id,
-        toEmail,
-        isOwnerCopy,
-        status: response.status,
-        text: response.text,
-      });
+      await Promise.race([sendPromise, timeoutPromise]);
     } catch (error) {
       if (error instanceof EmailJSResponseStatus) {
         const isMissingTemplate = error.text.toLowerCase().includes('template id not found');

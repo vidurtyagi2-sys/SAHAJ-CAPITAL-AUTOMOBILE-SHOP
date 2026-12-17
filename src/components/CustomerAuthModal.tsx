@@ -230,17 +230,11 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
             <BrandLogo size="sm" />
             <div>
               <h2 className="text-base font-extrabold text-slate-900">
-                {mode === 'login' && 'Customer Sign In'}
-                {mode === 'signup' && 'Create Customer Account'}
-                {mode === 'guest' && 'Guest Mobile Checkout'}
+                {mode === 'login' && 'Sign In'}
+                {mode === 'signup' && 'Create Account'}
+                {mode === 'guest' && 'Guest Checkout'}
                 {mode === 'forgot' && 'Reset Password'}
               </h2>
-              <p className="text-[11px] text-slate-500">
-                {mode === 'login' && 'Sign in with Google, Email/Password, or Mobile'}
-                {mode === 'signup' && 'Create your account to track all bike part orders'}
-                {mode === 'guest' && 'Fast checkout using only Name & Mobile Number'}
-                {mode === 'forgot' && 'Get a password reset link on your email'}
-              </p>
             </div>
           </div>
           <button
@@ -337,14 +331,14 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
         {mode === 'login' && (
           <form onSubmit={handleLogin} className="p-5 sm:px-6 sm:pb-6 pt-3 space-y-3.5 text-xs">
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Email ID (ईमेल आईडी) *</label>
+              <label className="block text-slate-700 font-bold mb-1">Email *</label>
               <div className="relative">
                 <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your email address"
+                  placeholder="Email"
                   required
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
@@ -353,7 +347,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-slate-700 font-bold">Password (पासवर्ड) *</label>
+                <label className="text-slate-700 font-bold">Password *</label>
                 <button
                   type="button"
                   onClick={() => resetFormState('forgot')}
@@ -368,7 +362,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder="Password"
                   required
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
@@ -410,28 +404,28 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
         {mode === 'signup' && (
           <form onSubmit={handleSignup} className="p-5 sm:px-6 sm:pb-6 pt-3 space-y-3.5 text-xs">
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Full Name (नाम)</label>
+              <label className="block text-slate-700 font-bold mb-1">Full Name</label>
               <div className="relative">
                 <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Enter your full name"
+                  placeholder="Full Name"
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Email ID (ईमेल आईडी) *</label>
+              <label className="block text-slate-700 font-bold mb-1">Email *</label>
               <div className="relative">
                 <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your email address"
+                  placeholder="Email"
                   required
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
@@ -439,14 +433,14 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Create Password *</label>
+              <label className="block text-slate-700 font-bold mb-1">Password *</label>
               <div className="relative">
                 <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder="Password"
                   required
                   minLength={6}
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
@@ -469,7 +463,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   type={showConfirmPassword ? 'text' : 'password'}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter password"
+                  placeholder="Confirm Password"
                   required
                   minLength={6}
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-10 py-2.5 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
@@ -499,22 +493,15 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
         {/* VIEW 3: GUEST MOBILE CHECKOUT */}
         {mode === 'guest' && (
           <form onSubmit={handleGuestMobileCheckout} className="p-5 sm:p-6 space-y-4 text-xs">
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 flex items-start gap-2 font-medium">
-              <Smartphone className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <span>
-                Order motorcycle spare parts quickly with just your <strong>Name &amp; Mobile Number</strong> — no password required!
-              </span>
-            </div>
-
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Full Name (आपका नाम) *</label>
+              <label className="block text-slate-700 font-bold mb-1">Full Name *</label>
               <div className="relative">
                 <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="Enter your full name"
+                  placeholder="Full Name"
                   required
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                 />
@@ -522,7 +509,7 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Mobile / WhatsApp Number *</label>
+              <label className="block text-slate-700 font-bold mb-1">Phone Number *</label>
               <div className="flex items-stretch w-full bg-white border border-slate-300 rounded-xl overflow-hidden focus-within:border-emerald-600 focus-within:ring-1 focus-within:ring-emerald-600">
                 <span
                   aria-hidden="true"
@@ -537,15 +524,12 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
                   autoComplete="tel-national"
                   value={guestPhone}
                   onChange={(e) => setGuestPhone(extractIndianMobileDigits(e.target.value))}
-                  placeholder="10-digit mobile number"
+                  placeholder="Phone Number"
                   maxLength={14}
                   required
                   className="w-full bg-white text-slate-900 px-3 py-2.5 text-xs font-mono focus:outline-none"
                 />
               </div>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                +91 fixed hai — sirf apna 10-digit mobile number dalein
-              </p>
             </div>
 
             <button
@@ -561,20 +545,15 @@ export const CustomerAuthModal: React.FC<CustomerAuthModalProps> = ({
         {/* VIEW 4: FORGOT PASSWORD */}
         {mode === 'forgot' && (
           <form onSubmit={handleForgotSubmit} className="p-5 sm:p-6 space-y-4 text-xs">
-            <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-900 text-[11px] font-medium">
-              <KeyRound className="w-4 h-4 text-red-600 shrink-0" />
-              <span>Enter your registered email address to receive a Firebase password reset link.</span>
-            </div>
-
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Registered Email ID *</label>
+              <label className="block text-slate-700 font-bold mb-1">Email *</label>
               <div className="relative">
                 <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your registered email"
+                  placeholder="Email"
                   required
                   className="w-full bg-white border border-slate-300 text-slate-900 rounded-xl pl-9 pr-3 py-2.5 text-xs focus:outline-none focus:border-red-600"
                 />

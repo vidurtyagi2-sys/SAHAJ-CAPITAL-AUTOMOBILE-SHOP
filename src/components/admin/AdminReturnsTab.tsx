@@ -256,7 +256,7 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
             type="text"
             value={returnTrackingNumber}
             onChange={(e) => setReturnTrackingNumber(e.target.value)}
-            placeholder="Post receipt / AWB"
+            placeholder="Return Tracking / AWB"
             className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:border-red-500 outline-none"
           />
         </div>
@@ -269,7 +269,7 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
             type="text"
             value={refundRef}
             onChange={(e) => setRefundRef(e.target.value)}
-            placeholder="UTR / Razorpay ID"
+            placeholder="Refund Reference"
             className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:border-red-500 outline-none"
           />
         </div>
@@ -282,7 +282,7 @@ const ReturnRowCard: React.FC<ReturnRowCardProps> = ({
             type="text"
             value={adminNotes}
             onChange={(e) => setAdminNotes(e.target.value)}
-            placeholder="QC passed / update..."
+            placeholder="Admin Note"
             className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:border-red-500 outline-none"
           />
         </div>
@@ -498,7 +498,7 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
               required
               value={orderNumber}
               onChange={(e) => setOrderNumber(e.target.value)}
-              placeholder="Order Number (e.g. SCA-ORD-1001) *"
+              placeholder="Order Number *"
               className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
             />
             <input
@@ -575,7 +575,7 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
             type="text"
             value={adminNotes}
             onChange={(e) => setAdminNotes(e.target.value)}
-            placeholder="Admin Notes (optional)"
+            placeholder="Admin Notes"
             className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
           />
 
@@ -627,7 +627,7 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search order #, phone, name..."
+            placeholder="Search returns"
             className="w-full pl-8 pr-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 outline-none focus:border-red-500"
           />
         </div>
@@ -637,9 +637,8 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
       {filtered.length === 0 ? (
         <div className="bg-[#141822] border border-slate-800 rounded-xl p-8 text-center space-y-2">
           <RotateCcw className="w-8 h-8 text-slate-600 mx-auto" />
-          <p className="text-sm font-bold text-slate-300">No return or exchange requests found</p>
-          <p className="text-xs text-slate-500">
-            When a customer clicks &quot;Start a return&quot; on the website, their request appears here immediately.
+          <p className="text-sm font-bold text-slate-300">
+            {returnRequests.length === 0 ? 'No return requests yet' : 'No matching return requests'}
           </p>
         </div>
       ) : (

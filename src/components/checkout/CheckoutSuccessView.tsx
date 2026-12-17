@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Order, StoreSettings } from '../../types';
 import { BUSINESS_DETAILS } from '../../data/policiesData';
+import { formatCurrency2, resolveOrderGstDetails } from '../../utils/gstCalculator';
 import { CheckCircle2, PackageCheck, Printer, Info, Copy, Check, Receipt } from 'lucide-react';
 
 interface CheckoutSuccessViewProps {
@@ -8,6 +9,7 @@ interface CheckoutSuccessViewProps {
   settings?: StoreSettings;
   onClose: () => void;
   onOpenCustomerPortal?: () => void;
+  onViewInvoice?: (order: Order) => void;
 }
 
 export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
@@ -15,8 +17,10 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
   settings,
   onClose,
   onOpenCustomerPortal,
+  onViewInvoice,
 }) => {
   const [copiedOrderId, setCopiedOrderId] = useState(false);
+  const gstDetails = resolveOrderGstDetails(order);
 
   const gstBillingAddress =
     order.gstBillingAddress || settings?.address?.trim() || BUSINESS_DETAILS.registeredAddress;
@@ -120,6 +124,12 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
 
       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-left text-xs space-y-2">
         <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <span className="text-slate-500 shrink-0">Tax Invoice #:</span>
+          <span className="text-slate-900 font-mono font-bold text-right">
+            {gstDetails.invoiceNumber}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
           <span className="text-slate-500 shrink-0">Customer:</span>
           <span className="text-slate-900 font-bold text-right">
             {order.customer.fullName}
@@ -188,6 +198,28 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
               <span className="tabular-nums">-₹{order.discount.toLocaleString('en-IN')}</span>
             </div>
           )}
+          {!gstDetails.isNonGstInvoice && (
+            <>
+              <div className="flex justify-between text-slate-600">
+                <span>Taxable Value (Excl. GST):</span>
+                <span className="font-semibold text-slate-900 tabular-nums">
+                  ₹{formatCurrency2(gstDetails.taxableValue)}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>
+                  GST ({gstDetails.gstPercent}% Incl. ·{' '}
+                  {gstDetails.isIntraState
+                    ? `CGST ₹${formatCurrency2(gstDetails.cgstAmount)} + SGST ₹${formatCurrency2(gstDetails.sgstAmount)}`
+                    : `IGST ₹${formatCurrency2(gstDetails.igstAmount)}`}
+                  ):
+                </span>
+                <span className="font-semibold text-slate-900 tabular-nums">
+                  ₹{formatCurrency2(gstDetails.gstAmount)}
+                </span>
+              </div>
+            </>
+          )}
           <div className="flex justify-between text-slate-600">
             <span>Shipping:</span>
             <span className="font-semibold text-slate-900 tabular-nums">
@@ -195,7 +227,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
             </span>
           </div>
           <div className="flex justify-between pt-1 border-t border-slate-200/80">
-            <span className="text-slate-800 font-bold">Order Total:</span>
+            <span className="text-slate-800 font-bold">Grand Total (Incl. of all Taxes):</span>
             <span className="text-slate-900 font-black text-sm tabular-nums">
               ₹{order.total.toLocaleString('en-IN')}
             </span>
@@ -262,12 +294,16 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
         <button
           type="button"
           onClick={() => {
-            window.print();
+            if (onViewInvoice) {
+              onViewInvoice(order);
+            } else {
+              window.print();
+            }
           }}
           className="px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold rounded-xl border border-slate-300 flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           <Printer className="w-4 h-4 text-slate-500" />
-          <span>Print Tax Receipt</span>
+          <span>View / Print Tax Invoice</span>
         </button>
 
         <button

@@ -228,7 +228,7 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Order ID, Phone, AWB..."
+            placeholder="Search Order ID, Phone, AWB"
             className="w-full pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
           />
         </div>
@@ -239,10 +239,7 @@ export const AdminCodReport: React.FC<AdminCodReportProps> = ({
         {filteredCodOrders.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <Banknote className="w-10 h-10 mx-auto text-slate-600" />
-            <p className="text-sm font-bold text-white">No Partial COD / COD Orders Found</p>
-            <p className="text-xs text-slate-400">
-              Orders placed via Partial COD (₹150 Token Advance) will appear here with advance &amp; delivery balance tracking.
-            </p>
+            <p className="text-sm font-bold text-white">No COD orders yet</p>
           </div>
         ) : (
           <div className="overflow-x-auto">

@@ -1,12 +1,20 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { SparePart } from '../../types';
 import { exportPartsToExcel } from '../../utils/excelExport';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from '../../firebase';
+import { apiUrl } from '../../utils/apiBase';
+import { RECOVERED_PRODUCT_IMAGES } from '../../utils/storeHelpers';
+import recoveredPartsManifestJson from '../../data/recoveredPartsManifest.json';
+import { compressImageDataUrl } from '../../utils/photoCompress';
 import {
   normalizeImageUrl,
   handleImageErrorFallback,
   DEFAULT_PART_IMAGE,
-  isHeavyBase64Image,
-  getBase64ImageSizeKb,
+  auditProductImageHealth,
+  ProductImageAuditResult,
+  validateStrictWebpProductImageUrl,
+  getStrictWebpProductImages,
 } from '../../utils/imageUrl';
 import { getEffectiveCompatibleBikes } from '../../utils/bikeCompatibility';
 import { AdminSaveButton, SaveVisualState } from './AdminSaveButton';
@@ -20,7 +28,6 @@ import {
   AlertTriangle,
   Link2,
   Edit3,
-  FlaskConical,
   Download,
   Upload,
   Loader2,
@@ -34,6 +41,9 @@ import {
   Save,
   Package,
   ImageOff,
+  ScanSearch,
+  ShieldCheck,
+  Wand2,
 } from 'lucide-react';
 
 interface RowDraft {
@@ -63,6 +73,11 @@ interface AdminProductsTabProps {
   onDeletePartRequest: (part: SparePart) => void;
   onUpdateStock: (id: string, delta: number) => void;
   onQuickSaveProduct: (id: string, updates: Partial<SparePart>, partName: string) => void;
+  onConvertProductPhotosToWebp?: (
+    id: string,
+    updates: Partial<SparePart>
+  ) => Promise<boolean>;
+  isFirebaseAdmin?: boolean;
   onRestoreProductsBackup: (
     items: Partial<SparePart>[],
     onProgress?: (done: number, total: number) => void
@@ -82,8 +97,6 @@ interface AdminProductsTabProps {
     homePriorityCategories: string[]
   ) => Promise<boolean>;
   onNotify?: (message: string, subText?: string) => void;
-  activeTestProduct: SparePart | null;
-  onToggleTestProduct: () => void;
 }
 
 export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
@@ -106,15 +119,31 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   onOpenEditModal,
   onDeletePartRequest,
   onQuickSaveProduct,
+  onConvertProductPhotosToWebp,
+  isFirebaseAdmin = false,
   onRestoreProductsBackup,
   categoryPriorityOrder = [],
   homePriorityCategories = [],
   onSaveCategoryDisplayOrder,
   onNotify,
-  activeTestProduct,
-  onToggleTestProduct,
 }) => {
-  const [activeSubView, setActiveSubView] = useState<'products' | 'category-priority'>('products');
+  const [activeSubView, setActiveSubView] = useState<'products' | 'category-priority' | 'image-audit'>('products');
+  const [auditFilter, setAuditFilter] = useState<
+    'flagged' | 'critical-base64' | 'non-webp' | 'missing-broken' | 'all'
+  >('flagged');
+  const [auditLastScannedAt, setAuditLastScannedAt] = useState<string | null>(null);
+  const [bulkConvertingWebp, setBulkConvertingWebp] = useState(false);
+  const [convertingSingleId, setConvertingSingleId] = useState<string | null>(null);
+  const [bulkConvertProgress, setBulkConvertProgress] = useState<{
+    done: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
+  const [bulkConvertSummary, setBulkConvertSummary] = useState<{
+    converted: number;
+    skipped: number;
+    failed: { id: string; name: string; reason: string }[];
+  } | null>(null);
   const [rowDrafts, setRowDrafts] = useState<Record<string, RowDraft>>({});
   const [rowSaveStates, setRowSaveStates] = useState<Record<string, SaveVisualState>>({});
   const timersRef = useRef<number[]>([]);
@@ -263,6 +292,39 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const [showHeavyBrokenOnly, setShowHeavyBrokenOnly] = useState(false);
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
+  const [applyingCategoryWebp, setApplyingCategoryWebp] = useState(false);
+  const prevProductImageSigRef = useRef<Map<string, string>>(new Map());
+
+  // Automatically clear runtime broken flags whenever a product's imageUrl or images array changes
+  useEffect(() => {
+    const nextSigMap = new Map<string, string>();
+    const changedIds: string[] = [];
+
+    for (let i = 0; i < products.length; i += 1) {
+      const p = products[i];
+      const sig = `${p.imageUrl || ''}|${Array.isArray(p.images) ? p.images.join(',') : ''}`;
+      nextSigMap.set(p.id, sig);
+      const prevSig = prevProductImageSigRef.current.get(p.id);
+      if (prevSig !== undefined && prevSig !== sig) {
+        changedIds.push(p.id);
+      }
+    }
+
+    prevProductImageSigRef.current = nextSigMap;
+    if (changedIds.length > 0) {
+      setBrokenImageIds((prev) => {
+        let modified = false;
+        const copy = { ...prev };
+        for (const id of changedIds) {
+          if (copy[id]) {
+            delete copy[id];
+            modified = true;
+          }
+        }
+        return modified ? copy : prev;
+      });
+    }
+  }, [products]);
 
   const markProductImageBroken = (productId: string) => {
     setBrokenImageIds((prev) => (prev[productId] ? prev : { ...prev, [productId]: true }));
@@ -277,52 +339,652 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     });
   };
 
-  const getProductImageIssue = (
-    product: SparePart
-  ): { kind: 'heavy-base64' | 'missing' | 'broken'; label: string } | null => {
-    if (
-      product.hasHeavyBase64Image ||
-      isHeavyBase64Image(product.imageUrl) ||
-      (Array.isArray(product.images) && product.images.some((img) => isHeavyBase64Image(img)))
-    ) {
-      const kb =
-        product.heavyBase64SizeKb ||
-        Math.max(
-          getBase64ImageSizeKb(product.imageUrl),
-          ...(Array.isArray(product.images) ? product.images.map(getBase64ImageSizeKb) : [0])
-        );
-      return {
-        kind: 'heavy-base64',
-        label: kb > 0 ? `Heavy Base64 (~${kb} KB)` : 'Heavy Base64 (>40 KB)',
-      };
+  const getProductImageAudit = (product: SparePart): ProductImageAuditResult =>
+    auditProductImageHealth(product, Boolean(brokenImageIds[product.id]));
+
+  const allProductsAudit = useMemo(() => {
+    const priorityRank: Record<ProductImageAuditResult['status'], number> = {
+      'critical-base64': 0,
+      broken: 1,
+      missing: 2,
+      'non-webp': 3,
+      'ok-webp': 4,
+    };
+
+    return products
+      .map((product) => ({
+        product,
+        audit: auditProductImageHealth(product, Boolean(brokenImageIds[product.id])),
+      }))
+      .sort((a, b) => priorityRank[a.audit.status] - priorityRank[b.audit.status]);
+  }, [products, brokenImageIds]);
+
+  const auditSummary = useMemo(() => {
+    let criticalBase64 = 0;
+    let nonWebp = 0;
+    let missingBroken = 0;
+    let healthyWebp = 0;
+
+    for (let i = 0; i < allProductsAudit.length; i += 1) {
+      const st = allProductsAudit[i].audit.status;
+      if (st === 'critical-base64') criticalBase64 += 1;
+      else if (st === 'non-webp') nonWebp += 1;
+      else if (st === 'missing' || st === 'broken') missingBroken += 1;
+      else healthyWebp += 1;
     }
 
-    const normalized = normalizeImageUrl(product.imageUrl);
-    if (
-      !normalized ||
-      normalized === DEFAULT_PART_IMAGE ||
-      normalized.includes('fallback_engine_piston.webp')
-    ) {
-      return {
-        kind: 'missing',
-        label: 'Missing / Fallback Image',
-      };
-    }
+    return {
+      total: allProductsAudit.length,
+      criticalBase64,
+      nonWebp,
+      missingBroken,
+      healthyWebp,
+      flagged: criticalBase64 + nonWebp + missingBroken,
+    };
+  }, [allProductsAudit]);
 
-    if (brokenImageIds[product.id]) {
-      return {
-        kind: 'broken',
-        label: 'Broken Image URL',
-      };
-    }
+  const filteredAuditRows = useMemo(() => {
+    return allProductsAudit.filter(({ audit }) => {
+      if (auditFilter === 'all') return true;
+      if (auditFilter === 'flagged') return audit.flagged;
+      if (auditFilter === 'critical-base64') return audit.status === 'critical-base64';
+      if (auditFilter === 'non-webp') return audit.status === 'non-webp';
+      return audit.status === 'missing' || audit.status === 'broken';
+    });
+  }, [allProductsAudit, auditFilter]);
 
+  const handleRunImageScanner = () => {
+    setActiveSubView('image-audit');
+    setAuditFilter('flagged');
+    setAuditLastScannedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    onNotify?.(
+      `Scanned ${auditSummary.total} Firestore Product(s)`,
+      auditSummary.flagged > 0
+        ? `Found ${auditSummary.flagged} heavy/non-WebP/broken image(s): ${auditSummary.criticalBase64} Base64, ${auditSummary.nonWebp} Non-WebP, ${auditSummary.missingBroken} Missing/Broken.`
+        : 'All products are already using lightweight .webp images!'
+    );
+  };
+
+  const convertibleAuditCount = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < allProductsAudit.length; i += 1) {
+      const { product, audit } = allProductsAudit[i];
+      if (
+        audit.status === 'critical-base64' ||
+        audit.status === 'non-webp' ||
+        audit.status === 'broken' ||
+        (audit.status === 'missing' && Boolean(RECOVERED_PRODUCT_IMAGES[product.id]))
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [allProductsAudit]);
+
+  const prebakedManifestLookup = useMemo(() => {
+    const rawMap = recoveredPartsManifestJson as Record<string, string>;
+    const normalizedMap = new Map<string, string>();
+    for (const [k, v] of Object.entries(rawMap)) {
+      if (!v) continue;
+      normalizedMap.set(k.trim(), v);
+      normalizedMap.set(k.trim().toLowerCase(), v);
+      const norm = normalizeImageUrl(k);
+      if (norm) {
+        normalizedMap.set(norm, v);
+        normalizedMap.set(norm.toLowerCase(), v);
+      }
+    }
+    return normalizedMap;
+  }, []);
+
+  const findPrebakedManifestUrl = (rawUrl: string): string | null => {
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed) return null;
+    const direct =
+      prebakedManifestLookup.get(trimmed) ||
+      prebakedManifestLookup.get(trimmed.toLowerCase());
+    if (direct) return direct;
+    const norm = normalizeImageUrl(trimmed);
+    if (norm) {
+      const byNorm =
+        prebakedManifestLookup.get(norm) || prebakedManifestLookup.get(norm.toLowerCase());
+      if (byNorm) return byNorm;
+    }
     return null;
+  };
+
+  const getCategoryDefaultWebpUrl = (category: string, name?: string): string => {
+    const text = `${category || ''} ${name || ''}`.toLowerCase();
+    if (/(brake|disc|rotor|pad|shoe|caliper)/i.test(text)) {
+      return '/assets/aistudio/fallback_disc_brake_rotor.webp';
+    }
+    if (/(chain|sprocket|transmission|clutch|gear|belt|drive)/i.test(text)) {
+      return '/assets/aistudio/fallback_drive_chain.webp';
+    }
+    if (/(oil|lubricant|coolant|filter|grease)/i.test(text)) {
+      return '/assets/aistudio/engine-oil-lubricants_e5255147.webp';
+    }
+    if (/(electric|light|lamp|headlight|horn|battery|bulb|led|switch|cdi|wiring|indicator|spark)/i.test(text)) {
+      return '/assets/aistudio/electrical-lighting-parts_8598b064.webp';
+    }
+    if (/(engine|piston|cylinder|valve|gasket|crank|bore|carburetor)/i.test(text)) {
+      return '/assets/aistudio/genuine-engine-parts_8f6841a7.webp';
+    }
+    if (/(cable|lever|throttle|mirror|handle)/i.test(text)) {
+      return '/assets/aistudio/banner_control_cables.webp';
+    }
+    return '/assets/aistudio/hero_motorcycle_workshop.webp';
+  };
+
+  const tryBrowserCanvasUploadWebp = async (
+    sourceUrl: string,
+    partName: string,
+    idToken: string
+  ): Promise<string | null> => {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const timer = window.setTimeout(() => reject(new Error('Image load timeout')), 6500);
+        img.onload = () => {
+          window.clearTimeout(timer);
+          try {
+            const maxDim = 800;
+            const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+            const w = Math.max(1, Math.round((img.naturalWidth || 400) * scale));
+            const h = Math.max(1, Math.round((img.naturalHeight || 400) * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas unavailable'));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/webp', 0.75));
+          } catch (canvasErr) {
+            reject(canvasErr);
+          }
+        };
+        img.onerror = () => {
+          window.clearTimeout(timer);
+          reject(new Error('Image load failed'));
+        };
+        img.src = sourceUrl;
+      });
+
+      const compressed = await compressImageDataUrl(dataUrl, {
+        maxWidth: 800,
+        maxHeight: 800,
+        quality: 0.74,
+        maxDataUrlLength: 195000,
+      });
+
+      const resp = await fetch(apiUrl('/api/admin/upload-webp'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          fileName: partName,
+          imageDataUrl: compressed.dataUrl,
+        }),
+      });
+      const payload = (await resp.json().catch(() => ({}))) as { url?: string };
+      return resp.ok && payload.url ? payload.url : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const convertSingleImageEntryToWebp = async (
+    rawEntry: string,
+    partName: string,
+    idToken: string
+  ): Promise<{ url?: string; error?: string }> => {
+    const trimmed = (rawEntry || '').trim();
+    if (!trimmed) return { error: 'Empty URL' };
+
+    const strictCheck = validateStrictWebpProductImageUrl(trimmed);
+    if (strictCheck.valid && strictCheck.normalizedUrl) {
+      return { url: strictCheck.normalizedUrl };
+    }
+
+    const prebakedUrl = findPrebakedManifestUrl(trimmed);
+    if (prebakedUrl) {
+      return { url: prebakedUrl };
+    }
+
+    if (/^data:image\//i.test(trimmed)) {
+      try {
+        const resp = await fetch(apiUrl('/api/admin/convert-image-to-webp'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            base64DataUrl: trimmed,
+            fileName: partName,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (resp.ok && data.url) {
+          return { url: data.url };
+        }
+      } catch {
+        // Fallback to browser canvas compression -> /api/admin/upload-webp
+      }
+
+      try {
+        const compressed = await compressImageDataUrl(trimmed, {
+          maxWidth: 800,
+          maxHeight: 800,
+          quality: 0.72,
+          maxDataUrlLength: 195000,
+        });
+        const resp = await fetch(apiUrl('/api/admin/upload-webp'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            fileName: partName,
+            imageDataUrl: compressed.dataUrl,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (resp.ok && data.url) {
+          return { url: data.url };
+        }
+        return { error: data.error || `Base64 upload failed (HTTP ${resp.status})` };
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Base64 conversion failed' };
+      }
+    }
+
+    const normalized = normalizeImageUrl(trimmed);
+    if (!normalized || !/^https?:\/\//i.test(normalized)) {
+      return { error: 'Unsupported or empty image URL' };
+    }
+
+    try {
+      const resp = await fetch(apiUrl('/api/admin/convert-image-to-webp'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          sourceUrl: normalized,
+          fileName: partName,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (resp.ok && data.url) {
+        return { url: data.url };
+      }
+
+      // Secondary browser-canvas fallback if upstream host blocks server User-Agent
+      if (resp.status !== 401) {
+        const browserUrl = await tryBrowserCanvasUploadWebp(normalized, partName, idToken);
+        if (browserUrl) {
+          return { url: browserUrl };
+        }
+      }
+
+      return { error: data.error || `HTTP ${resp.status}` };
+    } catch (err) {
+      const browserUrl = await tryBrowserCanvasUploadWebp(normalized, partName, idToken);
+      if (browserUrl) {
+        return { url: browserUrl };
+      }
+      return { error: err instanceof Error ? err.message : 'Network error' };
+    }
+  };
+
+  const convertSingleProductToWebp = async (
+    product: SparePart,
+    audit: ProductImageAuditResult,
+    idToken: string
+  ): Promise<{ ok: boolean; skipped?: boolean; reason?: string }> => {
+    let rawSources: string[] = [];
+
+    if (audit.status === 'critical-base64') {
+      try {
+        const snap = await getDoc(doc(db, 'products', product.id));
+        if (snap.exists()) {
+          const d = snap.data() as Record<string, unknown>;
+          const rawPrimary =
+            typeof d.imageUrl === 'string' && d.imageUrl.trim()
+              ? d.imageUrl
+              : typeof d.image === 'string'
+                ? d.image
+                : '';
+          const rawGallery = Array.isArray(d.images)
+            ? d.images.filter((v): v is string => typeof v === 'string')
+            : [];
+          rawSources = [rawPrimary, ...rawGallery];
+        }
+      } catch {
+        // Fallback to whatever exists on product if read fails
+      }
+    }
+
+    const recovered = RECOVERED_PRODUCT_IMAGES[product.id];
+    const hasUsableRecovered = Boolean(
+      recovered && recovered.imageUrl && !recovered.imageUrl.includes('fallback_engine_piston.webp')
+    );
+
+    if (rawSources.length === 0 && audit.status === 'missing') {
+      if (hasUsableRecovered && recovered) {
+        rawSources = [recovered.imageUrl, ...(recovered.images || [])];
+      } else {
+        return { ok: false, skipped: true, reason: 'No source image URL available' };
+      }
+    }
+
+    if (rawSources.length === 0) {
+      rawSources = [
+        product.imageUrl || '',
+        ...(Array.isArray(product.images) ? product.images : []),
+      ];
+    }
+
+    const uniqueRawSources = Array.from(
+      new Set(
+        rawSources
+          .map((s) => (typeof s === 'string' ? s.trim() : ''))
+          .filter((s) => s && !s.includes('fallback_engine_piston.webp'))
+      )
+    );
+
+    if (uniqueRawSources.length === 0) {
+      return { ok: false, skipped: true, reason: 'No valid source image to convert' };
+    }
+
+    const convertedUrls: string[] = [];
+    let lastError = 'Could not convert image URL';
+
+    for (const src of uniqueRawSources) {
+      const res = await convertSingleImageEntryToWebp(
+        src,
+        product.name || product.partNumber || 'part',
+        idToken
+      );
+      if (res.url) {
+        convertedUrls.push(res.url);
+      } else if (res.error) {
+        lastError = res.error;
+      }
+    }
+
+    // If live source failed (e.g. expired external link), try recovered static backup for this product ID
+    if (convertedUrls.length === 0 && hasUsableRecovered && recovered) {
+      const fallbackCandidates = [recovered.imageUrl, ...(recovered.images || [])].filter(
+        (u) => u && !u.includes('fallback_engine_piston.webp')
+      );
+      for (const recSrc of fallbackCandidates) {
+        const res = await convertSingleImageEntryToWebp(
+          recSrc,
+          product.name || product.partNumber || 'part',
+          idToken
+        );
+        if (res.url) {
+          convertedUrls.push(res.url);
+        }
+      }
+    }
+
+    const strictWebpUrls = getStrictWebpProductImages(convertedUrls[0], convertedUrls);
+    if (strictWebpUrls.length === 0) {
+      return { ok: false, reason: lastError };
+    }
+
+    if (!onConvertProductPhotosToWebp) {
+      return { ok: false, reason: 'Firestore sync handler unavailable' };
+    }
+
+    const synced = await onConvertProductPhotosToWebp(product.id, {
+      imageUrl: strictWebpUrls[0],
+      images: strictWebpUrls,
+    });
+
+    if (!synced) {
+      return { ok: false, reason: 'Failed writing updated .webp URL to Firestore' };
+    }
+
+    clearProductImageBroken(product.id);
+    return { ok: true };
+  };
+
+  const handleApplyCategoryWebpToProduct = async (product: SparePart) => {
+    if (bulkConvertingWebp || convertingSingleId || applyingCategoryWebp) return;
+    if (!isFirebaseAdmin || !auth.currentUser) {
+      onNotify?.(
+        'Admin Google Sign-In Required',
+        'Please sign in with your Admin Google Account at the top before updating Firestore product photos.'
+      );
+      return;
+    }
+    if (!onConvertProductPhotosToWebp) return;
+
+    setConvertingSingleId(product.id);
+    try {
+      const categoryWebp = getCategoryDefaultWebpUrl(product.category, product.name);
+      const ok = await onConvertProductPhotosToWebp(product.id, {
+        imageUrl: categoryWebp,
+        images: [categoryWebp],
+      });
+      if (ok) {
+        clearProductImageBroken(product.id);
+        onNotify?.(
+          `Updated "${product.name}" to WebP!`,
+          `Assigned verified category photo (${categoryWebp}) & synced to Firestore.`
+        );
+      } else {
+        onNotify?.(
+          `Could not update "${product.name}"`,
+          'Firestore rejected the update. Please check Admin login & try again.'
+        );
+      }
+    } finally {
+      setConvertingSingleId(null);
+    }
+  };
+
+  const handleApplyCategoryWebpToMissingBroken = async () => {
+    if (bulkConvertingWebp || convertingSingleId || applyingCategoryWebp) return;
+    if (!isFirebaseAdmin || !auth.currentUser) {
+      onNotify?.(
+        'Admin Google Sign-In Required',
+        'Please sign in with your Admin Google Account at the top before updating Firestore product photos.'
+      );
+      return;
+    }
+    if (!onConvertProductPhotosToWebp) return;
+
+    const targets = allProductsAudit.filter(
+      ({ audit }) => audit.status === 'missing' || audit.status === 'broken'
+    );
+    if (targets.length === 0) return;
+
+    setApplyingCategoryWebp(true);
+    setBulkConvertSummary(null);
+    setBulkConvertProgress({ done: 0, total: targets.length, currentName: targets[0].product.name });
+
+    let updated = 0;
+    const failed: { id: string; name: string; reason: string }[] = [];
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const { product } = targets[i];
+        setBulkConvertProgress({
+          done: i,
+          total: targets.length,
+          currentName: product.name,
+        });
+        const categoryWebp = getCategoryDefaultWebpUrl(product.category, product.name);
+        try {
+          const ok = await onConvertProductPhotosToWebp(product.id, {
+            imageUrl: categoryWebp,
+            images: [categoryWebp],
+          });
+          if (ok) {
+            clearProductImageBroken(product.id);
+            updated += 1;
+          } else {
+            failed.push({ id: product.id, name: product.name, reason: 'Firestore write rejected' });
+          }
+        } catch (err) {
+          failed.push({
+            id: product.id,
+            name: product.name,
+            reason: err instanceof Error ? err.message : 'Update error',
+          });
+        }
+      }
+
+      setBulkConvertSummary({ converted: updated, skipped: 0, failed });
+      setAuditLastScannedAt(
+        new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      );
+      onNotify?.(
+        `Applied Category .webp to ${updated} Part(s)!`,
+        failed.length === 0
+          ? 'All Missing/Broken image statuses are now cleared to OK - WebP in Firestore.'
+          : `${updated} updated, ${failed.length} could not be written to Firestore.`
+      );
+    } finally {
+      setApplyingCategoryWebp(false);
+      setBulkConvertProgress(null);
+    }
+  };
+
+  const handleConvertOneProduct = async (product: SparePart, audit: ProductImageAuditResult) => {
+    if (bulkConvertingWebp || convertingSingleId || applyingCategoryWebp) return;
+    if (!isFirebaseAdmin || !auth.currentUser) {
+      onNotify?.(
+        'Admin Google Sign-In Required',
+        'Please sign in with your Admin Google Account at the top before converting Firestore product photos.'
+      );
+      return;
+    }
+
+    setConvertingSingleId(product.id);
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await convertSingleProductToWebp(product, audit, idToken);
+      if (res.ok) {
+        onNotify?.(
+          `Converted "${product.name}" to WebP!`,
+          'Saved lightweight <=150 KB .webp photo directly to Firestore.'
+        );
+      } else {
+        onNotify?.(
+          `Could not auto-convert "${product.name}"`,
+          res.reason || 'Source image returned 404 or failed — use "Category .webp" or "Edit / Replace Photo".'
+        );
+      }
+    } catch (err) {
+      onNotify?.(
+        `Could not auto-convert "${product.name}"`,
+        err instanceof Error ? err.message : 'Unexpected conversion error.'
+      );
+    } finally {
+      setConvertingSingleId(null);
+    }
+  };
+
+  const handleConvertAllNonWebpToWebp = async () => {
+    if (bulkConvertingWebp || convertingSingleId || applyingCategoryWebp) return;
+    if (!isFirebaseAdmin || !auth.currentUser) {
+      onNotify?.(
+        'Admin Google Sign-In Required',
+        'Please sign in with your Admin Google Account at the top before converting Firestore product photos.'
+      );
+      return;
+    }
+
+    const targets = allProductsAudit.filter(
+      ({ product, audit }) =>
+        audit.status === 'critical-base64' ||
+        audit.status === 'non-webp' ||
+        audit.status === 'broken' ||
+        (audit.status === 'missing' && Boolean(RECOVERED_PRODUCT_IMAGES[product.id]))
+    );
+
+    if (targets.length === 0) {
+      onNotify?.(
+        'All Convertible Products Already WebP!',
+        'No Non-WebP or Base64 product photos remain to auto-convert.'
+      );
+      return;
+    }
+
+    setActiveSubView('image-audit');
+    setBulkConvertingWebp(true);
+    setBulkConvertSummary(null);
+    setBulkConvertProgress({ done: 0, total: targets.length, currentName: targets[0].product.name });
+
+    let converted = 0;
+    let skipped = 0;
+    const failed: { id: string; name: string; reason: string }[] = [];
+
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      for (let i = 0; i < targets.length; i += 1) {
+        const { product, audit } = targets[i];
+        setBulkConvertProgress({
+          done: i,
+          total: targets.length,
+          currentName: product.name,
+        });
+        try {
+          const result = await convertSingleProductToWebp(product, audit, idToken);
+          if (result.ok) {
+            converted += 1;
+          } else if (result.skipped) {
+            skipped += 1;
+          } else {
+            failed.push({
+              id: product.id,
+              name: product.name,
+              reason: result.reason || 'Source URL unreachable',
+            });
+          }
+        } catch (itemErr) {
+          failed.push({
+            id: product.id,
+            name: product.name,
+            reason: itemErr instanceof Error ? itemErr.message : 'Unexpected conversion error',
+          });
+        }
+      }
+
+      setBulkConvertSummary({ converted, skipped, failed });
+      setAuditLastScannedAt(
+        new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      );
+      onNotify?.(
+        `WebP Conversion Complete: ${converted} Updated!`,
+        failed.length > 0
+          ? `${converted} product(s) converted to WebP in Firestore. ${failed.length} expired/404 link(s) can be fixed with "Category .webp" or "Edit / Replace Photo".`
+          : `All ${converted} convertible product(s) are now saved as lightweight .webp in Firestore!`
+      );
+    } finally {
+      setBulkConvertingWebp(false);
+      setBulkConvertProgress(null);
+    }
   };
 
   const flaggedHeavyBrokenCount = useMemo(() => {
     let count = 0;
     for (let i = 0; i < filteredProducts.length; i += 1) {
-      if (getProductImageIssue(filteredProducts[i])) {
+      if (getProductImageAudit(filteredProducts[i]).flagged) {
         count += 1;
       }
     }
@@ -331,7 +993,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const displayedProducts = useMemo(() => {
     if (!showHeavyBrokenOnly) return filteredProducts;
-    return filteredProducts.filter((p) => Boolean(getProductImageIssue(p)));
+    return filteredProducts.filter((p) => getProductImageAudit(p).flagged);
   }, [filteredProducts, showHeavyBrokenOnly, brokenImageIds]);
 
   useEffect(() => {
@@ -525,7 +1187,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               type="text"
               value={adminSearch}
               onChange={(e) => setAdminSearch(e.target.value)}
-              placeholder="Search spare parts or OEM code..."
+              placeholder="Search spare parts or OEM code"
               className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -636,6 +1298,31 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
           <button
             type="button"
+            onClick={handleRunImageScanner}
+            className={`px-3 py-2 border font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+              activeSubView === 'image-audit'
+                ? 'bg-rose-600 border-rose-500 text-white shadow-md shadow-rose-600/20'
+                : 'bg-slate-900 hover:bg-slate-800 border-rose-500/45 hover:border-rose-400 text-rose-300 hover:text-rose-200'
+            }`}
+            title="Scan all Firestore products for heavy Base64, non-WebP URLs, or missing/broken photos"
+          >
+            <ScanSearch className="w-3.5 h-3.5" />
+            <span>Scan Heavy / Non-WebP Images</span>
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums ${
+                activeSubView === 'image-audit'
+                  ? 'bg-white/20 text-white'
+                  : auditSummary.flagged > 0
+                    ? 'bg-rose-500/20 text-rose-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
+              }`}
+            >
+              {auditSummary.flagged}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenAddPartModal}
             className="flex-1 sm:flex-initial px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 whitespace-nowrap transition-colors"
           >
@@ -731,29 +1418,26 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setActiveSubView('products');
-              setShowHeavyBrokenOnly((prev) => !prev);
-            }}
+            onClick={handleRunImageScanner}
             className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 transition-colors ${
-              showHeavyBrokenOnly && activeSubView === 'products'
+              activeSubView === 'image-audit'
                 ? 'bg-rose-600 text-white shadow-sm'
                 : 'bg-slate-900 text-rose-300 hover:bg-slate-800 hover:text-rose-200 border border-rose-500/35'
             }`}
-            title="Flag products with >40 KB Base64 strings, missing images, or broken URLs"
+            title="Audit all Firestore products for heavy Base64 strings, non-WebP URLs (.jpg/.png/.avif/imgto.link), and missing/broken images"
           >
-            <ImageOff className="w-3.5 h-3.5" />
-            <span>Find Heavy / Broken Images</span>
+            <ScanSearch className="w-3.5 h-3.5" />
+            <span>Image Health Scanner</span>
             <span
               className={`px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums ${
-                showHeavyBrokenOnly && activeSubView === 'products'
+                activeSubView === 'image-audit'
                   ? 'bg-white/20 text-white'
-                  : flaggedHeavyBrokenCount > 0
+                  : auditSummary.flagged > 0
                     ? 'bg-rose-500/20 text-rose-300'
                     : 'bg-emerald-500/20 text-emerald-300'
               }`}
             >
-              {flaggedHeavyBrokenCount}
+              {auditSummary.flagged} Flagged
             </span>
           </button>
         </div>
@@ -765,7 +1449,380 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         )}
       </div>
 
-      {activeSubView === 'category-priority' ? (
+      {activeSubView === 'image-audit' ? (
+        <div className="bg-[#141822] rounded-xl border border-slate-800 overflow-hidden shadow-lg">
+          {/* Scanner Report Header */}
+          <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2 flex-wrap">
+                <ScanSearch className="w-4 h-4 text-rose-400" />
+                <span>Heavy / Non-WebP Image Audit Report ({auditSummary.total} Firestore Products)</span>
+                {auditLastScannedAt && (
+                  <span className="text-[10px] font-mono bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded">
+                    Scanned {auditLastScannedAt}
+                  </span>
+                )}
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Flags products containing heavy Base64 data, slow non-WebP extensions (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.avif</code>), slow third-party hosts (<code>imgto.link</code>, <code>encrypted-tbn</code>), or missing/broken photos. Use <strong className="text-white">Edit / Replace Photo</strong> to fix items safely without altering healthy products.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {convertibleAuditCount > 0 && (
+                <button
+                  type="button"
+                  disabled={bulkConvertingWebp || applyingCategoryWebp || Boolean(convertingSingleId)}
+                  onClick={() => void handleConvertAllNonWebpToWebp()}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition-colors cursor-pointer"
+                >
+                  {bulkConvertingWebp ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wand2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {bulkConvertingWebp && bulkConvertProgress
+                      ? `Converting ${bulkConvertProgress.done}/${bulkConvertProgress.total}...`
+                      : `Convert All Non-WebP / Base64 to WebP (${convertibleAuditCount})`}
+                  </span>
+                </button>
+              )}
+              {auditSummary.missingBroken > 0 && (
+                <button
+                  type="button"
+                  disabled={bulkConvertingWebp || applyingCategoryWebp || Boolean(convertingSingleId)}
+                  onClick={() => void handleApplyCategoryWebpToMissingBroken()}
+                  className="px-3 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                  title="Assign clean local category .webp image to all Missing / Broken / unreachable URL products"
+                >
+                  {applyingCategoryWebp ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {applyingCategoryWebp && bulkConvertProgress
+                      ? `Applying ${bulkConvertProgress.done}/${bulkConvertProgress.total}...`
+                      : `Apply Category .webp to Missing/Broken (${auditSummary.missingBroken})`}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={bulkConvertingWebp || applyingCategoryWebp}
+                onClick={handleRunImageScanner}
+                className="px-3 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+                <span>Re-Scan All</span>
+              </button>
+              <button
+                type="button"
+                disabled={bulkConvertingWebp || applyingCategoryWebp}
+                onClick={() => setActiveSubView('products')}
+                className="px-3 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 border border-slate-700 text-slate-200 rounded-xl text-xs font-semibold transition-colors"
+              >
+                Back to Spare Parts List
+              </button>
+            </div>
+          </div>
+
+          {!isFirebaseAdmin && (
+            <div className="px-4 sm:px-5 py-3 bg-rose-950/50 border-b border-rose-500/50 flex items-center gap-2.5 text-xs text-rose-200">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                <strong className="text-white">Admin Google Login Required:</strong> Please click <strong className="text-amber-300">Sign In with Google</strong> in the Firebase Cloud bar above so converted <code>.webp</code> photos can save directly to Firestore and clear Image Status.
+              </span>
+            </div>
+          )}
+
+          {/* Bulk Conversion Progress / Completion Banner */}
+          {((bulkConvertingWebp || applyingCategoryWebp) && bulkConvertProgress) && (
+            <div className="px-4 sm:px-5 py-3 bg-emerald-950/40 border-b border-emerald-500/40 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-200">
+                <span className="flex items-center gap-2 truncate">
+                  <Loader2 className="w-4 h-4 animate-spin text-emerald-400 shrink-0" />
+                  <span className="truncate">
+                    {applyingCategoryWebp ? 'Applying category .webp & syncing to Firestore' : 'Converting & syncing to Firestore'} ({bulkConvertProgress.done + 1} of{' '}
+                    {bulkConvertProgress.total}): {bulkConvertProgress.currentName}
+                  </span>
+                </span>
+                <span className="font-mono tabular-nums shrink-0">
+                  {Math.round(((bulkConvertProgress.done + 1) / Math.max(1, bulkConvertProgress.total)) * 100)}%
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(((bulkConvertProgress.done + 1) / Math.max(1, bulkConvertProgress.total)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {bulkConvertSummary && !bulkConvertingWebp && (
+            <div
+              className={`px-4 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
+                bulkConvertSummary.failed.length > 0
+                  ? 'bg-amber-950/35 border-amber-500/40 text-amber-100'
+                  : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+              }`}
+            >
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  Converted {bulkConvertSummary.converted} product(s) to lightweight WebP in Firestore
+                  {bulkConvertSummary.skipped > 0 ? ` · ${bulkConvertSummary.skipped} skipped` : ''}
+                  {bulkConvertSummary.failed.length > 0
+                    ? ` · ${bulkConvertSummary.failed.length} expired/unreachable URL(s) need Edit / Replace Photo`
+                    : '.'}
+                </p>
+                {bulkConvertSummary.failed.length > 0 && (
+                  <p className="text-[11px] text-amber-200/85">
+                    Unreachable items: {bulkConvertSummary.failed.slice(0, 4).map((f) => f.name).join(', ')}
+                    {bulkConvertSummary.failed.length > 4
+                      ? ` +${bulkConvertSummary.failed.length - 4} more`
+                      : ''}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkConvertSummary(null)}
+                className="p-1 rounded hover:bg-white/10"
+                aria-label="Dismiss conversion summary"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Clickable Summary Filter Pills */}
+          <div className="p-3.5 sm:px-5 bg-slate-900/70 border-b border-slate-800 grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <button
+              type="button"
+              onClick={() => setAuditFilter('flagged')}
+              className={`p-2.5 rounded-xl border text-left transition-colors ${
+                auditFilter === 'flagged'
+                  ? 'bg-rose-600/20 border-rose-500 text-white'
+                  : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase text-rose-300 block">All Flagged</span>
+              <span className="text-lg font-black tabular-nums">{auditSummary.flagged}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuditFilter('critical-base64')}
+              className={`p-2.5 rounded-xl border text-left transition-colors ${
+                auditFilter === 'critical-base64'
+                  ? 'bg-red-600/25 border-red-500 text-white'
+                  : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase text-red-300 block">CRITICAL - Base64</span>
+              <span className="text-lg font-black tabular-nums">{auditSummary.criticalBase64}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuditFilter('non-webp')}
+              className={`p-2.5 rounded-xl border text-left transition-colors ${
+                auditFilter === 'non-webp'
+                  ? 'bg-amber-600/20 border-amber-500 text-white'
+                  : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase text-amber-300 block">NON-WEBP</span>
+              <span className="text-lg font-black tabular-nums">{auditSummary.nonWebp}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuditFilter('missing-broken')}
+              className={`p-2.5 rounded-xl border text-left transition-colors ${
+                auditFilter === 'missing-broken'
+                  ? 'bg-orange-600/20 border-orange-500 text-white'
+                  : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase text-orange-300 block">MISSING / BROKEN</span>
+              <span className="text-lg font-black tabular-nums">{auditSummary.missingBroken}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuditFilter('all')}
+              className={`p-2.5 rounded-xl border text-left transition-colors ${
+                auditFilter === 'all'
+                  ? 'bg-emerald-600/20 border-emerald-500 text-white'
+                  : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase text-emerald-300 block">OK - WebP / All</span>
+              <span className="text-lg font-black tabular-nums">
+                {auditSummary.healthyWebp} <span className="text-xs font-semibold text-slate-400">/ {auditSummary.total}</span>
+              </span>
+            </button>
+          </div>
+
+          {/* Audit Table */}
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800 uppercase tracking-wider font-semibold">
+                <tr>
+                  <th className="py-3 px-4">Product</th>
+                  <th className="py-3 px-4">Image Status</th>
+                  <th className="py-3 px-4">Diagnostic Detail &amp; Current Source</th>
+                  <th className="py-3 px-4 text-right">Quick Fix</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/80">
+                {filteredAuditRows.map(({ product, audit }) => {
+                  const thumbUrl = normalizeImageUrl(product.imageUrl) || DEFAULT_PART_IMAGE;
+                  const badgeClass =
+                    audit.status === 'critical-base64'
+                      ? 'bg-red-600/25 border-red-500/70 text-red-200'
+                      : audit.status === 'non-webp'
+                        ? 'bg-amber-500/20 border-amber-500/60 text-amber-200'
+                        : audit.status === 'ok-webp'
+                          ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                          : 'bg-rose-500/20 border-rose-500/60 text-rose-200';
+
+                  return (
+                    <tr key={product.id} className="hover:bg-slate-900/40 transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-11 h-11 rounded-lg bg-white p-1 border border-slate-700 shrink-0 overflow-hidden flex items-center justify-center">
+                            <img
+                              src={thumbUrl}
+                              alt={product.name}
+                              width={44}
+                              height={44}
+                              loading="lazy"
+                              decoding="async"
+                              onLoad={() => {
+                                if (thumbUrl !== DEFAULT_PART_IMAGE) {
+                                  clearProductImageBroken(product.id);
+                                }
+                              }}
+                              onError={(e) => {
+                                if (thumbUrl !== DEFAULT_PART_IMAGE) {
+                                  markProductImageBroken(product.id);
+                                }
+                                handleImageErrorFallback(e);
+                              }}
+                              className="w-full h-full object-contain"
+                              referrerPolicy="no-referrer"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-white truncate max-w-[220px] sm:max-w-xs">
+                              {product.name}
+                            </p>
+                            <p className="text-[11px] text-slate-400 font-mono">
+                              {product.partNumber} · <span className="text-sky-400">{product.category}</span>
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase border ${badgeClass}`}
+                        >
+                          {audit.status === 'ok-webp' ? (
+                            <ShieldCheck className="w-3 h-3" />
+                          ) : (
+                            <AlertTriangle className="w-3 h-3" />
+                          )}
+                          <span>{audit.badge}</span>
+                        </span>
+                      </td>
+
+                      <td className="py-3 px-4 max-w-md">
+                        <p className="text-xs font-semibold text-slate-200">{audit.detail}</p>
+                        {product.imageUrl && (
+                          <p className="text-[10px] font-mono text-slate-500 truncate mt-0.5 max-w-[320px]">
+                            {product.imageUrl.startsWith('data:')
+                              ? `[Base64 data URL stripped in runtime (~${audit.sizeKb ?? 45} KB)]`
+                              : product.imageUrl}
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {(audit.status === 'critical-base64' ||
+                            audit.status === 'non-webp' ||
+                            audit.status === 'broken') && (
+                            <button
+                              type="button"
+                              disabled={bulkConvertingWebp || applyingCategoryWebp || Boolean(convertingSingleId)}
+                              onClick={() => void handleConvertOneProduct(product, audit)}
+                              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
+                              title="Download/convert existing photo to <=150 KB WebP and save to Firestore"
+                            >
+                              {convertingSingleId === product.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Wand2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {convertingSingleId === product.id ? 'Converting...' : 'Auto-WebP'}
+                              </span>
+                            </button>
+                          )}
+                          {(audit.status === 'missing' || audit.status === 'broken') && (
+                            <button
+                              type="button"
+                              disabled={bulkConvertingWebp || applyingCategoryWebp || Boolean(convertingSingleId)}
+                              onClick={() => void handleApplyCategoryWebpToProduct(product)}
+                              className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
+                              title="Use verified local category .webp image and clear Image Status"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Category .webp</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onOpenQuickPhotoModal(product)}
+                            className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Edit / Replace Photo</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+
+                {filteredAuditRows.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-10 px-4 text-center text-xs text-emerald-300">
+                      <div className="inline-flex items-center gap-2 font-bold">
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>
+                          {auditFilter === 'flagged'
+                            ? 'All scanned products pass strict .webp image checks! Zero heavy Base64 or non-WebP URLs found.'
+                            : 'No products match this audit filter.'}
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : activeSubView === 'category-priority' ? (
         <div className="bg-[#141822] rounded-xl border border-slate-800 overflow-hidden">
           <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
@@ -951,72 +2008,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         </div>
       ) : (
         <>
-      {/* Dedicated ₹1 Test Product (Free Shipping) Toggle Banner */}
-      <div
-        className={`p-3.5 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-          activeTestProduct
-            ? 'bg-violet-950/40 border-violet-500/60'
-            : 'bg-[#141822] border-slate-800'
-        }`}
-      >
-        <div className="flex items-start gap-3 min-w-0">
-          <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-              activeTestProduct
-                ? 'bg-violet-500/20 text-violet-300 border-violet-500/40'
-                : 'bg-slate-900 text-violet-400 border-slate-700'
-            }`}
-          >
-            <FlaskConical className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs sm:text-sm font-extrabold text-white">
-                ₹1 Live Payment Test Product (Free Shipping)
-              </span>
-              {activeTestProduct ? (
-                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase">
-                  ACTIVE · ₹1 · ₹0 SHIPPING
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] font-bold uppercase">
-                  OFF
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              {activeTestProduct
-                ? `Live on storefront as "${activeTestProduct.name}" (${activeTestProduct.partNumber}). Automatically bypasses minimum order & sets delivery charge to ₹0 so you can test Razorpay, EmailJS, and SMS webhook for ₹1.`
-                : 'Create a ₹1 test item with ₹0 free shipping to test real Razorpay checkout, Order Successful screen, EmailJS, and SMS webhook without affecting real catalog items.'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleTestProduct}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shadow-sm ${
-              activeTestProduct
-                ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/20'
-                : 'bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/25'
-            }`}
-          >
-            {activeTestProduct ? (
-              <>
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete ₹1 Test Product</span>
-              </>
-            ) : (
-              <>
-                <FlaskConical className="w-3.5 h-3.5" />
-                <span>Create ₹1 Test Product (Free Shipping)</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
       {/* Heavy / Broken Images Active Filter Banner */}
       {showHeavyBrokenOnly && (
         <div className="p-3.5 rounded-xl border border-rose-500/50 bg-rose-950/35 flex flex-wrap items-center justify-between gap-3">
@@ -1121,7 +2112,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 const draft = getRowValues(product);
                 const dirty = isRowDirty(product);
                 const saveState = rowSaveStates[product.id] ?? 'idle';
-                const imageIssue = getProductImageIssue(product);
+                const imageAudit = getProductImageAudit(product);
+                const imageIssue = imageAudit.flagged ? imageAudit : null;
                 const normalizedAdminThumb = normalizeImageUrl(product.imageUrl) || DEFAULT_PART_IMAGE;
 
                 return (
@@ -1149,7 +2141,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                               ? 'border-rose-500 ring-1 ring-rose-500/40'
                               : 'border-slate-700 hover:border-red-500'
                           }`}
-                          title="Click to paste or change Image Address (URL)"
+                          title="Click to paste or change .webp Image Address (URL)"
                         >
                           <img
                             src={normalizedAdminThumb}
@@ -1183,20 +2175,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                             <p className="font-semibold text-white truncate max-w-[200px] sm:max-w-xs">
                               {product.name}
                             </p>
-                            {product.isTestProduct && (
-                              <span className="px-1.5 py-0.5 rounded bg-violet-600/30 border border-violet-400/50 text-violet-200 text-[9px] font-black uppercase whitespace-nowrap">
-                                TEST ₹1 · FREE SHIP
-                              </span>
-                            )}
                             {imageIssue && (
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase whitespace-nowrap border ${
-                                  imageIssue.kind === 'heavy-base64'
-                                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
-                                    : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                                  imageIssue.status === 'critical-base64'
+                                    ? 'bg-red-600/25 border-red-500/60 text-red-200'
+                                    : imageIssue.status === 'non-webp'
+                                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                                      : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
                                 }`}
+                                title={imageIssue.detail}
                               >
-                                {imageIssue.label}
+                                {imageIssue.badge}
                               </span>
                             )}
                           </div>
@@ -1366,8 +2356,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 <tr>
                   <td colSpan={7} className="py-10 px-4 text-center text-xs text-slate-400">
                     {showHeavyBrokenOnly
-                      ? 'Great news! No heavy (>40 KB Base64), missing, or broken product images were found in this view.'
-                      : 'No spare parts match your current search or category filter.'}
+                      ? 'No flagged product images found in this view.'
+                      : 'No products found'}
                   </td>
                 </tr>
               )}

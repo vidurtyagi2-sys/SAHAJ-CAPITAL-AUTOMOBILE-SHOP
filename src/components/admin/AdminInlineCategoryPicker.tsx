@@ -207,16 +207,12 @@ export const AdminInlineCategoryPicker: React.FC<AdminInlineCategoryPickerProps>
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <p className="text-[11px] text-slate-300 leading-tight">
-            कैटेगरी का नाम दर्ज करें (उदा. <strong>Clutch & Cables</strong>,{' '}
-            <strong>Tires & Tubes</strong>, <strong>Filters & Spark Plugs</strong>):
-          </p>
           <div className="flex items-center gap-2">
             <input
               type="text"
               value={newCategoryNameInput}
               onChange={(e) => setNewCategoryNameInput(e.target.value)}
-              placeholder="e.g. Clutch Plates & Cables"
+              placeholder="Category Name"
               className="flex-1 bg-slate-900 border border-slate-700 text-white rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-500"
               autoFocus
               onKeyDown={(e) => {

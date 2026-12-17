@@ -135,7 +135,7 @@ export const AdminDispatchModal: React.FC<AdminDispatchModalProps> = ({
     const cleanCourier = courierPartner.trim();
     const cleanAwb = trackingNumberInput.trim().toUpperCase();
     if (!cleanCourier) {
-      setValidationError('Please enter the Courier Partner Name (e.g. Delhivery, Blue Dart, DTDC).');
+      setValidationError('Please enter the Courier Partner Name.');
       return;
     }
     if (!cleanAwb) {
@@ -317,7 +317,7 @@ export const AdminDispatchModal: React.FC<AdminDispatchModalProps> = ({
                   setCourierPartner(e.target.value);
                   if (validationError) setValidationError(null);
                 }}
-                placeholder="e.g. Delhivery, Blue Dart, DTDC, Xpressbees"
+                placeholder="Courier Partner"
                 className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-amber-500"
               />
               <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -349,7 +349,7 @@ export const AdminDispatchModal: React.FC<AdminDispatchModalProps> = ({
                   setTrackingNumberInput(e.target.value);
                   if (validationError) setValidationError(null);
                 }}
-                placeholder="Paste AWB / Waybill Number from Fship portal"
+                placeholder="AWB Number"
                 className="w-full bg-slate-900 border border-slate-700 text-white font-mono rounded-lg px-3 py-2 uppercase tracking-wider focus:outline-none focus:border-amber-500"
               />
               <p className="text-[10px] text-slate-500 mt-1">

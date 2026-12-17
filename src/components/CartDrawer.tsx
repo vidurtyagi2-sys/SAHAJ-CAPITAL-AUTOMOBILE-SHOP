@@ -98,7 +98,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setCouponDiscount(disc);
       setCouponMsg({ text: '₹50 Flat Off Applied!', isError: false });
     } else {
-      setCouponMsg({ text: 'Invalid coupon code. Try SAHAJ10 or RIDER50', isError: true });
+      setCouponMsg({ text: 'Invalid coupon code.', isError: true });
     }
   };
 
@@ -156,7 +156,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     didAutoPrefillPinRef.current = true;
                     setDeliveryPincode(e.target.value);
                   }}
-                  placeholder="Enter 6-digit delivery pincode"
+                  placeholder="PIN Code"
                   className="flex-1 bg-white border border-slate-300 focus:border-red-600 focus:ring-1 focus:ring-red-600 rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
                 />
                 {deliveryPincode && (
@@ -433,7 +433,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   type="text"
                   value={couponCode}
                   onChange={(e) => setCouponCode(e.target.value)}
-                  placeholder="Enter coupon code"
+                  placeholder="Coupon code"
                   className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 uppercase focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 />
               </div>
@@ -483,14 +483,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               <div className="flex justify-between text-slate-600">
                 <span>
-                  {isTestCart
-                    ? 'Test Product Delivery Charge (Free Shipping)'
-                    : deliveryEstimate.valid
-                      ? `Max Delivery Charge (PIN ${deliveryEstimate.pincode})`
-                      : 'Approx Delivery Charge (Base)'}
+                  {deliveryEstimate.valid
+                    ? `Max Delivery Charge (PIN ${deliveryEstimate.pincode})`
+                    : 'Approx Delivery Charge (Base)'}
                 </span>
-                <span className={`tabular-nums font-bold ${isTestCart ? 'text-emerald-600' : 'text-slate-900'}`}>
-                  {isTestCart ? '₹0 (FREE)' : `₹${shippingFee.toLocaleString('en-IN')}`}
+                <span className="tabular-nums font-bold text-slate-900">
+                  {shippingFee === 0 ? '₹0 (FREE)' : `₹${shippingFee.toLocaleString('en-IN')}`}
                 </span>
               </div>
 

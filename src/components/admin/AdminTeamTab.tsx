@@ -44,8 +44,8 @@ const EMPTY_FORM: TeamFormState = {
   role: '',
   experience: '',
   specialty: '',
-  phone: '+91 95489 84717',
-  whatsapp: '919548984717',
+  phone: '',
+  whatsapp: '',
   photoUrl: '',
 };
 
@@ -154,7 +154,7 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
     });
   };
 
-  const previewInitials = (form.name || 'VT')
+  const previewInitials = (form.name || '')
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -300,7 +300,7 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                     setPhotoStatus(null);
                     setPhotoError(null);
                   }}
-                  placeholder="https://example.com/photo.jpg"
+                  placeholder="Photo URL"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-red-500"
                 />
                 {form.photoUrl.startsWith('data:image/') && (
@@ -323,7 +323,7 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                     required
                     value={form.name}
                     onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
-                    placeholder="e.g. Vidur Tyagi"
+                    placeholder="Full Name"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
@@ -337,7 +337,7 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                     required
                     value={form.role}
                     onChange={(e) => setForm((prev) => ({ ...prev, role: e.target.value }))}
-                    placeholder="e.g. Founder & Technical Head"
+                    placeholder="Role / Designation"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
@@ -351,7 +351,7 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                   type="text"
                   value={form.experience}
                   onChange={(e) => setForm((prev) => ({ ...prev, experience: e.target.value }))}
-                  placeholder="e.g. 10+ Years Two-Wheeler & Four-Wheeler Spare Parts Specialist"
+                  placeholder="Experience"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
                 />
               </div>
@@ -364,7 +364,7 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                   rows={3}
                   value={form.specialty}
                   onChange={(e) => setForm((prev) => ({ ...prev, specialty: e.target.value }))}
-                  placeholder="Describe OEM verification, dispatch supervision, or customer fitment support..."
+                  placeholder="Specialty / Bio"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
                 />
               </div>
@@ -372,26 +372,26 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Contact Phone (Optional)
+                    Contact Phone
                   </label>
                   <input
                     type="text"
                     value={form.phone}
                     onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
-                    placeholder="+91 95489 84717"
+                    placeholder="Phone Number"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-red-500"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    WhatsApp Number (Optional)
+                    WhatsApp Number
                   </label>
                   <input
                     type="text"
                     value={form.whatsapp}
                     onChange={(e) => setForm((prev) => ({ ...prev, whatsapp: e.target.value }))}
-                    placeholder="919548984717"
+                    placeholder="WhatsApp Number"
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-red-500"
                   />
                 </div>
@@ -439,6 +439,11 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
       )}
 
       {/* Existing Team Members List */}
+      {teamMembers.length === 0 ? (
+        <div className="p-8 text-center bg-[#141822] border border-slate-800 rounded-xl text-xs text-slate-400">
+          No team members yet
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {teamMembers.map((member, index) => (
           <div
@@ -564,6 +569,7 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 };

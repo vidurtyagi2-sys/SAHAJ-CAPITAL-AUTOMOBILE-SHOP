@@ -29,9 +29,9 @@ import {
   FALLBACK_PRODUCT_IMAGE,
 } from './imageUrl';
 import { estimateDeliveryByPincode } from './shippingEstimator';
+import { calculateGstBreakdown } from './gstCalculator';
 import {
   db,
-  BOOTSTRAPPED_ADMIN_EMAIL,
   OperationType,
   handleFirestoreError,
   sanitizeProductForFirestore,
@@ -435,6 +435,15 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
     gstBillingAddress: d.gstBillingAddress ? String(d.gstBillingAddress) : undefined,
     pickupAddress: d.pickupAddress ? String(d.pickupAddress) : undefined,
     rtoAddress: d.rtoAddress ? String(d.rtoAddress) : undefined,
+    invoiceNumber: d.invoiceNumber ? String(d.invoiceNumber) : undefined,
+    customerGstin: d.customerGstin ? String(d.customerGstin) : undefined,
+    gstMode:
+      d.gstMode === 'inclusive' || d.gstMode === 'exclusive' || d.gstMode === 'none'
+        ? d.gstMode
+        : undefined,
+    gstPercent: typeof d.gstPercent === 'number' ? d.gstPercent : undefined,
+    gstAmount: typeof d.gstAmount === 'number' ? d.gstAmount : undefined,
+    isWalkInBill: typeof d.isWalkInBill === 'boolean' ? d.isWalkInBill : undefined,
     notes: d.notes ? String(d.notes) : undefined,
     statusHistory: Array.isArray(d.statusHistory) ? (d.statusHistory as Order['statusHistory']) : undefined,
   };
@@ -649,9 +658,20 @@ export function buildNewOrderRecord(params: {
 
   const resolvedOrderId =
     (orderIdOverride || '').trim() || `SCA-ORD-${Math.floor(100000 + Math.random() * 900000)}`;
+  const invoiceNumber = `INV-${resolvedOrderId.replace(/^#/, '')}`;
+  const gstBreakdown = calculateGstBreakdown({
+    subtotal,
+    discount,
+    shippingFee,
+    total,
+    state: customer.state,
+    gstMode: 'inclusive',
+    gstPercent: 18,
+  });
 
   return {
     id: resolvedOrderId,
+    invoiceNumber,
     date: new Date().toISOString(),
     customerId: currentUser?.id || `cust-${Date.now()}`,
     customer,
@@ -670,6 +690,9 @@ export function buildNewOrderRecord(params: {
     discount,
     shippingFee,
     total,
+    gstMode: 'inclusive',
+    gstPercent: 18,
+    gstAmount: gstBreakdown.gstAmount,
     paymentMethod,
     paymentStatus: resolvedPaymentStatus,
     paymentMode,
@@ -786,20 +809,35 @@ export async function persistProductDoc(
 ): Promise<boolean> {
   if (!isFirebaseAdmin) return false;
   const path = `products/${part.id}`;
+  const ref = doc(db, 'products', part.id);
   try {
-    const existingTs = productCreatedAtMap.get(part.id);
-    if (existingTs) {
+    let existingTs = productCreatedAtMap.get(part.id);
+    let docExists = Boolean(existingTs);
+
+    if (!existingTs) {
+      const snap = await getDoc(ref);
+      docExists = snap.exists();
+      if (snap.exists()) {
+        const remoteCreatedAt = snap.data()?.createdAt as Timestamp | undefined;
+        if (remoteCreatedAt) {
+          existingTs = remoteCreatedAt;
+          productCreatedAtMap.set(part.id, remoteCreatedAt);
+        }
+      }
+    }
+
+    if (docExists) {
       const updatePayload = sanitizeProductForFirestore(part, 'update', existingTs);
       delete updatePayload.id;
       delete updatePayload.createdAt;
-      await updateDoc(doc(db, 'products', part.id), updatePayload);
+      await updateDoc(ref, updatePayload);
     } else {
       const createPayload = sanitizeProductForFirestore(part, 'create');
-      await setDoc(doc(db, 'products', part.id), createPayload);
+      await setDoc(ref, createPayload);
     }
     return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    console.warn(`[Firestore] Failed to persist ${path}:`, error);
     return false;
   }
 }
@@ -899,6 +937,10 @@ export async function confirmDraftOrderDoc(
       isPartialCod,
       codBalanceDue: confirmedOrder.codBalanceDue,
       statusHistory: confirmedOrder.statusHistory,
+      invoiceNumber: confirmedOrder.invoiceNumber || `INV-${confirmedOrder.id.replace(/^#/, '')}`,
+      gstMode: confirmedOrder.gstMode || 'inclusive',
+      gstPercent: confirmedOrder.gstPercent ?? 18,
+      gstAmount: confirmedOrder.gstAmount,
     });
     await updateDoc(doc(db, 'orders', confirmedOrder.id), updatePayload);
   } catch (updateErr) {
@@ -1098,7 +1140,7 @@ export async function syncAllLocalDataToFirestore(params: {
       success: false,
       syncedProducts: 0,
       syncedOrders: 0,
-      error: `Please sign in with Admin Google account (${BOOTSTRAPPED_ADMIN_EMAIL}) first.`,
+      error: 'Please sign in with an authorized Store Admin account first.',
     };
   }
 
@@ -1226,7 +1268,7 @@ export async function restoreProductsBackupToFirestore(
       skippedCount: 0,
       failedCount: 0,
       mergedProducts: existingProducts,
-      error: `Please sign in with Admin Google account (${BOOTSTRAPPED_ADMIN_EMAIL}) first to restore products to Firestore.`,
+      error: 'Please sign in with an authorized Store Admin account first to restore products to Firestore.',
     };
   }
 

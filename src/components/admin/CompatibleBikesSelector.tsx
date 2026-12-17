@@ -228,7 +228,7 @@ export const CompatibleBikesSelector: React.FC<CompatibleBikesSelectorProps> = (
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Filter models (e.g. Splendor BS6, Activa 6G, Classic 350, Pulsar)..."
+            placeholder="Filter models"
             className="w-full bg-slate-950 border border-slate-700 rounded-lg pl-8 pr-8 py-1.5 text-white text-xs focus:outline-none focus:border-amber-500"
           />
           {searchTerm && (
@@ -350,7 +350,7 @@ export const CompatibleBikesSelector: React.FC<CompatibleBikesSelectorProps> = (
               handleAddCustomBike();
             }
           }}
-          placeholder="Add custom bike model (e.g. Jawa 42, Ola S1 Pro, Super Meteor 650)..."
+          placeholder="Custom bike model"
           className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-amber-500"
         />
         <button

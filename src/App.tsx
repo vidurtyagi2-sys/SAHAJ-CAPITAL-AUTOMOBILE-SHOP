@@ -28,6 +28,7 @@ import { SparePart, Order, BlogPost } from './types';
 import { ALL_POLICIES, PolicyTab } from './data/policiesData';
 import { ShoppingBag, ArrowUp, ArrowLeft, Clock, X as CloseIcon } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
+import { calculateGstBreakdown } from './utils/gstCalculator';
 import {
   buildBlogPath,
   buildCategoryPath,
@@ -419,8 +420,22 @@ function StorefrontApp() {
         // Guaranteed immediate receipt even if localStorage was cleared and backend/Firestore are still syncing
         if (!finalConfirmedOrder) {
           const nowIso = new Date().toISOString();
+          const fallbackSubtotal = pending?.subtotal || 0;
+          const fallbackDiscount = pending?.discount || 0;
+          const fallbackShipping = pending?.shippingFee || 0;
+          const fallbackTotal = pending?.grandTotal || 0;
+          const fallbackGst = calculateGstBreakdown({
+            subtotal: fallbackSubtotal,
+            discount: fallbackDiscount,
+            shippingFee: fallbackShipping,
+            total: fallbackTotal,
+            state: pending?.customer?.state,
+            gstMode: 'inclusive',
+            gstPercent: 18,
+          });
           finalConfirmedOrder = {
             id: confirmedId,
+            invoiceNumber: `INV-${confirmedId.replace(/^#/, '')}`,
             date: nowIso,
             customer: pending?.customer || {
               fullName: 'Valued Customer',
@@ -441,10 +456,13 @@ function StorefrontApp() {
                   imageUrl: item.part.imageUrl,
                 }))
               : [],
-            subtotal: pending?.subtotal || 0,
-            discount: pending?.discount || 0,
-            shippingFee: pending?.shippingFee || 0,
-            total: pending?.grandTotal || 0,
+            subtotal: fallbackSubtotal,
+            discount: fallbackDiscount,
+            shippingFee: fallbackShipping,
+            total: fallbackTotal,
+            gstMode: 'inclusive',
+            gstPercent: 18,
+            gstAmount: fallbackGst.gstAmount,
             paymentMethod: pending?.paymentMethod || 'Online (Razorpay)',
             paymentStatus: pending?.paymentMethod === 'Partial COD' ? 'Partial Paid' : 'Paid',
             status: 'Confirmed',
@@ -1244,6 +1262,7 @@ function StorefrontApp() {
         resumedDraftOrder={resumedDraftOrder}
         onClearResumedDraftOrder={() => setResumedDraftOrder(null)}
         onRazorpayActiveChange={setIsRazorpayActive}
+        onViewInvoice={(order) => setInvoiceOrder(order)}
       />
 
       {/* Track Shipment Modal */}

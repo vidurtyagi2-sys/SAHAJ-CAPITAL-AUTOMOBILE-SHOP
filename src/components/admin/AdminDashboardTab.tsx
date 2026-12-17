@@ -302,7 +302,7 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
                 type="text"
                 value={dashboardSearch}
                 onChange={(e) => setDashboardSearch(e.target.value)}
-                placeholder="Search customer, order ID..."
+                placeholder="Search orders"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -341,32 +341,44 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
-              {orders
-                .filter((o) => {
-                  if (dashboardFilter === 'paid') return o.paymentStatus?.toLowerCase() === 'paid';
-                  if (dashboardFilter === 'pending')
+              {(() => {
+                const visibleDashboardOrders = orders
+                  .filter((o) => {
+                    if (dashboardFilter === 'paid') return o.paymentStatus?.toLowerCase() === 'paid';
+                    if (dashboardFilter === 'pending')
+                      return (
+                        o.paymentStatus?.toLowerCase() === 'pending' ||
+                        o.paymentStatus === 'Partial Paid'
+                      );
+                    if (dashboardFilter === 'cod')
+                      return (
+                        o.paymentMethod === 'Partial COD' ||
+                        o.paymentMode === 'Partial COD' ||
+                        o.paymentMethod === 'cod'
+                      );
+                    return true;
+                  })
+                  .filter((o) => {
+                    if (!dashboardSearch.trim()) return true;
+                    const q = dashboardSearch.toLowerCase();
                     return (
-                      o.paymentStatus?.toLowerCase() === 'pending' ||
-                      o.paymentStatus === 'Partial Paid'
+                      o.id.toLowerCase().includes(q) ||
+                      o.customer.fullName.toLowerCase().includes(q) ||
+                      o.customer.phone.includes(q)
                     );
-                  if (dashboardFilter === 'cod')
-                    return (
-                      o.paymentMethod === 'Partial COD' ||
-                      o.paymentMode === 'Partial COD' ||
-                      o.paymentMethod === 'cod'
-                    );
-                  return true;
-                })
-                .filter((o) => {
-                  if (!dashboardSearch.trim()) return true;
-                  const q = dashboardSearch.toLowerCase();
+                  });
+
+                if (visibleDashboardOrders.length === 0) {
                   return (
-                    o.id.toLowerCase().includes(q) ||
-                    o.customer.fullName.toLowerCase().includes(q) ||
-                    o.customer.phone.includes(q)
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        {orders.length === 0 ? 'No orders yet' : 'No matching orders found'}
+                      </td>
+                    </tr>
                   );
-                })
-                .map((order) => {
+                }
+
+                return visibleDashboardOrders.map((order) => {
                   const isPartialCod =
                     order.paymentMethod === 'Partial COD' || order.paymentMode === 'Partial COD';
                   const advancePaid = isPartialCod ? order.advancePaid ?? 150 : 0;
@@ -475,7 +487,8 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
                     </td>
                   </tr>
                   );
-                })}
+                });
+              })()}
             </tbody>
           </table>
         </div>

@@ -159,39 +159,24 @@ export function estimateDeliveryByPincode(
 ): DeliveryEstimate {
   const clean = (rawPincode || '').replace(/\D/g, '').slice(0, 6);
   const weightKg = estimateCartWeightKg(cart);
-  const testModeCart = isTestOrderCart(cart);
 
   if (!/^[1-8]\d{5}$/.test(clean)) {
     return {
       valid: false,
       pincode: clean,
       state: '',
-      zoneLabel: testModeCart ? '₹1 Test Product — Free Shipping (₹0)' : '',
+      zoneLabel: '',
       estimatedWeightKg: weightKg,
       approxMinCharge: 0,
       maxDeliveryCharge: 0,
-      estimatedDays: testModeCart ? 'Instant Test' : '',
+      estimatedDays: '',
       isRemoteOda: false,
-      error: clean.length === 6 ? 'Valid 6-digit Indian PIN code डालें (e.g. 201016, 110001, 400001)' : undefined,
+      error: clean.length === 6 ? 'Enter a valid 6-digit Indian PIN code.' : undefined,
     };
   }
 
   const { state, zone } = resolveIndianPincodeRegion(clean);
   const rule = ZONE_RULES[zone];
-
-  if (testModeCart) {
-    return {
-      valid: true,
-      pincode: clean,
-      state,
-      zoneLabel: '₹1 Test Product — Free Shipping (₹0)',
-      estimatedWeightKg: 0.1,
-      approxMinCharge: 0,
-      maxDeliveryCharge: 0,
-      estimatedDays: rule.estimatedDays,
-      isRemoteOda: false,
-    };
-  }
 
   // Additional weight slabs above 1 kg (each extra 1 kg or part thereof)
   const extraKgSlabs = Math.max(0, Math.ceil(weightKg - 1));

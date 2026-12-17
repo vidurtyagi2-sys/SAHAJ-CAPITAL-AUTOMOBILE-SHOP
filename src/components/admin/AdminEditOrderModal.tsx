@@ -118,7 +118,7 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
                   type="text"
                   value={orderForm.bikeModel}
                   onChange={(e) => setOrderForm((prev) => ({ ...prev, bikeModel: e.target.value }))}
-                  placeholder="e.g. Royal Enfield Classic 350 / Hero Splendor"
+                  placeholder="Bike Model"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -265,7 +265,7 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
                   type="text"
                   value={orderForm.courierName}
                   onChange={(e) => setOrderForm((prev) => ({ ...prev, courierName: e.target.value }))}
-                  placeholder="e.g. Delhivery Surface"
+                  placeholder="Courier Partner"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -277,7 +277,7 @@ export const AdminEditOrderModal: React.FC<AdminEditOrderModalProps> = ({
                   onChange={(e) =>
                     setOrderForm((prev) => ({ ...prev, trackingNumber: e.target.value }))
                   }
-                  placeholder="e.g. DEL-98471789"
+                  placeholder="AWB Number"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-500 font-mono"
                 />
               </div>

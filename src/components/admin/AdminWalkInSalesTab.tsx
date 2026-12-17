@@ -366,7 +366,7 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search customer, address, city, invoice #, bike, or part..."
+              placeholder="Search walk-in sales"
               className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -404,14 +404,14 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
             <Store className="w-10 h-10 text-slate-500 mx-auto mb-3" />
             <h3 className="text-sm font-bold text-white">
               {walkInSales.length === 0
-                ? 'अभी कोई Walk-In Shop Sale दर्ज नहीं है'
-                : 'No matching walk-in invoices found'}
+                ? 'No walk-in sales yet'
+                : 'No walk-in invoices found'}
             </h3>
-            <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-              {walkInSales.length === 0
-                ? 'दुकान पर आने वाले ग्राहक का नाम, पता, पार्ट्स की Qty, COD/Prepaid और GST % भरकर पूरा बिल बनाएं और कभी भी एडिट करें।'
-                : 'Try clearing the search query or switching filter tabs.'}
-            </p>
+            {walkInSales.length > 0 && (
+              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+                Clear the search or filter to view all records.
+              </p>
+            )}
             {walkInSales.length === 0 && (
               <button
                 type="button"

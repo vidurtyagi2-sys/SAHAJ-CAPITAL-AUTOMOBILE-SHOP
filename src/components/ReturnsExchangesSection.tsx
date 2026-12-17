@@ -132,7 +132,7 @@ export const ReturnsExchangesSection: React.FC = () => {
     const cleanContact = contactInput.trim();
 
     if (!cleanOrder) {
-      setLookupError('Please enter your Order Number (e.g. SCA-ORD-1001 or #498196).');
+      setLookupError('Please enter your Order Number.');
       return;
     }
     if (cleanContact.length < 4) {
@@ -433,7 +433,7 @@ export const ReturnsExchangesSection: React.FC = () => {
                       type="text"
                       value={orderNumberInput}
                       onChange={(e) => setOrderNumberInput(e.target.value)}
-                      placeholder="#SCA-ORD-1001 or #498196"
+                      placeholder="Order Number"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-red-600 focus:ring-2 focus:ring-red-100 text-sm text-slate-900 outline-none"
                     />
                   </div>
@@ -450,7 +450,7 @@ export const ReturnsExchangesSection: React.FC = () => {
                       type="text"
                       value={contactInput}
                       onChange={(e) => setContactInput(e.target.value)}
-                      placeholder="you@email.com or 9876543210"
+                      placeholder="Email or Phone"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-red-600 focus:ring-2 focus:ring-red-100 text-sm text-slate-900 outline-none"
                     />
                   </div>
@@ -561,7 +561,7 @@ export const ReturnsExchangesSection: React.FC = () => {
                         required
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
-                        placeholder="e.g. Rahul Sharma"
+                        placeholder="Full Name"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-red-600 text-sm text-slate-900 outline-none"
                       />
                     </div>
@@ -597,7 +597,7 @@ export const ReturnsExchangesSection: React.FC = () => {
                         required
                         value={itemDetails}
                         onChange={(e) => setItemDetails(e.target.value)}
-                        placeholder="e.g. Front Brake Pad Set — Pulsar NS200"
+                        placeholder="Part Name & Bike Model"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-red-600 text-sm text-slate-900 outline-none"
                       />
                     </div>
@@ -610,7 +610,7 @@ export const ReturnsExchangesSection: React.FC = () => {
                         type="text"
                         value={refundUpiOrBank}
                         onChange={(e) => setRefundUpiOrBank(e.target.value)}
-                        placeholder="e.g. yourname@okicici or 9876543210@ybl"
+                        placeholder="UPI ID or Bank Details"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-red-600 text-sm text-slate-900 outline-none"
                       />
                     </div>
@@ -624,7 +624,7 @@ export const ReturnsExchangesSection: React.FC = () => {
                       rows={3}
                       value={customerNotes}
                       onChange={(e) => setCustomerNotes(e.target.value)}
-                      placeholder="Briefly describe the fitment mismatch or damage so our team can approve faster..."
+                      placeholder="Issue details (optional)"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-red-600 text-sm text-slate-900 outline-none"
                     />
                   </div>

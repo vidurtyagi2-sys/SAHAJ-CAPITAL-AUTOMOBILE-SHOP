@@ -50,11 +50,26 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
   const [pickerBrand, setPickerBrand] = useState<string>(selectedBike?.brand || '');
   const [isBikeBarHidden, setIsBikeBarHidden] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [draftSearch, setDraftSearch] = useState<string>(searchQuery);
 
   const bikeBarRef = useRef<HTMLDivElement | null>(null);
   const catalogGridTopRef = useRef<HTMLDivElement | null>(null);
   const lastScrollYRef = useRef<number>(0);
   const isBarFocusedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setDraftSearch(searchQuery);
+  }, [searchQuery]);
+
+  const handleCatalogSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSearchQuery(draftSearch.trim());
+  };
+
+  const handleClearCatalogSearch = () => {
+    setDraftSearch('');
+    setSearchQuery('');
+  };
 
   // Auto-hide sticky bike bar on downward scroll, reveal on upward scroll or above catalog
   useEffect(() => {
@@ -319,7 +334,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
 
   return (
     <section id="catalog-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6">
-      {/* Compact Auto-Hiding Sticky "Select Your Bike" Filter Bar */}
+      {/* Compact Auto-Hiding Sticky "Select Your Bike" Filter Bar (static on mobile to prevent navbar overlap) */}
       <div
         ref={bikeBarRef}
         onFocusCapture={() => {
@@ -329,9 +344,9 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
         onBlurCapture={() => {
           isBarFocusedRef.current = false;
         }}
-        className={`sticky top-[92px] z-30 transition-all duration-300 ease-out ${
+        className={`static md:sticky md:top-[92px] z-30 transition-all duration-300 ease-out ${
           isBikeBarHidden
-            ? '-translate-y-[130%] opacity-0 pointer-events-none'
+            ? 'md:-translate-y-[130%] md:opacity-0 md:pointer-events-none'
             : 'translate-y-0 opacity-100'
         }`}
       >
@@ -373,7 +388,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
                 aria-label="Select Bike Brand"
                 value={pickerBrand}
                 onChange={(e) => handleBrandSelect(e.target.value)}
-                className="w-full lg:flex-1 bg-slate-800/90 border border-slate-700/90 hover:border-slate-500 focus:border-red-500 text-white text-[11px] sm:text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/30 cursor-pointer transition-all"
+                className="w-full min-w-0 lg:flex-1 bg-slate-800/90 border border-slate-700/90 hover:border-slate-500 focus:border-red-500 text-white text-[11px] sm:text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/30 cursor-pointer transition-all"
               >
                 <option value="">All Brands</option>
                 {MASTER_BIKE_BRANDS.map((group) => (
@@ -390,7 +405,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
                 value={selectedBike && selectedBike.brand === pickerBrand ? selectedBike.model : ''}
                 onChange={(e) => handleModelSelect(e.target.value)}
                 disabled={!activeBrandGroup}
-                className={`w-full lg:flex-[1.35] border text-[11px] sm:text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/30 transition-all ${
+                className={`w-full min-w-0 lg:flex-[1.35] border text-[11px] sm:text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/30 transition-all ${
                   activeBrandGroup
                     ? 'bg-slate-800/90 border-slate-700/90 hover:border-slate-500 focus:border-red-500 text-white cursor-pointer'
                     : 'bg-slate-900/60 border-slate-800 text-slate-500 cursor-not-allowed'
@@ -412,7 +427,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
                 aria-label="Spare Part Category"
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="col-span-2 sm:col-span-1 w-full lg:flex-1 bg-slate-800/90 border border-slate-700/90 hover:border-slate-500 focus:border-red-500 text-white text-[11px] sm:text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/30 cursor-pointer transition-all"
+                className="col-span-2 sm:col-span-1 w-full min-w-0 lg:flex-1 bg-slate-800/90 border border-slate-700/90 hover:border-slate-500 focus:border-red-500 text-white text-[11px] sm:text-xs font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/30 cursor-pointer transition-all"
               >
                 <option value="All">All Categories</option>
                 {categories.map((cat) => (
@@ -500,27 +515,40 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
           </p>
         </div>
 
-        {/* Search Bar */}
-        <div className="w-full md:w-96 relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder='Search "chain set", "brake shoe", OEM code or bike...'
-            className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-9 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 shadow-xs transition-all"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="absolute right-3 top-2.5 text-slate-400 hover:text-red-600"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        {/* Search Bar (Type part name, then click Search button) */}
+        <form
+          onSubmit={handleCatalogSearchSubmit}
+          className="w-full md:w-[440px] flex items-center gap-2"
+        >
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              value={draftSearch}
+              onChange={(e) => setDraftSearch(e.target.value)}
+              placeholder="Search spare parts"
+              aria-label="Search spare parts by name, SKU, or bike"
+              className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-9 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 shadow-xs transition-all"
+            />
+            {draftSearch && (
+              <button
+                type="button"
+                onClick={handleClearCatalogSearch}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl shrink-0 inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer active:scale-95"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>Search</span>
+          </button>
+        </form>
       </div>
 
       {/* Interactive Category Segmented Bar */}

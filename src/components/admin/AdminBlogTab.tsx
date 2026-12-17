@@ -38,9 +38,9 @@ interface BlogFormState {
 
 const makeEmptyBlogForm = (): BlogFormState => ({
   title: '',
-  category: 'Maintenance Guide',
-  readTime: '4 min read',
-  author: 'Vidur Tyagi',
+  category: '',
+  readTime: '',
+  author: '',
   publishedDate: new Date().toISOString().slice(0, 10),
   relatedSearchTerm: '',
   excerpt: '',
@@ -126,7 +126,7 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
       title: form.title.trim(),
       category: form.category.trim() || 'Maintenance Guide',
       readTime: form.readTime.trim() || '4 min read',
-      author: form.author.trim() || 'Vidur Tyagi',
+      author: form.author.trim() || 'Sahaj Capital Automobile',
       publishedDate: form.publishedDate || new Date().toISOString().slice(0, 10),
       relatedSearchTerm: form.relatedSearchTerm.trim() || undefined,
       excerpt: form.excerpt.trim(),
@@ -211,7 +211,7 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
                 required
                 value={form.title}
                 onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
-                placeholder="e.g. How to Spot Genuine vs Fake OEM Brake Pads"
+                placeholder="Article Title"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
               />
             </div>
@@ -222,7 +222,7 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
                 type="text"
                 value={form.category}
                 onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
-                placeholder="Authenticity Guide, BS6 Maintenance, Lubrication..."
+                placeholder="Category"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
               />
             </div>
@@ -234,7 +234,7 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
                   type="text"
                   value={form.readTime}
                   onChange={(e) => setForm((prev) => ({ ...prev, readTime: e.target.value }))}
-                  placeholder="4 min read"
+                  placeholder="Read Time"
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
                 />
               </div>
@@ -257,14 +257,14 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
                 type="text"
                 value={form.author}
                 onChange={(e) => setForm((prev) => ({ ...prev, author: e.target.value }))}
-                placeholder="Vidur Tyagi"
+                placeholder="Author"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Related Parts Search Keyword (Optional)
+                Related Parts Search Keyword
               </label>
               <input
                 type="text"
@@ -272,7 +272,7 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, relatedSearchTerm: e.target.value }))
                 }
-                placeholder="e.g. Brake, Clutch, Oil, Filter"
+                placeholder="Related Keyword"
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
               />
             </div>
@@ -345,7 +345,7 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
                   setForm((prev) => ({ ...prev, coverImageUrl: e.target.value }));
                   setCoverStatus(null);
                 }}
-                placeholder="Or paste cover image URL (leave blank for clean typographic card cover)"
+                placeholder="Cover Image URL"
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-red-500"
               />
             </div>
@@ -360,21 +360,21 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
               required
               value={form.excerpt}
               onChange={(e) => setForm((prev) => ({ ...prev, excerpt: e.target.value }))}
-              placeholder="1–2 sentence preview shown on the homepage blog card..."
+              placeholder="Short Summary"
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
             />
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Full Article Content * (Separate sections with a blank line)
+              Full Article Content *
             </label>
             <textarea
               rows={9}
               required
               value={form.content}
               onChange={(e) => setForm((prev) => ({ ...prev, content: e.target.value }))}
-              placeholder="Write your full bike/car maintenance guide here..."
+              placeholder="Article Content"
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white leading-relaxed focus:outline-none focus:border-red-500"
             />
           </div>
@@ -419,6 +419,11 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
       )}
 
       {/* Existing Articles List */}
+      {blogs.length === 0 ? (
+        <div className="p-8 text-center bg-[#141822] border border-slate-800 rounded-xl text-xs text-slate-400">
+          No articles yet
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {blogs.map((post) => (
           <div
@@ -496,6 +501,7 @@ export const AdminBlogTab: React.FC<AdminBlogTabProps> = ({
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 };

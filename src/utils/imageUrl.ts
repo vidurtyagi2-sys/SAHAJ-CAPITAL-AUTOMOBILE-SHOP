@@ -285,3 +285,291 @@ export function getValidProductImages(imageUrl?: string, images?: string[]): str
 
   return result.length > 0 ? result : [DEFAULT_PART_IMAGE];
 }
+
+export const WEBP_ONLY_VALIDATION_ERROR =
+  'Only lightweight .webp image URLs are allowed (max 150 KB).';
+
+export type WebpValidationReason =
+  | 'empty'
+  | 'ok'
+  | 'base64'
+  | 'non-https'
+  | 'non-webp'
+  | 'slow-host'
+  | 'invalid';
+
+export interface WebpUrlValidationResult {
+  valid: boolean;
+  normalizedUrl: string;
+  reason: WebpValidationReason;
+  error?: string;
+}
+
+const SLOW_OR_UNTRUSTED_IMAGE_HOST_RE =
+  /(imgto\.link|encrypted-tbn\d*\.gstatic\.com|gstatic\.com\/images|drive\.google\.com|docs\.google\.com|dropbox\.com)/i;
+
+const NON_WEBP_EXTENSION_RE = /\.(png|jpe?g|avif|gif|bmp|svg|tiff?)(?:$|[?#])/i;
+
+/**
+ * Strict WebP-only image URL validator for Admin Add / Edit Spare Part forms.
+ * - Accepts valid HTTPS URLs ending with `.webp` or valid static `/assets/.../*.webp` paths.
+ * - Rejects Base64 `data:image/...`, non-HTTPS `http://`, slow third-party hosts, and `.png`/`.jpg`/`.jpeg`/`.avif`.
+ */
+export function validateStrictWebpProductImageUrl(
+  rawUrl: string | undefined | null
+): WebpUrlValidationResult {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim().replace(/^["']+|["']+$/g, '').trim() : '';
+  if (!trimmed) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      reason: 'empty',
+      error: WEBP_ONLY_VALIDATION_ERROR,
+    };
+  }
+
+  if (/^data:/i.test(trimmed)) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      reason: 'base64',
+      error: WEBP_ONLY_VALIDATION_ERROR,
+    };
+  }
+
+  const normalized = normalizeImageUrl(trimmed);
+  if (!normalized || /^data:/i.test(normalized)) {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      reason: /^data:/i.test(normalized) ? 'base64' : 'invalid',
+      error: WEBP_ONLY_VALIDATION_ERROR,
+    };
+  }
+
+  // Static local /assets/*.webp paths (including /assets/aistudio/*.webp & /assets/uploads/*.webp)
+  if (normalized.startsWith('/') && !normalized.startsWith('//')) {
+    const cleanPath = normalized.split(/[?#]/)[0].toLowerCase();
+    if (cleanPath.startsWith('/assets/') && cleanPath.endsWith('.webp')) {
+      return {
+        valid: true,
+        normalizedUrl: normalized,
+        reason: 'ok',
+      };
+    }
+    return {
+      valid: false,
+      normalizedUrl: normalized,
+      reason: 'non-webp',
+      error: WEBP_ONLY_VALIDATION_ERROR,
+    };
+  }
+
+  if (!/^https:\/\//i.test(normalized)) {
+    return {
+      valid: false,
+      normalizedUrl: normalized,
+      reason: 'non-https',
+      error: WEBP_ONLY_VALIDATION_ERROR,
+    };
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:') {
+      return {
+        valid: false,
+        normalizedUrl: normalized,
+        reason: 'non-https',
+        error: WEBP_ONLY_VALIDATION_ERROR,
+      };
+    }
+
+    const fullStr = parsed.toString();
+    if (SLOW_OR_UNTRUSTED_IMAGE_HOST_RE.test(fullStr)) {
+      return {
+        valid: false,
+        normalizedUrl: fullStr,
+        reason: 'slow-host',
+        error: WEBP_ONLY_VALIDATION_ERROR,
+      };
+    }
+
+    const pathnameLower = parsed.pathname.toLowerCase();
+    if (NON_WEBP_EXTENSION_RE.test(pathnameLower) || !pathnameLower.endsWith('.webp')) {
+      return {
+        valid: false,
+        normalizedUrl: fullStr,
+        reason: 'non-webp',
+        error: WEBP_ONLY_VALIDATION_ERROR,
+      };
+    }
+
+    return {
+      valid: true,
+      normalizedUrl: fullStr,
+      reason: 'ok',
+    };
+  } catch {
+    return {
+      valid: false,
+      normalizedUrl: '',
+      reason: 'invalid',
+      error: WEBP_ONLY_VALIDATION_ERROR,
+    };
+  }
+}
+
+/**
+ * Deduplicates and returns ONLY strictly valid `.webp` URLs (no Base64 strings).
+ */
+export function getStrictWebpProductImages(imageUrl?: string, images?: string[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  const pushIfWebp = (raw?: string) => {
+    const check = validateStrictWebpProductImageUrl(raw);
+    if (check.valid && check.normalizedUrl && !seen.has(check.normalizedUrl)) {
+      seen.add(check.normalizedUrl);
+      result.push(check.normalizedUrl);
+    }
+  };
+
+  if (imageUrl) pushIfWebp(imageUrl);
+  if (Array.isArray(images)) images.forEach(pushIfWebp);
+
+  return result;
+}
+
+export type ProductImageAuditStatus =
+  | 'critical-base64'
+  | 'missing'
+  | 'broken'
+  | 'non-webp'
+  | 'ok-webp';
+
+export interface ProductImageAuditResult {
+  status: ProductImageAuditStatus;
+  flagged: boolean;
+  badge: string;
+  detail: string;
+  sizeKb?: number;
+}
+
+function formatApproxSizeLabel(kb: number): string {
+  if (kb >= 1024) {
+    return `~${(kb / 1024).toFixed(2)} MB`;
+  }
+  return `~${kb} KB`;
+}
+
+/**
+ * Audits a Firestore product's image health for the Admin Inventory Scanner:
+ * - CRITICAL - Base64 (any embedded data:image string)
+ * - MISSING / FALLBACK or BROKEN
+ * - NON-WEBP (.jpg/.png/.avif, non-HTTPS, or slow third-party links like imgto.link / encrypted-tbn)
+ * - OK - WebP
+ */
+export function auditProductImageHealth(
+  product: {
+    imageUrl?: string;
+    images?: string[];
+    hasHeavyBase64Image?: boolean;
+    heavyBase64SizeKb?: number;
+  },
+  isRuntimeBroken: boolean = false
+): ProductImageAuditResult {
+  const allCandidates = [
+    product.imageUrl || '',
+    ...(Array.isArray(product.images) ? product.images : []),
+  ]
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter(Boolean);
+
+  const inlineBase64Candidates = allCandidates.filter((u) => /^data:image\//i.test(u));
+  if (product.hasHeavyBase64Image || inlineBase64Candidates.length > 0) {
+    const measuredKb = Math.max(
+      product.heavyBase64SizeKb || 0,
+      ...inlineBase64Candidates.map((u) => getBase64ImageSizeKb(u))
+    );
+    return {
+      status: 'critical-base64',
+      flagged: true,
+      badge: 'CRITICAL - Base64',
+      detail:
+        measuredKb > 0
+          ? `Embedded Base64 image (${formatApproxSizeLabel(measuredKb)}) — replace with .webp URL`
+          : 'Embedded heavy Base64 image (>40 KB) — replace with .webp URL',
+      sizeKb: measuredKb || undefined,
+    };
+  }
+
+  const normalizedMain = normalizeImageUrl(product.imageUrl);
+  if (!normalizedMain) {
+    return {
+      status: 'missing',
+      flagged: true,
+      badge: 'MISSING',
+      detail: 'No product image URL saved in Firestore',
+    };
+  }
+
+  if (
+    normalizedMain === DEFAULT_PART_IMAGE ||
+    normalizedMain.includes('fallback_engine_piston.webp')
+  ) {
+    return {
+      status: 'missing',
+      flagged: true,
+      badge: 'MISSING / FALLBACK',
+      detail: 'Using generic fallback piston image — needs product photo',
+    };
+  }
+
+  if (isRuntimeBroken) {
+    return {
+      status: 'broken',
+      flagged: true,
+      badge: 'BROKEN URL',
+      detail: 'Image failed to load in browser preview',
+    };
+  }
+
+  for (const candidate of allCandidates) {
+    const check = validateStrictWebpProductImageUrl(candidate);
+    if (!check.valid) {
+      let hostOrExt = 'Non-WebP format';
+      try {
+        if (/^https?:\/\//i.test(candidate)) {
+          const parsed = new URL(candidate);
+          const extMatch = parsed.pathname.match(/\.([a-z0-9]+)$/i);
+          if (SLOW_OR_UNTRUSTED_IMAGE_HOST_RE.test(candidate)) {
+            hostOrExt = `Slow third-party host (${parsed.hostname})`;
+          } else if (parsed.protocol !== 'https:') {
+            hostOrExt = 'Insecure HTTP link (requires HTTPS .webp)';
+          } else if (extMatch) {
+            hostOrExt = `Uses .${extMatch[1].toLowerCase()} instead of .webp`;
+          } else {
+            hostOrExt = `No .webp extension (${parsed.hostname})`;
+          }
+        }
+      } catch {
+        hostOrExt = 'Invalid / non-WebP image link';
+      }
+
+      return {
+        status: 'non-webp',
+        flagged: true,
+        badge: 'NON-WEBP',
+        detail: hostOrExt,
+      };
+    }
+  }
+
+  return {
+    status: 'ok-webp',
+    flagged: false,
+    badge: 'OK - WebP',
+    detail: 'Lightweight .webp URL verified',
+  };
+}

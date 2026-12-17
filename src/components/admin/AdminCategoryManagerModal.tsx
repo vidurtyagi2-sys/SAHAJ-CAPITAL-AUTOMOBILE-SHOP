@@ -168,7 +168,7 @@ export const AdminCategoryManagerModal: React.FC<AdminCategoryManagerModalProps>
                 type="text"
                 value={newCategoryNameInput}
                 onChange={(e) => setNewCategoryNameInput(e.target.value)}
-                placeholder="Enter category name (उदा. Clutch Plates & Cables)"
+                placeholder="Category Name"
                 className="flex-1 bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-amber-500"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {

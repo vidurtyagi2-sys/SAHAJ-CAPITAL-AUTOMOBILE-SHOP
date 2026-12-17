@@ -452,7 +452,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, phone, email, pincode..."
+              placeholder="Search customers"
               className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
             />
           </div>
@@ -485,7 +485,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-400">
-                    No matching customers found.
+                    {customers.length === 0 ? 'No customers yet' : 'No matching customers found.'}
                   </td>
                 </tr>
               ) : (
@@ -629,7 +629,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                     required
                     value={form.name}
                     onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                    placeholder="e.g., Rahul Sharma"
+                    placeholder="Full Name"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
@@ -642,7 +642,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                     type="tel"
                     value={form.phone}
                     onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-                    placeholder="e.g., 9876543210"
+                    placeholder="Mobile Number"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
@@ -655,27 +655,27 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                     type="email"
                     value={form.email}
                     onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                    placeholder="e.g., customer@gmail.com"
+                    placeholder="Email"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
 
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Street / Full Address
+                    Street Address
                   </label>
                   <input
                     type="text"
                     value={form.address}
                     onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
-                    placeholder="House / Shop No., Street, Landmark"
+                    placeholder="Street Address"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    PIN Code (6-digit auto-fills City)
+                    PIN Code
                   </label>
                   <div className="relative">
                     <input
@@ -689,7 +689,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                           pincode: e.target.value.replace(/\D/g, '').slice(0, 6),
                         }))
                       }
-                      placeholder="e.g., 201016"
+                      placeholder="PIN Code"
                       className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-red-500"
                     />
                     {pinLoading && (
@@ -709,7 +709,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                     type="text"
                     value={form.city}
                     onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))}
-                    placeholder="e.g., Ghaziabad"
+                    placeholder="City"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
@@ -722,7 +722,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                     type="text"
                     value={form.state}
                     onChange={(e) => setForm((f) => ({ ...f, state: e.target.value }))}
-                    placeholder="e.g., Uttar Pradesh"
+                    placeholder="State"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
@@ -735,20 +735,20 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                     type="text"
                     value={form.bikeModel}
                     onChange={(e) => setForm((f) => ({ ...f, bikeModel: e.target.value }))}
-                    placeholder="e.g., Royal Enfield Classic 350"
+                    placeholder="Bike Model"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
                   />
                 </div>
 
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Admin Notes (Optional)
+                    Admin Notes
                   </label>
                   <textarea
                     rows={2}
                     value={form.notes}
                     onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-                    placeholder="e.g., Regular workshop buyer, prefers Delhivery..."
+                    placeholder="Admin Notes"
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500 resize-none"
                   />
                 </div>

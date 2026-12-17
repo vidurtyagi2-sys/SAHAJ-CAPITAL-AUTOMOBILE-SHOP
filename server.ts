@@ -127,6 +127,7 @@ interface ServerOrderItem {
 
 interface ServerOrderRecord {
   id: string;
+  invoiceNumber: string;
   date: string;
   customer: {
     fullName: string;
@@ -143,6 +144,9 @@ interface ServerOrderRecord {
   discount: number;
   shippingFee: number;
   total: number;
+  gstMode: 'inclusive';
+  gstPercent: number;
+  gstAmount: number;
   paymentMethod: 'Online (Razorpay)' | 'Partial COD';
   paymentMode: 'Full Prepaid' | 'Partial COD';
   paymentStatus: 'Paid' | 'Partial Paid';
@@ -166,6 +170,18 @@ interface ServerOrderRecord {
     description: string;
     done: boolean;
   }>;
+}
+
+function roundServerCurrency2(val: number): number {
+  if (!Number.isFinite(val)) return 0;
+  return Math.round((val + Number.EPSILON) * 100) / 100;
+}
+
+function computeServerInclusiveGst(subtotal: number, discount: number, gstPercent = 18) {
+  const netMerchandise = roundServerCurrency2(Math.max(0, subtotal - discount));
+  const taxableValue = roundServerCurrency2((netMerchandise * 100) / (100 + gstPercent));
+  const gstAmount = roundServerCurrency2(Math.max(0, netMerchandise - taxableValue));
+  return { netMerchandise, taxableValue, gstPercent, gstAmount };
 }
 
 interface ServerRecoveredOrderInput {
@@ -242,6 +258,9 @@ async function persistConfirmedOrderToFirestoreRest(
     }
   };
 
+  const { gstAmount } = computeServerInclusiveGst(input.subtotal, input.discount, 18);
+  const invoiceNumber = `INV-${safeOrderId}`;
+
   // Step 1: Attempt Tier-3 state-locked update on existing Pending Payment guest draft
   const updateFields = toFirestoreFieldsMap({
     status: 'Confirmed',
@@ -250,6 +269,10 @@ async function persistConfirmedOrderToFirestoreRest(
     razorpay_payment_id: input.paymentId,
     razorpayPaymentId: input.paymentId,
     transactionRef,
+    invoiceNumber,
+    gstMode: 'inclusive',
+    gstPercent: 18,
+    gstAmount,
     statusHistory,
   });
 
@@ -267,6 +290,10 @@ async function persistConfirmedOrderToFirestoreRest(
           'razorpay_payment_id',
           'razorpayPaymentId',
           'transactionRef',
+          'invoiceNumber',
+          'gstMode',
+          'gstPercent',
+          'gstAmount',
           'statusHistory',
         ],
       },
@@ -319,8 +346,10 @@ async function persistConfirmedOrderToFirestoreRest(
             },
           ];
 
+    const createGst = computeServerInclusiveGst(safeSubtotal, safeDiscount, 18);
     const fullFields = toFirestoreFieldsMap({
       id: docId,
+      invoiceNumber: `INV-${docId}`,
       customerUid: 'guest-webhook',
       date: nowIso,
       customer: customerMap,
@@ -329,6 +358,9 @@ async function persistConfirmedOrderToFirestoreRest(
       discount: safeDiscount,
       shippingFee: safeShipping,
       total: safeTotal,
+      gstMode: 'inclusive',
+      gstPercent: 18,
+      gstAmount: createGst.gstAmount,
       paymentMethod,
       paymentMode,
       paymentStatus,
@@ -710,6 +742,53 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+const AUTHORIZED_ADMIN_EMAILS_SERVER = new Set([
+  'vidurtyagi3@gmail.com',
+  'vidurtyagi2@gmail.com',
+  'sahajcapitalautomobile@gmail.com',
+]);
+
+async function isAuthorizedAdminToken(authHeader: string | undefined): Promise<boolean> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!token) return false;
+
+  const session = adminSessions.get(token);
+  if (session && session.expiresAt >= Date.now()) {
+    return true;
+  }
+
+  const firebaseApiKey = (FIREBASE_SERVER_CONFIG?.apiKey || '').trim();
+  if (!firebaseApiKey) return false;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+          signal: controller.signal,
+        }
+      );
+      if (!resp.ok) return false;
+      const data = (await resp.json()) as {
+        users?: Array<{ email?: string; emailVerified?: boolean }>;
+      };
+      const user = data?.users?.[0];
+      const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+      return Boolean(user?.emailVerified && email && AUTHORIZED_ADMIN_EMAILS_SERVER.has(email));
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return false;
+  }
+}
+
 const DEFAULT_MAKE_WEBHOOK_URL =
   'https://hook.eu1.make.com/igoo943i0yc629xfi7r67rasefgb24o3';
 const DEFAULT_SHOP_OWNER_EMAIL = 'sahajcapitalautomobile@zohomail.in';
@@ -965,6 +1044,15 @@ async function dispatchServerOrderEmails(
     .join(', ');
 
   const customerName = order.customer.fullName || 'Customer';
+  const emailGst = computeServerInclusiveGst(order.subtotal, order.discount, order.gstPercent || 18);
+  const isIntraState =
+    !order.customer.state?.trim() ||
+    order.customer.state.trim().toLowerCase().includes('uttar pradesh');
+  const halfGst = roundServerCurrency2(emailGst.gstAmount / 2);
+  const gstSummaryText = isIntraState
+    ? `CGST (9%): Rs.${halfGst.toFixed(2)} + SGST (9%): Rs.${roundServerCurrency2(emailGst.gstAmount - halfGst).toFixed(2)} (Incl.)`
+    : `IGST (18%): Rs.${emailGst.gstAmount.toFixed(2)} (Incl.)`;
+
   const baseTemplateParams = {
     to_name: customerName,
     customer_name: customerName,
@@ -973,6 +1061,11 @@ async function dispatchServerOrderEmails(
     phone: order.customer.phone || '',
     customer_email: customerEmail,
     order_id: order.id,
+    invoice_number: order.invoiceNumber || `INV-${order.id}`,
+    taxable_value: `Rs.${emailGst.taxableValue.toLocaleString('en-IN')}`,
+    gst_percent: `${emailGst.gstPercent}%`,
+    gst_amount: `Rs.${emailGst.gstAmount.toLocaleString('en-IN')}`,
+    gst_summary: gstSummaryText,
     items: orderedItemsText,
     order_items: orderedItemsText,
     subtotal: `Rs.${order.subtotal.toLocaleString('en-IN')}`,
@@ -991,7 +1084,7 @@ async function dispatchServerOrderEmails(
     address: deliveryAddress,
     store_name: 'Sahaj Capital Automobile',
     store_phone: '+91 95489 84717 (0120 4214877)',
-    gstin: '09AGBPT8050G1ZF',
+    gstin: '09BJDPT6746B1Z0',
     gst_billing_address: order.gstBillingAddress,
     gstBillingAddress: order.gstBillingAddress,
     pickup_address: order.pickupAddress,
@@ -1225,8 +1318,10 @@ async function finalizeServerConfirmedOrder(params: {
   const refundDueIfAny = isPartialCod ? Math.max(0, 150 - total) : 0;
   const transactionRef = isPartialCod ? `RZP-ADV: ${paymentId}` : `RZP: ${paymentId}`;
 
+  const serverGst = computeServerInclusiveGst(subtotal, discount, 18);
   const order: ServerOrderRecord = {
     id: storeOrderId,
+    invoiceNumber: `INV-${storeOrderId}`,
     date: nowIso,
     customer,
     items: resolvedItems,
@@ -1234,6 +1329,9 @@ async function finalizeServerConfirmedOrder(params: {
     discount,
     shippingFee,
     total,
+    gstMode: 'inclusive',
+    gstPercent: 18,
+    gstAmount: serverGst.gstAmount,
     paymentMethod: isPartialCod ? 'Partial COD' : 'Online (Razorpay)',
     paymentMode: isPartialCod ? 'Partial COD' : 'Full Prepaid',
     paymentStatus: isPartialCod ? 'Partial Paid' : 'Paid',
@@ -1487,7 +1585,15 @@ async function startServer() {
     }
   );
 
-  app.use(express.json({ limit: '1mb' }));
+  const jsonParser1mb = express.json({ limit: '1mb' });
+  const jsonParser12mb = express.json({ limit: '12mb' });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path === '/api/admin/convert-image-to-webp') {
+      jsonParser12mb(req, res, next);
+      return;
+    }
+    jsonParser1mb(req, res, next);
+  });
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -1527,14 +1633,6 @@ async function startServer() {
     const razorpayOrderId = String(body.razorpay_order_id || query.razorpay_order_id || '').trim();
     const razorpaySignature = String(body.razorpay_signature || query.razorpay_signature || '').trim();
     const hasErrorPayload = Boolean(body.error || body['error[code]'] || query['error[code]']);
-
-    console.log('[RazorpayCallback] Incoming callback', {
-      method: req.method,
-      hasPaymentId: Boolean(razorpayPaymentId),
-      hasOrderId: Boolean(razorpayOrderId),
-      hasSignature: Boolean(razorpaySignature),
-      hasErrorPayload,
-    });
 
     // Handle Razorpay failure/cancellation callback payloads cleanly without leaking internal errors
     if (hasErrorPayload || !razorpayPaymentId || !razorpayOrderId || !razorpaySignature) {
@@ -1613,12 +1711,6 @@ async function startServer() {
           : 0;
     const displayPaymentMethod =
       confirmedOrder?.paymentMethod || pendingOrderSnapshot?.paymentMode || 'Online (Razorpay)';
-
-    console.log('[RazorpayCallback] Signature verified; rendering HTTP 200 confirmation page', {
-      orderId: displayOrderId,
-      finalizedWithinTimeout: Boolean(confirmedOrder),
-      itemCount: displayItems.length,
-    });
 
     const receiptUrl = `${redirectOrigin}/?order_confirmed=${encodeURIComponent(displayOrderId)}&payment_id=${encodeURIComponent(razorpayPaymentId)}`;
 
@@ -3614,13 +3706,14 @@ ${deliveryMetaHtml}
   };
 
   const fetchExternalImageSafely = async (
-    initialUrl: URL
+    initialUrl: URL,
+    timeoutMs: number = IMAGE_OPT_FETCH_TIMEOUT_MS
   ): Promise<{ buffer: Buffer; contentType: string; timedOut?: false } | { timedOut: true } | null> => {
     let currentUrl = initialUrl;
 
     for (let hop = 0; hop <= 3; hop += 1) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), IMAGE_OPT_FETCH_TIMEOUT_MS);
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const upstream = await fetch(currentUrl.toString(), {
           method: 'GET',
@@ -3783,6 +3876,351 @@ ${deliveryMetaHtml}
       res.status(200).send(fetched.buffer);
     } catch {
       sendFallbackOrRedirect(false);
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // Admin Direct Upload & Bulk WebP Converter (max 800x800, <= 150 KB, no Base64 in Firestore)
+  // --------------------------------------------------------------------------
+  const publicPartsDir = path.resolve(__dirname, 'public', 'assets', 'parts');
+  const distPartsDir = path.resolve(__dirname, 'dist', 'assets', 'parts');
+  const publicUploadsDir = path.resolve(__dirname, 'public', 'assets', 'uploads');
+  const distUploadsDir = path.resolve(__dirname, 'dist', 'assets', 'uploads');
+
+  app.use(
+    '/assets/parts',
+    express.static(publicPartsDir, {
+      maxAge: '30d',
+      immutable: true,
+      setHeaders: (res) => {
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    })
+  );
+
+  app.use(
+    '/assets/uploads',
+    express.static(publicUploadsDir, {
+      maxAge: '30d',
+      immutable: true,
+      setHeaders: (res) => {
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    })
+  );
+
+  let recoveredPartsManifest: Record<string, string> = {};
+  try {
+    const manifestPath = path.resolve(__dirname, 'src', 'data', 'recoveredPartsManifest.json');
+    if (fs.existsSync(manifestPath)) {
+      recoveredPartsManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<
+        string,
+        string
+      >;
+    }
+  } catch {
+    recoveredPartsManifest = {};
+  }
+
+  const convertBufferToCompactWebp = async (
+    rawBuffer: Buffer,
+    maxBytes: number = 150 * 1024
+  ): Promise<Buffer | null> => {
+    const sharpFn = await getSharpInstance();
+    if (!sharpFn) return null;
+
+    for (const dim of [800, 640, 520, 420]) {
+      for (const q of [75, 65, 55, 45]) {
+        const out: Buffer = await sharpFn(rawBuffer)
+          .rotate()
+          .resize({ width: dim, height: dim, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: q })
+          .toBuffer();
+        if (out.length <= maxBytes) {
+          return out;
+        }
+      }
+    }
+
+    const finalOut: Buffer = await sharpFn(rawBuffer)
+      .rotate()
+      .resize({ width: 380, height: 380, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 40 })
+      .toBuffer();
+    return finalOut.length <= maxBytes ? finalOut : null;
+  };
+
+  // Resilient fallback if an ephemeral container restarted and /assets/uploads/:fileName has ?r=<base64url>
+  app.get('/assets/uploads/:fileName', async (req: Request, res: Response, next: NextFunction) => {
+    const safeName = path.basename(String(req.params.fileName || '')).replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!safeName.toLowerCase().endsWith('.webp')) {
+      next();
+      return;
+    }
+
+    for (const dir of [publicUploadsDir, distUploadsDir, publicPartsDir, distPartsDir]) {
+      const candidate = path.join(dir, safeName);
+      if (fs.existsSync(candidate)) {
+        res.setHeader('Content-Type', 'image/webp');
+        res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.sendFile(candidate);
+        return;
+      }
+    }
+
+    const encodedSource = typeof req.query.r === 'string' ? req.query.r.trim() : '';
+    if (!encodedSource || encodedSource.length > 1600) {
+      next();
+      return;
+    }
+
+    try {
+      const decodedUrl = Buffer.from(encodedSource, 'base64url').toString('utf8').trim();
+      const validated = await validateSafeExternalImageUrl(decodedUrl);
+      if (!validated) {
+        next();
+        return;
+      }
+      const fetched = await fetchExternalImageSafely(validated, 7000);
+      if (!fetched || 'timedOut' in fetched) {
+        next();
+        return;
+      }
+      const webpBuffer = await convertBufferToCompactWebp(fetched.buffer);
+      if (!webpBuffer) {
+        next();
+        return;
+      }
+      try {
+        fs.mkdirSync(publicUploadsDir, { recursive: true });
+        fs.writeFileSync(path.join(publicUploadsDir, safeName), webpBuffer);
+      } catch {
+        // ignore disk write errors in read-only environments
+      }
+      res.setHeader('Content-Type', 'image/webp');
+      res.setHeader('Cache-Control', IMAGE_OPT_CACHE_CONTROL);
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.status(200).send(webpBuffer);
+    } catch {
+      next();
+    }
+  });
+
+  app.post('/api/admin/convert-image-to-webp', async (req: Request, res: Response) => {
+    const authorized = await isAuthorizedAdminToken(req.headers.authorization);
+    if (!authorized) {
+      res.status(401).json({
+        error: 'Admin Google Sign-In required to convert images to WebP. Please sign in as Admin.',
+      });
+      return;
+    }
+
+    const rawSourceUrl = typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl.trim() : '';
+    const rawBase64 =
+      typeof req.body?.base64DataUrl === 'string' ? req.body.base64DataUrl.trim() : '';
+    const rawFileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : 'part';
+
+    // 1. Check pre-baked static manifest first for instant, permanent /assets/parts/*.webp resolution
+    if (rawSourceUrl && recoveredPartsManifest[rawSourceUrl]) {
+      const staticUrl = recoveredPartsManifest[rawSourceUrl];
+      const staticRel = staticUrl.replace(/^\/+/, '');
+      const pubFile = path.resolve(__dirname, 'public', staticRel);
+      const distFile = path.resolve(__dirname, 'dist', staticRel);
+      if (fs.existsSync(pubFile) || fs.existsSync(distFile)) {
+        const sizeBytes = fs.existsSync(pubFile)
+          ? fs.statSync(pubFile).size
+          : fs.statSync(distFile).size;
+        res.json({
+          success: true,
+          url: staticUrl,
+          sizeKb: Math.max(1, Math.round(sizeBytes / 1024)),
+          prebaked: true,
+        });
+        return;
+      }
+    }
+
+    let rawBuffer: Buffer | null = null;
+    let recoverableSourceUrl = '';
+
+    if (rawBase64) {
+      if (!/^data:image\/[a-z0-9.+-]+;base64,/i.test(rawBase64)) {
+        res.status(400).json({ error: 'Invalid Base64 image string.' });
+        return;
+      }
+      const commaIdx = rawBase64.indexOf(',');
+      const payload = commaIdx >= 0 ? rawBase64.slice(commaIdx + 1) : '';
+      try {
+        rawBuffer = Buffer.from(payload, 'base64');
+      } catch {
+        res.status(400).json({ error: 'Could not decode Base64 image payload.' });
+        return;
+      }
+    } else if (rawSourceUrl) {
+      let candidateUrl = rawSourceUrl;
+      if (candidateUrl.startsWith('//')) candidateUrl = `https:${candidateUrl}`;
+      const validated = await validateSafeExternalImageUrl(candidateUrl);
+      if (!validated) {
+        res.status(400).json({ error: 'Invalid or disallowed external image URL.' });
+        return;
+      }
+      const fetched = await fetchExternalImageSafely(validated, 8000);
+      if (!fetched) {
+        res.status(422).json({ error: 'Source image URL returned 404 or is not a valid image.' });
+        return;
+      }
+      if ('timedOut' in fetched && fetched.timedOut) {
+        res.status(504).json({ error: 'Timed out fetching source image URL.' });
+        return;
+      }
+      rawBuffer = fetched.buffer;
+      recoverableSourceUrl = validated.toString();
+    } else {
+      res.status(400).json({ error: 'Either sourceUrl or base64DataUrl is required.' });
+      return;
+    }
+
+    if (!rawBuffer || rawBuffer.length === 0) {
+      res.status(400).json({ error: 'Empty image payload.' });
+      return;
+    }
+
+    try {
+      const webpBuffer = await convertBufferToCompactWebp(rawBuffer, 150 * 1024);
+      if (!webpBuffer) {
+        res.status(422).json({
+          error: 'Could not convert image into a <= 150 KB WebP file on server.',
+        });
+        return;
+      }
+
+      const safeSlug =
+        path
+          .basename(rawFileName, path.extname(rawFileName))
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 32) || 'part';
+      const contentHash = crypto.createHash('sha1').update(webpBuffer).digest('hex').slice(0, 10);
+      const fileName = `${safeSlug}-${contentHash}.webp`;
+
+      fs.mkdirSync(publicUploadsDir, { recursive: true });
+      fs.writeFileSync(path.join(publicUploadsDir, fileName), webpBuffer);
+      if (fs.existsSync(path.resolve(__dirname, 'dist'))) {
+        fs.mkdirSync(distUploadsDir, { recursive: true });
+        fs.writeFileSync(path.join(distUploadsDir, fileName), webpBuffer);
+      }
+
+      const sizeKb = Math.max(1, Math.round(webpBuffer.length / 1024));
+      let finalUrl = `/assets/uploads/${fileName}`;
+      if (recoverableSourceUrl && recoverableSourceUrl.length <= 900) {
+        const encodedRef = Buffer.from(recoverableSourceUrl, 'utf8').toString('base64url');
+        finalUrl = `${finalUrl}?r=${encodedRef}`;
+      }
+
+      res.json({
+        success: true,
+        url: finalUrl,
+        sizeKb,
+      });
+    } catch (err) {
+      console.error('[convert-image-to-webp] Conversion failed:', err);
+      res.status(500).json({ error: 'Failed to convert image to WebP.' });
+    }
+  });
+
+  app.post('/api/admin/upload-webp', async (req: Request, res: Response) => {
+    const authorized = await isAuthorizedAdminToken(req.headers.authorization);
+    if (!authorized) {
+      res.status(401).json({
+        error: 'Admin Google Sign-In required to upload WebP images. Please sign in as Admin.',
+      });
+      return;
+    }
+
+    const imageDataUrl = typeof req.body?.imageDataUrl === 'string' ? req.body.imageDataUrl.trim() : '';
+    const rawFileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : 'part';
+
+    if (!/^data:image\/webp;base64,/i.test(imageDataUrl)) {
+      res.status(400).json({ error: 'Only WebP image payloads are accepted.' });
+      return;
+    }
+
+    const commaIdx = imageDataUrl.indexOf(',');
+    const base64Payload = commaIdx >= 0 ? imageDataUrl.slice(commaIdx + 1) : '';
+    let webpBuffer: Buffer;
+    try {
+      webpBuffer = Buffer.from(base64Payload, 'base64');
+    } catch {
+      res.status(400).json({ error: 'Invalid base64 WebP payload.' });
+      return;
+    }
+
+    const MAX_WEBP_UPLOAD_BYTES = 150 * 1024;
+    if (webpBuffer.length === 0) {
+      res.status(400).json({ error: 'Uploaded image buffer is empty.' });
+      return;
+    }
+    if (webpBuffer.length > MAX_WEBP_UPLOAD_BYTES) {
+      const kb = Math.round(webpBuffer.length / 1024);
+      res.status(413).json({
+        error: `Compressed WebP size is ${kb} KB, exceeding the strict 150 KB limit.`,
+      });
+      return;
+    }
+
+    const sharpFn = await getSharpInstance();
+    if (sharpFn) {
+      try {
+        webpBuffer = await sharpFn(webpBuffer)
+          .rotate()
+          .resize({ width: 800, height: 800, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 75 })
+          .toBuffer();
+      } catch {
+        res.status(400).json({ error: 'Invalid or corrupted WebP image data.' });
+        return;
+      }
+
+      if (webpBuffer.length > MAX_WEBP_UPLOAD_BYTES) {
+        const kb = Math.round(webpBuffer.length / 1024);
+        res.status(413).json({
+          error: `Compressed WebP size is ${kb} KB, exceeding the strict 150 KB limit.`,
+        });
+        return;
+      }
+    }
+
+    const safeSlug =
+      path
+        .basename(rawFileName, path.extname(rawFileName))
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 36) || 'part';
+    const fileName = `${safeSlug}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.webp`;
+
+    try {
+      fs.mkdirSync(publicUploadsDir, { recursive: true });
+      fs.writeFileSync(path.join(publicUploadsDir, fileName), webpBuffer);
+
+      if (fs.existsSync(path.resolve(__dirname, 'dist'))) {
+        fs.mkdirSync(distUploadsDir, { recursive: true });
+        fs.writeFileSync(path.join(distUploadsDir, fileName), webpBuffer);
+      }
+
+      const sizeKb = Math.max(1, Math.round(webpBuffer.length / 1024));
+      res.json({
+        success: true,
+        url: `/assets/uploads/${fileName}`,
+        sizeKb,
+      });
+    } catch (err) {
+      console.error('[upload-webp] Failed to save uploaded WebP file:', err);
+      res.status(500).json({ error: 'Failed to store WebP image on server.' });
     }
   });
 

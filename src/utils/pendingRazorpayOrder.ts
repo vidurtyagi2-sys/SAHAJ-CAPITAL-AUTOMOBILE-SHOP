@@ -1,4 +1,5 @@
-import { CartItem, Order, ShippingAddress } from '../types';
+import { CartItem, GstMode, Order, ShippingAddress } from '../types';
+import { calculateGstBreakdown } from './gstCalculator';
 import {
   SCA_ACTIVE_ORDER_ID_KEY,
   SCA_ACTIVE_ORDER_SNAPSHOT_KEY,
@@ -40,6 +41,10 @@ export interface LastPaidOrderSnapshot {
   advancePaid?: number;
   codBalanceDue?: number;
   refundDueIfAny?: number;
+  invoiceNumber?: string;
+  gstMode?: GstMode;
+  gstPercent?: number;
+  gstAmount?: number;
   customerName: string;
   customerPhone?: string;
   customerEmail?: string;
@@ -494,6 +499,10 @@ export function saveLastPaidOrderToSession(snapshot: LastPaidOrderSnapshot): voi
       typeof snapshot.codBalanceDue === 'number' ? Math.max(0, snapshot.codBalanceDue) : undefined,
     refundDueIfAny:
       typeof snapshot.refundDueIfAny === 'number' ? Math.max(0, snapshot.refundDueIfAny) : undefined,
+    invoiceNumber: snapshot.invoiceNumber ? String(snapshot.invoiceNumber).trim().slice(0, 64) : undefined,
+    gstMode: snapshot.gstMode,
+    gstPercent: typeof snapshot.gstPercent === 'number' ? snapshot.gstPercent : undefined,
+    gstAmount: typeof snapshot.gstAmount === 'number' ? snapshot.gstAmount : undefined,
     customerName: String(snapshot.customerName || 'Valued Customer').trim().slice(0, 120),
     customerPhone: snapshot.customerPhone ? String(snapshot.customerPhone).trim().slice(0, 30) : undefined,
     customerEmail: snapshot.customerEmail ? String(snapshot.customerEmail).trim().slice(0, 120) : undefined,
@@ -559,6 +568,10 @@ export function loadLastPaidOrderFromSession(): LastPaidOrderSnapshot | null {
       advancePaid: typeof parsed.advancePaid === 'number' ? parsed.advancePaid : undefined,
       codBalanceDue: typeof parsed.codBalanceDue === 'number' ? parsed.codBalanceDue : undefined,
       refundDueIfAny: typeof parsed.refundDueIfAny === 'number' ? parsed.refundDueIfAny : undefined,
+      invoiceNumber: typeof parsed.invoiceNumber === 'string' ? parsed.invoiceNumber : undefined,
+      gstMode: parsed.gstMode,
+      gstPercent: typeof parsed.gstPercent === 'number' ? parsed.gstPercent : undefined,
+      gstAmount: typeof parsed.gstAmount === 'number' ? parsed.gstAmount : undefined,
       customerName:
         typeof parsed.customerName === 'string' && parsed.customerName.trim()
           ? parsed.customerName.trim()
@@ -653,8 +666,19 @@ export function buildOrderFromLastPaidSnapshot(snap: LastPaidOrderSnapshot): Ord
         : 0;
   const isoDate = new Date(snap.timestamp || Date.now()).toISOString();
 
+  const gstBreakdown = calculateGstBreakdown({
+    subtotal,
+    discount,
+    shippingFee,
+    total,
+    state: snap.customerState,
+    gstMode: snap.gstMode || 'inclusive',
+    gstPercent: snap.gstPercent ?? 18,
+  });
+
   return {
     id: snap.orderId,
+    invoiceNumber: (snap.invoiceNumber || '').trim() || `INV-${snap.orderId.replace(/^#/, '')}`,
     date: isoDate,
     customer: {
       fullName: snap.customerName || 'Valued Customer',
@@ -677,6 +701,9 @@ export function buildOrderFromLastPaidSnapshot(snap: LastPaidOrderSnapshot): Ord
     discount,
     shippingFee,
     total,
+    gstMode: gstBreakdown.gstMode,
+    gstPercent: gstBreakdown.gstPercent,
+    gstAmount: typeof snap.gstAmount === 'number' ? snap.gstAmount : gstBreakdown.gstAmount,
     paymentMethod: snap.paymentMethod || (isPartialCod ? 'Partial COD' : 'Online (Razorpay)'),
     paymentMode: snap.paymentMode || (isPartialCod ? 'Partial COD' : 'Full Prepaid'),
     paymentStatus: snap.paymentStatus || (isPartialCod ? 'Partial Paid' : 'Paid'),
@@ -710,6 +737,15 @@ export function buildOrderFromLastPaidSnapshot(snap: LastPaidOrderSnapshot): Ord
 export function snapshotFromConfirmedOrder(order: Order): LastPaidOrderSnapshot {
   const isPartialCod = order.paymentMethod === 'Partial COD' || order.paymentMode === 'Partial COD';
   const amountPaid = isPartialCod ? order.advancePaid ?? 150 : order.total;
+  const gstBreakdown = calculateGstBreakdown({
+    subtotal: order.subtotal,
+    discount: order.discount,
+    shippingFee: order.shippingFee,
+    total: order.total,
+    state: order.customer?.state,
+    gstMode: order.gstMode || 'inclusive',
+    gstPercent: order.gstPercent ?? 18,
+  });
   return {
     orderId: order.id,
     paymentId: (order.razorpayPaymentId || order.razorpay_payment_id || '').trim(),
@@ -724,6 +760,10 @@ export function snapshotFromConfirmedOrder(order: Order): LastPaidOrderSnapshot 
     advancePaid: order.advancePaid,
     codBalanceDue: order.codBalanceDue,
     refundDueIfAny: order.refundDueIfAny,
+    invoiceNumber: order.invoiceNumber?.trim() || `INV-${order.id.replace(/^#/, '')}`,
+    gstMode: order.gstMode || gstBreakdown.gstMode,
+    gstPercent: order.gstPercent ?? gstBreakdown.gstPercent,
+    gstAmount: typeof order.gstAmount === 'number' ? order.gstAmount : gstBreakdown.gstAmount,
     customerName: order.customer?.fullName || 'Valued Customer',
     customerPhone: order.customer?.phone,
     customerEmail: order.customer?.email,

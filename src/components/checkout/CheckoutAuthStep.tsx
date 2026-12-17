@@ -150,20 +150,15 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
 
       {authMode === 'guest' ? (
         <form onSubmit={handleGuestSubmit} className="space-y-3.5">
-          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 flex items-center gap-2 font-medium">
-            <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Quick Guest Checkout — enter Name &amp; 10-digit Mobile to book your parts immediately.</span>
-          </div>
-
           <div>
-            <label className="block text-slate-700 font-bold mb-1">Full Name (आपका नाम) *</label>
+            <label className="block text-slate-700 font-bold mb-1">Full Name *</label>
             <div className="relative">
               <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Enter your full name"
+                placeholder="Full Name"
                 className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-slate-900 text-xs focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                 required
               />
@@ -171,7 +166,7 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
           </div>
 
           <div>
-            <label className="block text-slate-700 font-bold mb-1">Mobile / WhatsApp Number *</label>
+            <label className="block text-slate-700 font-bold mb-1">Phone Number *</label>
             <div className="flex items-stretch w-full bg-white border border-slate-300 rounded-lg overflow-hidden focus-within:border-emerald-600 focus-within:ring-1 focus-within:ring-emerald-600">
               <span
                 aria-hidden="true"
@@ -186,15 +181,12 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
                 autoComplete="tel-national"
                 value={guestPhone}
                 onChange={(e) => setGuestPhone(extractIndianMobileDigits(e.target.value))}
-                placeholder="10-digit mobile number"
+                placeholder="Phone Number"
                 maxLength={14}
                 className="w-full bg-white px-3 py-2 text-slate-900 text-xs font-mono focus:outline-none"
                 required
               />
             </div>
-            <p className="text-[10px] text-slate-500 mt-0.5">
-              +91 fixed hai — sirf apna 10-digit mobile number dalein
-            </p>
           </div>
 
           <button
@@ -209,14 +201,14 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
         <form onSubmit={handleAuthSubmit} className="space-y-3.5">
           {authMode === 'signup' && (
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Full Name (नाम)</label>
+              <label className="block text-slate-700 font-bold mb-1">Full Name</label>
               <div className="relative">
                 <User className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
                   value={authName}
                   onChange={(e) => setAuthName(e.target.value)}
-                  placeholder="Enter your full name"
+                  placeholder="Full Name"
                   className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-slate-900 text-xs focus:outline-none focus:border-red-600"
                 />
               </div>
@@ -224,14 +216,14 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
           )}
 
           <div>
-            <label className="block text-slate-700 font-bold mb-1">Email ID (ईमेल आईडी) *</label>
+            <label className="block text-slate-700 font-bold mb-1">Email *</label>
             <div className="relative">
               <Mail className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="email"
                 value={authEmail}
                 onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="Enter your email address"
+                placeholder="Email"
                 className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-slate-900 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 required
               />
@@ -240,7 +232,7 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-slate-700 font-bold">Password (पासवर्ड) *</label>
+              <label className="text-slate-700 font-bold">Password *</label>
               {onOpenCustomerAuth && (
                 <button
                   type="button"
@@ -257,7 +249,7 @@ export const CheckoutAuthStep: React.FC<CheckoutAuthStepProps> = ({
                 type="password"
                 value={authPassword}
                 onChange={(e) => setAuthPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
+                placeholder="Password"
                 className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-slate-900 text-xs focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 required
               />

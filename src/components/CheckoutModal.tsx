@@ -70,6 +70,7 @@ interface CheckoutModalProps {
   resumedDraftOrder?: Order | null;
   onClearResumedDraftOrder?: () => void;
   onRazorpayActiveChange?: (active: boolean) => void;
+  onViewInvoice?: (order: Order) => void;
 }
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
@@ -83,6 +84,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   resumedDraftOrder = null,
   onClearResumedDraftOrder,
   onRazorpayActiveChange,
+  onViewInvoice,
 }) => {
   const {
     cart,
@@ -1538,6 +1540,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               settings={settings}
               onClose={handleCloseModal}
               onOpenCustomerPortal={onOpenCustomerPortal}
+              onViewInvoice={onViewInvoice}
             />
           )}
         </div>

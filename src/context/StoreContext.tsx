@@ -43,14 +43,17 @@ import {
   INITIAL_ACCOUNTS,
   INITIAL_CATEGORIES,
 } from '../data/initialProducts';
-import { getValidProductImages } from '../utils/imageUrl';
+import {
+  getValidProductImages,
+  isHeavyBase64Image,
+  getBase64ImageSizeKb,
+} from '../utils/imageUrl';
 import {
   db,
   auth,
   googleProvider,
   FIREBASE_PROJECT_ID,
   FIREBASE_DATABASE_ID,
-  BOOTSTRAPPED_ADMIN_EMAIL,
   isAuthorizedAdminEmail,
   OperationType,
   handleFirestoreError,
@@ -1584,14 +1587,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : existing.images || [existing.imageUrl];
     const nextCategory =
       updatedFields.category !== undefined ? updatedFields.category.trim() || existing.category : existing.category;
+    const photosWereUpdated =
+      updatedFields.images !== undefined || updatedFields.imageUrl !== undefined;
+    const stillHasHeavyBase64 = photosWereUpdated
+      ? nextImages.some((img) => isHeavyBase64Image(img))
+      : Boolean(existing.hasHeavyBase64Image);
+    const nextBase64Kb = photosWereUpdated
+      ? Math.max(0, ...nextImages.map((img) => getBase64ImageSizeKb(img)))
+      : existing.heavyBase64SizeKb;
     const finalPart: SparePart = {
       ...existing,
       ...updatedFields,
       category: nextCategory,
       images: nextImages,
       imageUrl: nextImages[0],
+      hasHeavyBase64Image: stillHasHeavyBase64,
+      heavyBase64SizeKb: nextBase64Kb,
     };
 
+    productsRef.current = productsRef.current.map((p) => (p.id === id ? finalPart : p));
     setProducts((prev) => prev.map((p) => (p.id === id ? finalPart : p)));
     setCart((prev) => prev.map((item) => (item.part.id === id ? { ...item, part: finalPart } : item)));
     setCategories((prev) => mergeCategoriesWithProducts(prev, [finalPart]));
@@ -1623,23 +1637,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : existing.images || [existing.imageUrl];
     const nextCategory =
       updatedFields.category !== undefined ? updatedFields.category.trim() || existing.category : existing.category;
+    const photosWereUpdated =
+      updatedFields.images !== undefined || updatedFields.imageUrl !== undefined;
+    const stillHasHeavyBase64 = photosWereUpdated
+      ? nextImages.some((img) => isHeavyBase64Image(img))
+      : Boolean(existing.hasHeavyBase64Image);
+    const nextBase64Kb = photosWereUpdated
+      ? Math.max(0, ...nextImages.map((img) => getBase64ImageSizeKb(img)))
+      : existing.heavyBase64SizeKb;
     const finalPart: SparePart = {
       ...existing,
       ...updatedFields,
       category: nextCategory,
       images: nextImages,
       imageUrl: nextImages[0],
+      hasHeavyBase64Image: stillHasHeavyBase64,
+      heavyBase64SizeKb: nextBase64Kb,
     };
-
-    setProducts((prev) => prev.map((p) => (p.id === id ? finalPart : p)));
-    setCart((prev) => prev.map((item) => (item.part.id === id ? { ...item, part: finalPart } : item)));
-    setCategories((prev) => mergeCategoriesWithProducts(prev, [finalPart]));
 
     if (isFirebaseAdmin) {
       const ok = await persistProductDoc(finalPart, true, productCreatedAtRef.current);
-      if (ok) markSyncedNow();
-      return ok;
+      if (!ok) return false;
+
+      productsRef.current = productsRef.current.map((p) => (p.id === id ? finalPart : p));
+      setProducts((prev) => prev.map((p) => (p.id === id ? finalPart : p)));
+      setCart((prev) => prev.map((item) => (item.part.id === id ? { ...item, part: finalPart } : item)));
+      setCategories((prev) => mergeCategoriesWithProducts(prev, [finalPart]));
+      markSyncedNow();
+      return true;
     }
+
+    productsRef.current = productsRef.current.map((p) => (p.id === id ? finalPart : p));
+    setProducts((prev) => prev.map((p) => (p.id === id ? finalPart : p)));
+    setCart((prev) => prev.map((item) => (item.part.id === id ? { ...item, part: finalPart } : item)));
+    setCategories((prev) => mergeCategoriesWithProducts(prev, [finalPart]));
 
     const pending = readPendingLocalProducts();
     pending.upserts[finalPart.id] = finalPart;
@@ -2773,6 +2804,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders(INITIAL_ORDERS);
     setSettings(INITIAL_SETTINGS);
     setCurrentUser(INITIAL_CUSTOMER);
+    setCustomerAccounts(INITIAL_ACCOUNTS);
     setCart([]);
     setCategories(INITIAL_CATEGORIES);
   };

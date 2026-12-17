@@ -233,7 +233,6 @@ export async function triggerOrderSmsWebhook(order: Order): Promise<void> {
       try {
         const backendRes = await postWithTimeout(apiUrl('/api/notify-order'), 6000);
         if (backendRes.ok) {
-          console.log('[OrderWebhook] Backend /api/notify-order triggered successfully:', payload.orderNumber);
           return;
         }
         console.warn('[OrderWebhook] Backend /api/notify-order returned non-OK, attempting fallback:', {
@@ -264,8 +263,6 @@ export async function triggerOrderSmsWebhook(order: Order): Promise<void> {
       });
       return;
     }
-
-    console.log('[OrderWebhook] Make.com SMS webhook triggered successfully:', payload);
   } catch (error) {
     console.warn('[OrderWebhook] Order notification webhook failed (non-blocking):', {
       orderNumber: order?.id,

@@ -375,7 +375,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     type="text"
                     value={userBikeCheck}
                     onChange={(e) => setUserBikeCheck(e.target.value)}
-                    placeholder="Type your motorcycle brand & model..."
+                    placeholder="Motorcycle brand & model"
                     className="flex-1 bg-white border border-slate-300 text-xs text-slate-900 rounded-xl px-3 py-2 font-medium focus:outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100"
                   />
                   {userBikeCheck && (

@@ -2,6 +2,7 @@ import React from 'react';
 import { Order, StoreSettings } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { BUSINESS_DETAILS } from '../data/policiesData';
+import { formatCurrency2, resolveOrderGstDetails } from '../utils/gstCalculator';
 import { X, Printer } from 'lucide-react';
 
 interface InvoiceModalProps {
@@ -47,21 +48,22 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
       ? order.refundDueIfAny ?? Math.max(0, advancePaid - order.total)
       : 0;
 
-  const hasExplicitGst = order.gstMode !== undefined;
-  const isNonGstInvoice =
-    hasExplicitGst && (order.gstMode === 'none' || (order.gstPercent ?? 0) <= 0);
-  const resolvedGstPercent = hasExplicitGst ? order.gstPercent ?? 0 : 18;
-  const resolvedGstAmount = hasExplicitGst
-    ? order.gstAmount ?? 0
-    : Math.round((order.subtotal * 0.18) / 1.18);
-  const isIntraState =
-    !order.customer.state?.trim() ||
-    order.customer.state.trim().toLowerCase().includes('uttar pradesh');
+  const gstDetails = resolveOrderGstDetails(order);
+  const {
+    isNonGstInvoice,
+    gstPercent: resolvedGstPercent,
+    gstAmount: resolvedGstAmount,
+    taxableValue,
+    cgstAmount,
+    sgstAmount,
+    igstAmount,
+    isIntraState,
+    invoiceNumber: displayInvoiceNumber,
+  } = gstDetails;
   const showHsnColumn = order.items.some((item) => Boolean(item.hsnCode));
-  const displayInvoiceNumber = order.invoiceNumber?.trim() || `INV-${order.id}`;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:static print:bg-white print:p-0 print:block">
+    <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:static print:bg-white print:p-0 print:block">
       <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col print:max-h-none print:max-w-none print:rounded-none print:shadow-none">
         {/* Sticky Modal Controls (Not printed) */}
         <div className="print:hidden shrink-0 p-3.5 sm:p-4 bg-slate-900 text-white flex items-center justify-between gap-2">
@@ -240,9 +242,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
 
             {/* Calculations Summary */}
             <div className="flex justify-end pt-2">
-              <div className="w-80 space-y-1.5 text-right">
+              <div className="w-84 space-y-1.5 text-right">
                 <div className="flex justify-between text-slate-600">
-                  <span>Subtotal:</span>
+                  <span>
+                    {isNonGstInvoice || gstDetails.gstMode === 'exclusive'
+                      ? 'Subtotal:'
+                      : 'Items Total (Incl. GST):'}
+                  </span>
                   <span className="tabular-nums">₹{order.subtotal.toLocaleString('en-IN')}</span>
                 </div>
                 {order.discount > 0 && (
@@ -258,34 +264,50 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                     <span className="tabular-nums font-medium">Not Applicable (0%)</span>
                   </div>
                 ) : (
-                  <>
-                    <div className="flex justify-between text-slate-600">
-                      <span>
-                        {hasExplicitGst
-                          ? `GST (${resolvedGstPercent}% ${
-                              order.gstMode === 'exclusive' ? 'Extra' : 'Incl.'
-                            }):`
-                          : 'Estimated GST (18% Incl.):'}
-                      </span>
-                      <span className="tabular-nums">
-                        {order.gstMode === 'exclusive' ? '+' : ''}₹
-                        {resolvedGstAmount.toLocaleString('en-IN')}
+                  <div className="py-1.5 px-2.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-1 text-[11px]">
+                    <div className="flex justify-between text-slate-700">
+                      <span>Taxable Value (Excl. GST):</span>
+                      <span className="tabular-nums font-semibold">
+                        ₹{formatCurrency2(taxableValue)}
                       </span>
                     </div>
-                    {hasExplicitGst && resolvedGstAmount > 0 && (
-                      <div className="text-[10px] text-slate-500 text-right tabular-nums">
-                        {isIntraState
-                          ? `CGST (${resolvedGstPercent / 2}%): ₹${(
-                              resolvedGstAmount / 2
-                            ).toFixed(2)} + SGST (${resolvedGstPercent / 2}%): ₹${(
-                              resolvedGstAmount / 2
-                            ).toFixed(2)}`
-                          : `IGST (${resolvedGstPercent}%): ₹${resolvedGstAmount.toLocaleString(
-                              'en-IN'
-                            )}`}
+                    {isIntraState ? (
+                      <>
+                        <div className="flex justify-between text-slate-600">
+                          <span>
+                            CGST ({resolvedGstPercent / 2}%
+                            {gstDetails.gstMode === 'inclusive' ? ' Incl.' : ''}):
+                          </span>
+                          <span className="tabular-nums">₹{formatCurrency2(cgstAmount)}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-600">
+                          <span>
+                            SGST ({resolvedGstPercent / 2}%
+                            {gstDetails.gstMode === 'inclusive' ? ' Incl.' : ''}):
+                          </span>
+                          <span className="tabular-nums">₹{formatCurrency2(sgstAmount)}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex justify-between text-slate-600">
+                        <span>
+                          IGST ({resolvedGstPercent}%
+                          {gstDetails.gstMode === 'inclusive' ? ' Incl.' : ''}):
+                        </span>
+                        <span className="tabular-nums">₹{formatCurrency2(igstAmount)}</span>
                       </div>
                     )}
-                  </>
+                    <div className="flex justify-between text-slate-800 font-semibold border-t border-slate-200 pt-1">
+                      <span>
+                        Total GST ({resolvedGstPercent}%{' '}
+                        {gstDetails.gstMode === 'exclusive' ? 'Extra' : 'Included'}):
+                      </span>
+                      <span className="tabular-nums">
+                        {gstDetails.gstMode === 'exclusive' ? '+' : ''}₹
+                        {formatCurrency2(resolvedGstAmount)}
+                      </span>
+                    </div>
+                  </div>
                 )}
 
                 <div className="flex justify-between text-slate-600">
@@ -297,11 +319,22 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                   </span>
                 </div>
                 <div className="flex justify-between text-base font-bold text-slate-900 pt-2 border-t border-slate-300">
-                  <span>{order.isWalkInBill ? 'Invoice Total:' : 'Order Total:'}</span>
+                  <span>
+                    {order.isWalkInBill
+                      ? 'Invoice Total:'
+                      : isNonGstInvoice
+                        ? 'Order Total:'
+                        : 'Grand Total (Incl. of all Taxes):'}
+                  </span>
                   <span className="tabular-nums text-blue-700">
                     ₹{order.total.toLocaleString('en-IN')}
                   </span>
                 </div>
+                {!isNonGstInvoice && gstDetails.gstMode === 'inclusive' && (
+                  <p className="text-[10px] text-slate-500 font-medium text-right">
+                    All selling prices are inclusive of {resolvedGstPercent}% GST.
+                  </p>
+                )}
 
                 {(isPartialCod || (order.isWalkInBill && isFullCod && codBalanceDue > 0)) && (
                   <div className="pt-1.5 space-y-1 border-t border-dashed border-slate-300">

@@ -18,7 +18,6 @@ import {
   MapPin,
   Check,
   Copy,
-  FlaskConical,
 } from 'lucide-react';
 
 interface OrderQuickDraft {
@@ -55,8 +54,6 @@ interface AdminOrdersTabProps {
   onOpenLabelModal: (order: Order) => void;
   onOpenTrackingModal: (order: Order) => void;
   onCopyOrderAwb: (orderId: string, awb: string) => void;
-  activeTestProduct?: boolean;
-  onToggleTestProduct?: () => void;
 }
 
 const COURIER_PRESETS = [
@@ -94,8 +91,6 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   onOpenLabelModal,
   onOpenTrackingModal,
   onCopyOrderAwb,
-  activeTestProduct = false,
-  onToggleTestProduct,
 }) => {
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderQuickDraft>>({});
   const [orderSaveStates, setOrderSaveStates] = useState<Record<string, SaveVisualState>>({});
@@ -188,29 +183,6 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onToggleTestProduct && (
-            <button
-              type="button"
-              onClick={onToggleTestProduct}
-              className={`px-3.5 py-2 font-bold text-xs rounded-xl border flex items-center gap-1.5 transition cursor-pointer ${
-                activeTestProduct
-                  ? 'bg-violet-600 hover:bg-rose-600 text-white border-violet-400/50 shadow-md shadow-violet-600/20'
-                  : 'bg-violet-500/15 hover:bg-violet-600 text-violet-200 hover:text-white border-violet-500/40'
-              }`}
-              title={
-                activeTestProduct
-                  ? '₹1 Test Product is active — click to delete it from UI & Firestore'
-                  : 'Create a ₹1 Test Product with ₹0 Free Shipping for live Razorpay testing'
-              }
-            >
-              <FlaskConical className="w-4 h-4 shrink-0" />
-              <span>
-                {activeTestProduct
-                  ? '₹1 Test Product: ON (Delete)'
-                  : 'Create ₹1 Test Product (Free Shipping)'}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onOpenCodReport}
@@ -311,7 +283,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             type="text"
             value={orderSearchQuery}
             onChange={(e) => setOrderSearchQuery(e.target.value)}
-            placeholder="Search by Order ID, Customer Name, Phone, Pincode or AWB Number..."
+            placeholder="Search orders"
             className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-red-500"
           />
         </div>
@@ -324,11 +296,8 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
         {filteredPipelineOrders.length === 0 ? (
           <div className="p-8 text-center text-slate-400 bg-[#141822] rounded-xl border border-slate-800">
             <ShoppingCart className="w-10 h-10 mx-auto text-slate-600 mb-2" />
-            <p className="text-sm font-bold text-white">No Orders in This Stage</p>
-            <p className="text-xs text-slate-500">
-              {orderPipelineFilter === 'all'
-                ? 'Orders placed by customers will appear here with full delivery address and payment status.'
-                : 'Switch to "All Orders" to view orders in other stages.'}
+            <p className="text-sm font-bold text-white">
+              {orders.length === 0 ? 'No orders yet' : 'No orders found'}
             </p>
           </div>
         ) : (
@@ -483,7 +452,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                         list="admin-courier-presets"
                         value={draft.courierName}
                         onChange={(e) => patchOrderDraft(order, { courierName: e.target.value })}
-                        placeholder="e.g. Delhivery"
+                        placeholder="Courier Name"
                         className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                       />
                     </div>
@@ -498,7 +467,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                         onChange={(e) =>
                           patchOrderDraft(order, { trackingNumber: e.target.value.toUpperCase() })
                         }
-                        placeholder="Enter AWB / Waybill No."
+                        placeholder="AWB Number"
                         className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs font-mono font-bold text-amber-300 uppercase focus:outline-none focus:border-amber-500"
                       />
                     </div>

@@ -250,7 +250,7 @@ export const CONTACT_US_POLICY: PolicyDocument = {
       title: '3. Grievance Redressal & Response SLA',
       content: [
         `All customer inquiries, cancellation requests, and 7-day return/refund tickets sent to ${BUSINESS_DETAILS.primaryEmail}, ${BUSINESS_DETAILS.supportEmail}, or ${BUSINESS_DETAILS.supportPhone} are acknowledged within 24 business hours and resolved within 3–7 business days.`,
-        'Please mention your Order ID (e.g., SCA-ORD-XXXX) and registered mobile number for priority resolution.',
+        'Please mention your Order ID and registered mobile number for priority resolution.',
       ],
     },
   ],

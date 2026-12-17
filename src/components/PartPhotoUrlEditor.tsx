@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Link2,
   Upload,
@@ -11,50 +11,121 @@ import {
   Star,
   Sparkles,
   Loader2,
+  ShieldCheck,
 } from 'lucide-react';
+import { auth } from '../firebase';
+import { apiUrl } from '../utils/apiBase';
 import {
-  normalizeImageUrl,
   getOptimizedProductImageUrl,
-  DEFAULT_PART_IMAGE,
   FALLBACK_PRODUCT_IMAGE,
   resolvePublicAssetUrl,
+  validateStrictWebpProductImageUrl,
+  WEBP_ONLY_VALIDATION_ERROR,
 } from '../utils/imageUrl';
-import {
-  compressImageDataUrl,
-  compressImageFileToDataUrl,
-  getDataUrlByteSize,
-  PRODUCT_PHOTO_COMPRESS_OPTIONS,
-} from '../utils/photoCompress';
+import { compressProductUploadToWebp } from '../utils/photoCompress';
+
+export interface PhotoEditorValidationSummary {
+  isValid: boolean;
+  errorMessage: string | null;
+  slotErrors: Record<number, string>;
+}
+
+export function validatePhotoEditorSlots(images: string[]): PhotoEditorValidationSummary {
+  const slots = images.length >= 4 ? images : [...images, ...Array(4 - images.length).fill('')];
+  const slotErrors: Record<number, string> = {};
+
+  // Slot 0 (imageUrl) is strictly required and must be a valid .webp URL
+  const mainCheck = validateStrictWebpProductImageUrl(slots[0]);
+  if (!mainCheck.valid) {
+    slotErrors[0] = mainCheck.error || WEBP_ONLY_VALIDATION_ERROR;
+  }
+
+  // Any filled secondary slot must also be a valid .webp URL
+  for (let i = 1; i < slots.length; i += 1) {
+    const raw = typeof slots[i] === 'string' ? slots[i].trim() : '';
+    if (!raw) continue;
+    const check = validateStrictWebpProductImageUrl(raw);
+    if (!check.valid) {
+      slotErrors[i] = check.error || WEBP_ONLY_VALIDATION_ERROR;
+    }
+  }
+
+  const firstErrorIndex = Object.keys(slotErrors)
+    .map(Number)
+    .sort((a, b) => a - b)[0];
+
+  return {
+    isValid: Object.keys(slotErrors).length === 0,
+    errorMessage:
+      firstErrorIndex !== undefined ? slotErrors[firstErrorIndex] : null,
+    slotErrors,
+  };
+}
 
 interface PartPhotoUrlEditorProps {
   images: string[];
   onChange: (nextImages: string[]) => void;
+  onValidityChange?: (isValid: boolean, errorMessage: string | null) => void;
+  onUploadBusyChange?: (isUploading: boolean) => void;
 }
 
 const SLOT_LABELS = [
-  'Photo 1 (Main Website Photo - मुख्य फोटो)',
+  'Photo 1 (Main Website Photo - मुख्य फोटो) *',
   'Photo 2 (Side / Angle View)',
   'Photo 3 (OEM Box / Packaging)',
   'Photo 4 (Kit / Extra Angle)',
 ];
 
 const HD_PRESETS = [
-  { name: 'Brake Rotor', url: resolvePublicAssetUrl('assets/aistudio/fallback_disc_brake_rotor.webp') },
-  { name: 'Cylinder Piston', url: resolvePublicAssetUrl('assets/aistudio/fallback_engine_piston.webp') },
-  { name: 'Gold Drive Chain', url: resolvePublicAssetUrl('assets/aistudio/fallback_drive_chain.webp') },
-  { name: 'Workshop Assembly', url: resolvePublicAssetUrl('assets/aistudio/hero_motorcycle_workshop.webp') },
+  {
+    name: 'Brake Rotor',
+    url: resolvePublicAssetUrl('assets/aistudio/fallback_disc_brake_rotor.webp'),
+  },
+  {
+    name: 'Cylinder Piston',
+    url: resolvePublicAssetUrl('assets/aistudio/fallback_engine_piston.webp'),
+  },
+  {
+    name: 'Gold Drive Chain',
+    url: resolvePublicAssetUrl('assets/aistudio/fallback_drive_chain.webp'),
+  },
+  {
+    name: 'Workshop Assembly',
+    url: resolvePublicAssetUrl('assets/aistudio/hero_motorcycle_workshop.webp'),
+  },
 ];
 
-export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, onChange }) => {
+export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({
+  images,
+  onChange,
+  onValidityChange,
+  onUploadBusyChange,
+}) => {
   // Track load state per slot index: 'idle' | 'loaded' | 'error'
   const [slotStatus, setSlotStatus] = useState<Record<number, 'idle' | 'loaded' | 'error'>>({});
-  const [compressingSlots, setCompressingSlots] = useState<Record<number, boolean>>({});
-  const [compressionNotice, setCompressionNotice] = useState<string | null>(null);
+  const [uploadingSlots, setUploadingSlots] = useState<Record<number, boolean>>({});
+  const [slotUploadInfos, setSlotUploadInfos] = useState<Record<number, string>>({});
+  const [slotRejectNotices, setSlotRejectNotices] = useState<Record<number, string>>({});
+  const [uploadNotice, setUploadNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Ensure at least 4 slots are rendered
   const slots = images.length >= 4 ? images : [...images, ...Array(4 - images.length).fill('')];
 
-  // Reset status when URL changes
+  const validation = useMemo(() => validatePhotoEditorSlots(slots), [slots]);
+
+  useEffect(() => {
+    onValidityChange?.(validation.isValid, validation.errorMessage);
+  }, [validation.isValid, validation.errorMessage, onValidityChange]);
+
+  useEffect(() => {
+    const busy = Object.values(uploadingSlots).some(Boolean);
+    onUploadBusyChange?.(busy);
+  }, [uploadingSlots, onUploadBusyChange]);
+
+  // Reset status when URLs change
   useEffect(() => {
     setSlotStatus((prev) => {
       const next: Record<number, 'idle' | 'loaded' | 'error'> = {};
@@ -70,37 +141,39 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
   }, [images.join('|')]);
 
   const updateSlot = (index: number, rawValue: string) => {
-    const normalized = normalizeImageUrl(rawValue);
-    if (
-      normalized.startsWith('data:image/') &&
-      getDataUrlByteSize(normalized) > 45 * 1024
-    ) {
-      setCompressingSlots((prev) => ({ ...prev, [index]: true }));
-      void compressImageDataUrl(normalized, PRODUCT_PHOTO_COMPRESS_OPTIONS)
-        .then((compressed) => {
-          const updated = [...slots];
-          updated[index] = compressed.dataUrl;
-          setSlotStatus((prev) => ({ ...prev, [index]: 'loaded' }));
-          setCompressionNotice(
-            `Photo ${index + 1} auto-compressed to ${compressed.sizeKb} KB WebP (${compressed.width}×${compressed.height}px)`
-          );
-          onChange(updated);
-        })
-        .catch(() => {
-          const updated = [...slots];
-          updated[index] = normalized;
-          setSlotStatus((prev) => ({ ...prev, [index]: 'idle' }));
-          onChange(updated);
-        })
-        .finally(() => {
-          setCompressingSlots((prev) => ({ ...prev, [index]: false }));
-        });
+    const trimmed = rawValue.trim();
+
+    // Never allow raw Base64 strings to enter React state, Firestore, or localStorage
+    if (/^data:/i.test(trimmed)) {
+      const updated = [...slots];
+      updated[index] = '';
+      setSlotRejectNotices((prev) => ({
+        ...prev,
+        [index]: WEBP_ONLY_VALIDATION_ERROR,
+      }));
+      setSlotStatus((prev) => ({ ...prev, [index]: 'error' }));
+      setUploadNotice({
+        type: 'error',
+        text: `Slot ${index + 1}: Base64 data URLs are blocked. ${WEBP_ONLY_VALIDATION_ERROR}`,
+      });
+      onChange(updated);
       return;
     }
 
+    setSlotRejectNotices((prev) => {
+      if (!prev[index]) return prev;
+      const next = { ...prev };
+      delete next[index];
+      return next;
+    });
+
+    const check = validateStrictWebpProductImageUrl(trimmed);
     const updated = [...slots];
-    updated[index] = normalized;
-    setSlotStatus((prev) => ({ ...prev, [index]: normalized ? 'idle' : 'idle' }));
+    updated[index] = check.valid ? check.normalizedUrl : trimmed;
+    setSlotStatus((prev) => ({ ...prev, [index]: 'idle' }));
+    if (check.valid) {
+      setUploadNotice(null);
+    }
     onChange(updated);
   };
 
@@ -111,7 +184,6 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
         updateSlot(index, text);
       }
     } catch {
-      // Clipboard API may be blocked in iframe; user can Ctrl+V / long-press Paste directly
       const inputEl = document.getElementById(`part-photo-url-input-${index}`);
       inputEl?.focus();
     }
@@ -125,36 +197,91 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
     const updated = [...slots];
     const nextStatus = { ...slotStatus };
     const summaryParts: string[] = [];
+    const errorParts: string[] = [];
 
-    for (let i = 0; i < files.length; i++) {
+    const idToken = (await auth.currentUser?.getIdToken().catch(() => '')) || '';
+
+    for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
-      const targetIdx = i === 0 ? index : updated.findIndex((u, slotIdx) => slotIdx !== index && !u.trim());
+      const targetIdx =
+        i === 0
+          ? index
+          : updated.findIndex((u, slotIdx) => slotIdx !== index && !u.trim());
       const resolvedIdx = targetIdx !== -1 ? targetIdx : Math.min(7, index + i);
       if (resolvedIdx >= updated.length && updated.length < 8) {
         updated.push('');
       }
       if (resolvedIdx >= updated.length) break;
 
-      setCompressingSlots((prev) => ({ ...prev, [resolvedIdx]: true }));
+      setUploadingSlots((prev) => ({ ...prev, [resolvedIdx]: true }));
+      setSlotRejectNotices((prev) => {
+        if (!prev[resolvedIdx]) return prev;
+        const copy = { ...prev };
+        delete copy[resolvedIdx];
+        return copy;
+      });
+
       try {
-        const compressed = await compressImageFileToDataUrl(file, PRODUCT_PHOTO_COMPRESS_OPTIONS);
-        updated[resolvedIdx] = compressed.dataUrl;
+        // 1. Strict client-side conversion (<= 2 MB raw input, 800x800 WebP q=0.75, hard <= 150 KB cap)
+        const compressed = await compressProductUploadToWebp(file);
+
+        // 2. Upload compressed WebP to server so ONLY a lightweight .webp URL is saved in Firestore (never Base64)
+        const resp = await fetch(apiUrl('/api/admin/upload-webp'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
+          body: JSON.stringify({
+            fileName: file.name,
+            imageDataUrl: compressed.dataUrl,
+          }),
+        });
+
+        const payload = (await resp.json().catch(() => ({}))) as {
+          url?: string;
+          sizeKb?: number;
+          error?: string;
+        };
+
+        if (!resp.ok || !payload.url) {
+          throw new Error(
+            payload.error ||
+              `Server rejected WebP upload (${resp.status}). Base64 data was NOT saved.`
+          );
+        }
+
+        updated[resolvedIdx] = payload.url;
         nextStatus[resolvedIdx] = 'loaded';
-        summaryParts.push(`Photo ${resolvedIdx + 1}: ${compressed.sizeKb} KB`);
+        const kb = payload.sizeKb ?? compressed.sizeKb;
+        setSlotUploadInfos((prev) => ({
+          ...prev,
+          [resolvedIdx]: `${kb} KB WebP`,
+        }));
+        summaryParts.push(`Photo ${resolvedIdx + 1}: ${kb} KB WebP`);
       } catch (err) {
-        setCompressionNotice(
+        const msg =
           err instanceof Error
             ? err.message
-            : `Could not compress ${file.name}. Please choose a JPG, PNG, or WebP image.`
-        );
+            : `Upload blocked for ${file.name}. Only WebP <= 150 KB is allowed.`;
+        setSlotRejectNotices((prev) => ({ ...prev, [resolvedIdx]: msg }));
+        errorParts.push(`Photo ${resolvedIdx + 1}: ${msg}`);
       } finally {
-        setCompressingSlots((prev) => ({ ...prev, [resolvedIdx]: false }));
+        setUploadingSlots((prev) => ({ ...prev, [resolvedIdx]: false }));
       }
     }
 
     setSlotStatus(nextStatus);
-    if (summaryParts.length > 0) {
-      setCompressionNotice(`Auto-compressed to WebP (≤480px): ${summaryParts.join(' · ')}`);
+    if (errorParts.length > 0) {
+      setUploadNotice({
+        type: 'error',
+        text: errorParts.join(' | '),
+      });
+    } else if (summaryParts.length > 0) {
+      setUploadNotice({
+        type: 'success',
+        text: `Converted & hosted as lightweight .webp (≤800×800px): ${summaryParts.join(' · ')}`,
+      });
     }
     onChange(updated);
   };
@@ -166,6 +293,7 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
     updated[index] = updated[0];
     updated[0] = picked;
     setSlotStatus({});
+    setSlotRejectNotices({});
     onChange(updated);
   };
 
@@ -176,17 +304,33 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
 
   const handleRemoveSlot = (index: number) => {
     if (index < 4) {
-      updateSlot(index, '');
+      setSlotRejectNotices((prev) => {
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+      setSlotUploadInfos((prev) => {
+        const next = { ...prev };
+        delete next[index];
+        return next;
+      });
+      const updated = [...slots];
+      updated[index] = '';
+      setSlotStatus((prev) => ({ ...prev, [index]: 'idle' }));
+      onChange(updated);
     } else {
       const updated = slots.filter((_, i) => i !== index);
       setSlotStatus({});
+      setSlotRejectNotices({});
       onChange(updated);
     }
   };
 
-  const mainUrl = normalizeImageUrl(slots[0]);
+  const mainRaw = slots[0] || '';
+  const mainCheck = validateStrictWebpProductImageUrl(mainRaw);
+  const mainValidUrl = mainCheck.valid ? mainCheck.normalizedUrl : '';
   const mainStatus = slotStatus[0] || 'idle';
-  const validPhotoCount = slots.filter((u) => normalizeImageUrl(u).length > 0).length;
+  const validPhotoCount = slots.filter((u) => validateStrictWebpProductImageUrl(u).valid).length;
 
   return (
     <div className="p-4 bg-slate-900/95 border border-slate-700/80 rounded-2xl space-y-4">
@@ -198,27 +342,32 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
           </div>
           <div>
             <span className="font-bold text-white text-xs sm:text-sm block">
-              Parts Photos System — Image Address (URL) डालें
+              Strict WebP Product Photos — केवल .webp URL / Upload (Max 150 KB)
             </span>
             <span className="text-[11px] text-slate-400">
-              कोई भी Image Address पेस्ट करें और फोटो तुरंत वेबसाइट पर शो हो जाएगी
+              Mobile Chrome RAM Crash Protection: Only HTTPS .webp URLs or auto-converted ≤150 KB WebP files are accepted
             </span>
           </div>
         </div>
-        <span className="text-[11px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold px-2.5 py-1 rounded-lg">
-          {validPhotoCount} Photo{validPhotoCount === 1 ? '' : 's'} Ready
+        <span
+          className={`text-[11px] border font-bold px-2.5 py-1 rounded-lg ${
+            validation.isValid
+              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+              : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+          }`}
+        >
+          {validPhotoCount} Valid .webp Ready
         </span>
       </div>
 
-      {/* Quick How-to Banner + Live Main Website Preview */}
+      {/* Live Main Website Preview + Policy Guide */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
-        {/* Live Website Card Preview */}
         <div className="md:col-span-4 flex flex-col items-center">
           <div className="w-full aspect-[4/3] max-w-[200px] bg-white rounded-xl border-2 border-slate-700 overflow-hidden flex items-center justify-center p-2 relative shadow-md">
-            {mainUrl ? (
+            {mainValidUrl ? (
               <img
-                key={mainUrl}
-                src={getOptimizedProductImageUrl(mainUrl, 360)}
+                key={mainValidUrl}
+                src={getOptimizedProductImageUrl(mainValidUrl, 360)}
                 alt="Main Website Preview"
                 loading="lazy"
                 decoding="async"
@@ -230,9 +379,13 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
                 onError={(e) => {
                   const img = e.currentTarget;
                   const stage = img.dataset.fallbackStage || '0';
-                  if (stage === '0' && img.src !== mainUrl && img.src.includes('/api/optimize-image')) {
+                  if (
+                    stage === '0' &&
+                    img.src !== mainValidUrl &&
+                    img.src.includes('/api/optimize-image')
+                  ) {
                     img.dataset.fallbackStage = '1';
-                    img.src = mainUrl;
+                    img.src = mainValidUrl;
                     return;
                   }
                   if (stage !== '2') {
@@ -246,14 +399,16 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
             ) : (
               <div className="flex flex-col items-center justify-center text-slate-400 text-center p-2">
                 <ImageIcon className="w-7 h-7 mb-1 opacity-50" />
-                <span className="text-[10px] font-semibold">Main Photo Preview</span>
+                <span className="text-[10px] font-semibold">
+                  {mainRaw.trim() ? 'Invalid / Non-WebP Blocked' : 'Valid .webp Required'}
+                </span>
               </div>
             )}
 
-            {mainUrl && mainStatus === 'error' && (
+            {mainValidUrl && mainStatus === 'error' && (
               <span className="absolute bottom-1.5 right-1.5 bg-rose-600/95 text-white text-[9px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5">
                 <AlertCircle className="w-2.5 h-2.5" />
-                <span>Fallback Shown</span>
+                <span>Load Error</span>
               </span>
             )}
 
@@ -261,46 +416,66 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
               Website Preview
             </span>
           </div>
-          <div className="mt-1.5 text-[10px] font-semibold">
-            {!mainUrl ? (
-              <span className="text-slate-400">नीचे Photo 1 में Image Address पेस्ट करें</span>
+
+          <div className="mt-1.5 text-[10px] font-semibold text-center">
+            {!mainRaw.trim() ? (
+              <span className="text-amber-400">Photo 1 requires a valid .webp URL or upload</span>
+            ) : !mainCheck.valid ? (
+              <span className="text-rose-400 flex items-center justify-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{WEBP_ONLY_VALIDATION_ERROR}</span>
+              </span>
             ) : mainStatus === 'loaded' ? (
-              <span className="text-emerald-400 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3" /> वेबसाइट पर बिल्कुल सही दिखेगी!
+              <span className="text-emerald-400 flex items-center justify-center gap-1">
+                <CheckCircle2 className="w-3 h-3" /> Valid .webp URL verified!
               </span>
             ) : mainStatus === 'error' ? (
-              <span className="text-rose-400 flex items-center gap-1">
-                <AlertCircle className="w-3 h-3" /> यह लिंक फोटो नहीं है — Copy image address करें
+              <span className="text-rose-400 flex items-center justify-center gap-1">
+                <AlertCircle className="w-3 h-3" /> URL unreachable in preview
               </span>
             ) : (
-              <span className="text-sky-400">Loading preview...</span>
+              <span className="text-sky-400">Loading .webp preview...</span>
             )}
           </div>
         </div>
 
-        {/* Instructions */}
+        {/* Strict Mobile Optimization Rules */}
         <div className="md:col-span-8 space-y-2 text-[11px] text-slate-300">
-          <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>फोटो का Image Address कैसे डालें? (बहुत आसान है)</span>
+          <div className="flex items-center gap-1.5 text-emerald-300 font-bold text-xs">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>Strict WebP-Only &amp; 150 KB Cap (Zero Base64 in Firestore)</span>
           </div>
-          <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
+          <ul className="list-disc list-inside space-y-1 text-slate-300 leading-relaxed">
             <li>
-              Google Images, Amazon, Flipkart, IndiaMART या किसी भी साइट पर फोटो पर <strong className="text-white">Right-Click</strong> (या मोबाइल में Long Press) करें।
+              <strong className="text-white">Paste URL:</strong> Only valid{' '}
+              <code className="text-emerald-300">https://.../*.webp</code> or{' '}
+              <code className="text-emerald-300">/assets/*.webp</code> links are accepted.{' '}
+              <span className="text-rose-300">
+                Base64 (<code className="text-rose-200">data:image/...</code>),{' '}
+                <code>.png/.jpg/.jpeg/.avif</code>, and slow hosts are blocked.
+              </span>
             </li>
             <li>
-              <strong className="text-emerald-300">&quot;Copy image address&quot;</strong> (इमेज एड्रेस कॉपी करें) चुनें।
+              <strong className="text-white">Direct File Upload:</strong> Automatically resized to{' '}
+              <strong className="text-sky-300">max 800×800px WebP (quality 0.75)</strong> and hosted as a static{' '}
+              <code>.webp</code> file. Raw inputs &gt; <strong className="text-amber-300">2 MB</strong> or compressed WebP files &gt;{' '}
+              <strong className="text-amber-300">150 KB</strong> are rejected cleanly.
             </li>
-            <li>
-              नीचे किसी भी Photo Box में पेस्ट करें — ऊपर लाइव प्रिव्यू दिखेगा, फिर <strong className="text-white">Save</strong> करते ही फोटो वेबसाइट पर शो हो जाएगी!
-            </li>
-          </ol>
-          <p className="text-[10px] text-slate-400">
-            ✓ Direct Image URL (JPG / PNG / WEBP) · ✓ Google Images · ✓ Google Drive Share Link · ✓ Phone/PC Upload (auto-compressed ≤480px WebP under ~45 KB).
+          </ul>
+          <p className="text-[10px] text-slate-400 flex items-center gap-1">
+            <Sparkles className="w-3 h-3 text-amber-400 shrink-0" />
+            <span>Save button unlocks automatically once Photo 1 has a valid .webp image URL.</span>
           </p>
-          {compressionNotice && (
-            <p className="text-[10.5px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1">
-              {compressionNotice}
+
+          {uploadNotice && (
+            <p
+              className={`text-[10.5px] font-semibold rounded-lg px-2.5 py-1.5 border ${
+                uploadNotice.type === 'success'
+                  ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30'
+                  : 'text-rose-200 bg-rose-500/15 border-rose-500/40'
+              }`}
+            >
+              {uploadNotice.text}
             </p>
           )}
         </div>
@@ -309,36 +484,49 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
       {/* Photo URL Slots Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         {slots.map((rawUrl, idx) => {
-          const cleanUrl = normalizeImageUrl(rawUrl);
+          const trimmed = (rawUrl || '').trim();
+          const urlCheck = validateStrictWebpProductImageUrl(trimmed);
+          const validSlotUrl = urlCheck.valid ? urlCheck.normalizedUrl : '';
+          const slotRejectMsg =
+            slotRejectNotices[idx] ||
+            (idx === 0
+              ? !urlCheck.valid
+                ? WEBP_ONLY_VALIDATION_ERROR
+                : null
+              : trimmed && !urlCheck.valid
+                ? WEBP_ONLY_VALIDATION_ERROR
+                : null);
+
           const status = slotStatus[idx] || 'idle';
           const label = SLOT_LABELS[idx] || `Extra Photo #${idx + 1}`;
+          const isBusy = Boolean(uploadingSlots[idx]);
 
           return (
             <div
               key={idx}
               className={`p-3 rounded-xl border space-y-2.5 transition-colors ${
-                idx === 0
-                  ? 'bg-slate-950/90 border-red-500/40'
-                  : 'bg-slate-950/60 border-slate-800'
+                slotRejectMsg
+                  ? 'bg-rose-950/20 border-rose-500/50'
+                  : idx === 0
+                    ? 'bg-slate-950/90 border-emerald-500/30'
+                    : 'bg-slate-950/60 border-slate-800'
               }`}
             >
               {/* Slot Header */}
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-slate-200 text-[11px] truncate">
-                  {label}
-                </span>
+                <span className="font-bold text-slate-200 text-[11px] truncate">{label}</span>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {cleanUrl && status === 'loaded' && (
+                  {validSlotUrl && status === 'loaded' && !slotRejectMsg && (
                     <span className="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5">
-                      <CheckCircle2 className="w-2.5 h-2.5" /> Live
+                      <CheckCircle2 className="w-2.5 h-2.5" /> WebP OK
                     </span>
                   )}
-                  {cleanUrl && status === 'error' && (
+                  {((validSlotUrl && status === 'error') || (trimmed && !urlCheck.valid)) && (
                     <span className="text-[9px] bg-rose-500/20 text-rose-300 border border-rose-500/30 px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5">
-                      <AlertCircle className="w-2.5 h-2.5" /> Error
+                      <AlertCircle className="w-2.5 h-2.5" /> Blocked
                     </span>
                   )}
-                  {idx > 0 && cleanUrl && (
+                  {idx > 0 && validSlotUrl && (
                     <button
                       type="button"
                       onClick={() => handleMakeMain(idx)}
@@ -348,7 +536,7 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
                       <Star className="w-2.5 h-2.5" /> Main
                     </button>
                   )}
-                  {(cleanUrl || idx >= 4) && (
+                  {(trimmed || idx >= 4) && (
                     <button
                       type="button"
                       onClick={() => handleRemoveSlot(idx)}
@@ -364,10 +552,10 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
               {/* Thumbnail + Input */}
               <div className="flex items-start gap-2.5">
                 <div className="w-16 h-16 bg-white rounded-lg border border-slate-700 overflow-hidden shrink-0 flex items-center justify-center p-1">
-                  {cleanUrl ? (
+                  {validSlotUrl ? (
                     <img
-                      key={`${idx}-${cleanUrl}`}
-                      src={getOptimizedProductImageUrl(cleanUrl, 360)}
+                      key={`${idx}-${validSlotUrl}`}
+                      src={getOptimizedProductImageUrl(validSlotUrl, 360)}
                       alt={`Slot ${idx + 1}`}
                       loading="lazy"
                       decoding="async"
@@ -379,9 +567,13 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
                       onError={(e) => {
                         const img = e.currentTarget;
                         const stage = img.dataset.fallbackStage || '0';
-                        if (stage === '0' && img.src !== cleanUrl && img.src.includes('/api/optimize-image')) {
+                        if (
+                          stage === '0' &&
+                          img.src !== validSlotUrl &&
+                          img.src.includes('/api/optimize-image')
+                        ) {
                           img.dataset.fallbackStage = '1';
-                          img.src = cleanUrl;
+                          img.src = validSlotUrl;
                           return;
                         }
                         if (stage !== '2') {
@@ -412,47 +604,55 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
                           updateSlot(idx, pasted);
                         }
                       }}
-                      placeholder="Paste Image Address (https://...)"
+                      placeholder="WebP Image URL"
                       className={`w-full bg-slate-900 border rounded-lg pl-7 pr-2 py-1.5 text-white text-[11px] focus:outline-none transition-colors ${
-                        cleanUrl && status === 'error'
+                        slotRejectMsg
                           ? 'border-rose-500 focus:border-rose-400'
-                          : cleanUrl && status === 'loaded'
-                          ? 'border-emerald-500/60 focus:border-emerald-400'
-                          : 'border-slate-700 focus:border-red-500'
+                          : validSlotUrl && status === 'loaded'
+                            ? 'border-emerald-500/60 focus:border-emerald-400'
+                            : 'border-slate-700 focus:border-red-500'
                       }`}
                     />
                   </div>
+
+                  {slotRejectMsg && (
+                    <p className="text-[10px] font-semibold text-rose-400 leading-snug flex items-start gap-1">
+                      <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
+                      <span>{slotRejectMsg}</span>
+                    </p>
+                  )}
 
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
                       onClick={() => handlePasteFromClipboard(idx)}
                       className="inline-flex items-center gap-1 px-2 py-1 bg-red-600/20 hover:bg-red-600/35 text-red-300 border border-red-500/30 font-semibold text-[10px] rounded-md transition-colors"
-                      title="Paste copied image address"
+                      title="Paste copied .webp image address"
                     >
                       <ClipboardPaste className="w-3 h-3" />
                       <span>Paste URL</span>
                     </button>
 
                     <label className="cursor-pointer inline-flex items-center gap-1 px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-semibold text-[10px] rounded-md transition-colors">
-                      {compressingSlots[idx] ? (
+                      {isBusy ? (
                         <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
                       ) : (
                         <Upload className="w-3 h-3" />
                       )}
-                      <span>{compressingSlots[idx] ? 'Compressing...' : 'Upload File'}</span>
+                      <span>{isBusy ? 'Converting to WebP...' : 'Upload & Auto-WebP'}</span>
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/webp,image/png,image/jpeg,image/*"
                         multiple
-                        disabled={Boolean(compressingSlots[idx])}
+                        disabled={isBusy}
                         onChange={(e) => void handleFileUpload(idx, e)}
                         className="hidden"
                       />
                     </label>
-                    {cleanUrl.startsWith('data:image/') && (
+
+                    {slotUploadInfos[idx] && validSlotUrl && (
                       <span className="text-[9.5px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded">
-                        {Math.max(1, Math.round(getDataUrlByteSize(cleanUrl) / 1024))} KB
+                        {slotUploadInfos[idx]}
                       </span>
                     )}
                   </div>
@@ -463,21 +663,25 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
         })}
       </div>
 
-      {/* Add More Slot + Quick Presets */}
+      {/* Add More Slot + Quick HD WebP Presets */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] text-slate-400 mr-1">Quick HD Presets:</span>
+          <span className="text-[10px] text-slate-400 mr-1">Quick WebP Presets:</span>
           {HD_PRESETS.map((preset) => (
             <button
               key={preset.name}
               type="button"
               onClick={() => {
                 const updated = [...slots];
-                // Fill slot 0 if empty, else first empty slot, else replace slot 0
                 const emptyIdx = updated.findIndex((u) => !u.trim());
                 const targetIdx = emptyIdx !== -1 ? emptyIdx : 0;
                 updated[targetIdx] = preset.url;
                 setSlotStatus((prev) => ({ ...prev, [targetIdx]: 'idle' }));
+                setSlotRejectNotices((prev) => {
+                  const next = { ...prev };
+                  delete next[targetIdx];
+                  return next;
+                });
                 onChange(updated);
               }}
               className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 rounded-md border border-slate-700 transition-colors"
@@ -498,12 +702,6 @@ export const PartPhotoUrlEditor: React.FC<PartPhotoUrlEditorProps> = ({ images, 
           </button>
         )}
       </div>
-
-      {!mainUrl && (
-        <p className="text-[10px] text-slate-500">
-          नोट: यदि Photo 1 खाली छोड़ी गई, तो डिफ़ॉल्ट फोटो ({DEFAULT_PART_IMAGE.split('/').pop()}) उपयोग होगी।
-        </p>
-      )}
     </div>
   );
 };
