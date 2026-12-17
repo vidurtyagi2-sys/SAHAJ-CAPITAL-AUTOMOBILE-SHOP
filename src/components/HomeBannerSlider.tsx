@@ -16,28 +16,28 @@ interface BannerSlide {
 const HOME_BANNERS: BannerSlide[] = [
   {
     id: 1,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_engine_parts.webp'),
-    alt: 'SAHAJ CAPITAL AUTOMOBILE - Genuine Engine Parts: Piston Kits, Cylinders, Clutch Assembly & Gaskets - 100% OEM Fitment Guarantee',
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/two-wheeler-spare-parts_139ffd6a.webp'),
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - 100% Genuine Two-Wheeler Spare Parts for Hero, Bajaj, Honda, TVS & Royal Enfield',
   },
   {
     id: 2,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_electrical_lighting.webp'),
-    alt: 'SAHAJ CAPITAL AUTOMOBILE - Electrical & Lighting Spares: Headlights, Batteries, CDI Units, Horns & Wiring',
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/engine-oil-lubricants_e5255147.webp'),
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Engine Oil & Lubricants: Motul, Castrol, Servo & Shell Genuine 4T Oil',
   },
   {
     id: 3,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_brakes_suspension.webp'),
-    alt: 'SAHAJ CAPITAL AUTOMOBILE - Brakes & Suspension Spares: Disc Rotors, Brake Pads, Calipers & Shock Absorbers',
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/electrical-lighting-parts_8598b064.webp'),
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Electrical & Lighting Parts: Minda, Lumax, Swiss, Bosch, Osram & FIEM LED Headlights, Horns, Wiring Harness, Bulbs, Switches & CDI',
   },
   {
     id: 4,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_drive_chain.webp'),
-    alt: 'SAHAJ CAPITAL AUTOMOBILE - Drive Chain & Transmission: Heavy-Duty Sprocket Kits, Chains, Bearings & Clutch Parts',
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/genuine-engine-parts_8f6841a7.webp'),
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Genuine Engine Spare Parts: Cylinder Blocks, Pistons, Valves, Connecting Rods, Gaskets & Crankshafts',
   },
   {
     id: 5,
-    imageUrl: resolvePublicAssetUrl('assets/aistudio/banner_control_cables.webp'),
-    alt: 'SAHAJ CAPITAL AUTOMOBILE - Control Cables: Clutch, Accelerator, Front Brake & Speedometer Cables',
+    imageUrl: resolvePublicAssetUrl('assets/aistudio/drive-chain-transmission_af9729bc.webp'),
+    alt: 'SAHAJ CAPITAL AUTOMOBILE - Heavy-Duty Drive Chain & Transmission: Rolon, DID, Diamond & OEM Sprocket Kits',
   },
 ];
 
@@ -148,7 +148,7 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-5">
         <div
-          className="relative w-full aspect-video overflow-hidden rounded-xl border border-slate-200 shadow-sm bg-[#080b10] group cursor-pointer select-none"
+          className="relative w-full aspect-[1200/515] overflow-hidden rounded-xl border border-slate-200 shadow-sm bg-[#080b10] group cursor-pointer select-none"
           onMouseEnter={() => setIsPaused(true)}
           onMouseLeave={() => setIsPaused(false)}
           onTouchStart={handleTouchStart}
@@ -172,10 +172,12 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
                     <img
                       src={banner.imageUrl}
                       alt={banner.alt}
+                      width={1200}
+                      height={515}
                       loading={isActive ? 'eager' : 'lazy'}
                       decoding="async"
                       draggable={false}
-                      fetchPriority={isActive ? 'high' : 'auto'}
+                      fetchPriority={isActive ? 'high' : 'low'}
                       className="w-full h-full object-cover object-center select-none"
                     />
                   )}
@@ -205,7 +207,7 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
           </button>
 
           {/* Bottom Slide Indicators */}
-          <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/55 backdrop-blur-xs px-3 py-1.5 rounded-full">
+          <div className="absolute bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-black/65 md:backdrop-blur-xs px-3 py-1.5 rounded-full">
             {optimizedBanners.map((banner, idx) => (
               <button
                 key={banner.id}
