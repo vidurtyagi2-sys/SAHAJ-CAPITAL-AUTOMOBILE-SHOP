@@ -453,6 +453,7 @@ export function registerRbacRoutes(
     saveDatabase(dbCache);
 
     res.json({
+      success: true,
       token,
       role: 'executive',
       staff: sanitizeStaffPublic(staff),

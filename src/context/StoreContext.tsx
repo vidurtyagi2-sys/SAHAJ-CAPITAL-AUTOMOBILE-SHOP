@@ -1438,7 +1438,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         expiresInMs?: number;
         error?: string;
       };
-      if (!resp.ok || !data.success || !data.token || !data.staff) {
+      if (!resp.ok || !data.token || !data.staff) {
         return { success: false, error: data.error || 'Invalid executive credentials.' };
       }
       const nextSession: StaffSession = {
