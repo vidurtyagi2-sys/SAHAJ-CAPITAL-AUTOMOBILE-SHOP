@@ -8,17 +8,14 @@ function resolveApiBase(): string {
 
   if (typeof window !== 'undefined' && window.location) {
     const host = (window.location.hostname || '').toLowerCase();
-    const isSameOriginFullStackHost =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.endsWith('.run.app') ||
-      host.endsWith('.onrender.com');
-    if (isSameOriginFullStackHost) {
-      return '';
+    // Only static-only GitHub Pages uses Render backend fallback
+    if (host.endsWith('.github.io') || host === 'github.io') {
+      return DEFAULT_BACKEND_URL;
     }
   }
 
-  return DEFAULT_BACKEND_URL;
+  // Same-origin for localhost, run.app, onrender.com, and custom domains hosting the full stack
+  return '';
 }
 
 export const API_BASE = resolveApiBase();
