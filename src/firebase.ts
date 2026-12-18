@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+  browserSessionPersistence,
+} from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer, serverTimestamp, Timestamp } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
@@ -33,6 +38,16 @@ export function isSuperAdminEmail(email?: string | null): boolean {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+// Enforce tab-independent session persistence so tabs in the same browser don't overwrite each other
+if (typeof window !== 'undefined') {
+  setPersistence(auth, browserSessionPersistence).catch((err) => {
+    console.warn('[Firebase Auth] Failed to initialize browserSessionPersistence:', err);
+  });
+}
+
+export { setPersistence, browserSessionPersistence };
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

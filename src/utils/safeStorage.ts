@@ -37,14 +37,28 @@ const IMAGE_STORAGE_KEYS = new Set<string>([
 export const SCA_ACTIVE_ORDER_ID_KEY = 'sca_active_order_id';
 export const SCA_ACTIVE_ORDER_SNAPSHOT_KEY = 'sca_active_order_snapshot_v1';
 
+// Keys that must NEVER be persisted into browser localStorage (session-scoped only)
+const LEGACY_LOCAL_SESSION_KEYS = [
+  'sahaj_current_customer',
+  'sahaj_staff_session',
+  'sahaj_admin_mode',
+];
+
 /**
- * Purges any legacy product array or heavy Base64 entries left in browser storage
- * from previous visits so mobile Chrome immediately frees RAM & quota on load.
+ * Purges any legacy product array, heavy Base64 entries, or cross-tab session keys left
+ * in browser localStorage from previous visits so tabs maintain independent sessions.
  */
 export function purgeLegacyHeavyBrowserStorage(): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       BLOCKED_PERSISTENT_STORAGE_KEYS.forEach((key) => {
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // ignore
+        }
+      });
+      LEGACY_LOCAL_SESSION_KEYS.forEach((key) => {
         try {
           window.localStorage.removeItem(key);
         } catch {
@@ -280,6 +294,28 @@ export function safeReadLocalJson<T>(key: string, fallback: T): T {
 export function safeWriteLocalJson(key: string, value: unknown): void {
   try {
     safeLocalSet(key, JSON.stringify(stripLargeBase64ForStorage(value)));
+  } catch {
+    // ignore serialization failures
+  }
+}
+
+export function safeReadSessionJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = safeSessionGet(key);
+    if (raw) return JSON.parse(raw) as T;
+  } catch {
+    // ignore parse failures
+  }
+  return fallback;
+}
+
+export function safeWriteSessionJson(key: string, value: unknown): void {
+  try {
+    if (value === null || value === undefined) {
+      safeSessionRemove(key);
+      return;
+    }
+    safeSessionSet(key, JSON.stringify(stripLargeBase64ForStorage(value)));
   } catch {
     // ignore serialization failures
   }

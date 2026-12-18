@@ -19,6 +19,8 @@ import {
   sendEmailVerification,
   updateProfile,
   signOut,
+  setPersistence,
+  browserSessionPersistence,
   User,
 } from 'firebase/auth';
 import {
@@ -118,6 +120,11 @@ import {
   safeLocalGet,
   safeLocalRemove,
   safeLocalSet,
+  safeSessionGet,
+  safeSessionSet,
+  safeSessionRemove,
+  safeReadSessionJson,
+  safeWriteSessionJson,
   sanitizeCartForStorage,
   stripLargeBase64ForStorage,
 } from '../utils/safeStorage';
@@ -400,7 +407,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     safeReadLocalJson('sahaj_customer_accounts', INITIAL_ACCOUNTS)
   );
   const [currentUser, setCurrentUser] = useState<CustomerUser | null>(() =>
-    safeReadLocalJson<CustomerUser | null>('sahaj_current_customer', null)
+    safeReadSessionJson<CustomerUser | null>('sahaj_current_customer', null)
   );
   const [cart, setCart] = useState<CartItem[]>(() => safeReadLocalJson('sahaj_moto_cart', []));
   const [wishlist, setWishlist] = useState<string[]>(() => safeReadLocalJson('sahaj_moto_wishlist', []));
@@ -429,9 +436,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     returnRequestsRef.current = returnRequests;
   }, [returnRequests]);
 
-  const [adminMode, setAdminMode] = useState<boolean>(false);
-  // In-memory only: Executive Bearer token is NEVER stored in localStorage or sessionStorage
-  const [staffSession, setStaffSession] = useState<StaffSession | null>(null);
+  const [adminMode, setAdminMode] = useState<boolean>(() => {
+    return safeSessionGet('sahaj_admin_mode') === 'true';
+  });
+  // Tab-isolated session storage: keeps Executive session intact across reloads in this tab only
+  const [staffSession, setStaffSession] = useState<StaffSession | null>(() => {
+    return safeReadSessionJson<StaffSession | null>('sahaj_staff_session', null);
+  });
   const [executiveWorkspace, setExecutiveWorkspace] = useState<{
     products: SparePart[];
     orders: Order[];
@@ -577,8 +588,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch { /* ignore */ }
   }, [settings]);
   useEffect(() => {
-    try { safeLocalSet('sahaj_current_customer', JSON.stringify(stripLargeBase64ForStorage(currentUser))); } catch { /* ignore */ }
+    try {
+      if (currentUser) {
+        safeWriteSessionJson('sahaj_current_customer', currentUser);
+      } else {
+        safeSessionRemove('sahaj_current_customer');
+      }
+    } catch { /* ignore */ }
   }, [currentUser]);
+  useEffect(() => {
+    safeSessionSet('sahaj_admin_mode', String(adminMode));
+  }, [adminMode]);
+  useEffect(() => {
+    if (staffSession) {
+      safeWriteSessionJson('sahaj_staff_session', staffSession);
+    } else {
+      safeSessionRemove('sahaj_staff_session');
+    }
+  }, [staffSession]);
+  useEffect(() => {
+    if (staffSession?.token) {
+      void fetchExecutiveWorkspace(staffSession.token);
+    }
+  }, []);
   useEffect(() => {
     try { safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(customerAccounts))); } catch { /* ignore */ }
   }, [customerAccounts]);
@@ -644,6 +676,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setIsFirebaseAdmin(true);
         setStaffSession(null);
         setExecutiveWorkspace(null);
+        safeSessionRemove('sahaj_staff_session');
         setFirebaseAuthReady(true);
         return;
       }
@@ -1305,6 +1338,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const signInFirebaseWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
     setAuthError(null);
     try {
+      await setPersistence(auth, browserSessionPersistence);
       const result = await signInWithPopup(auth, googleProvider);
       if (!result.user.emailVerified) {
         setAuthError('Please use a verified Google account.');
@@ -1325,6 +1359,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ): Promise<{ success: boolean; needsEmailVerification?: boolean; error?: string }> => {
     setAuthError(null);
     try {
+      await setPersistence(auth, browserSessionPersistence);
       const result = await signInWithEmailAndPassword(auth, email.trim(), password);
       syncFirebaseUserToCustomer(result.user);
       if (!result.user.emailVerified) {
@@ -1348,6 +1383,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   ): Promise<{ success: boolean; error?: string }> => {
     setAuthError(null);
     try {
+      await setPersistence(auth, browserSessionPersistence);
       const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
       if (name?.trim()) {
         await updateProfile(result.user, { displayName: name.trim() }).catch(() => {
@@ -1417,7 +1453,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const signOutFirebase = async () => {
+    setIsFirebaseAdmin(false);
     setAdminMode(false);
+    safeSessionRemove('sahaj_admin_mode');
     await signOut(auth);
   };
 
@@ -1434,6 +1472,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setStaffSession(null);
         setExecutiveWorkspace(null);
         setAdminMode(false);
+        safeSessionRemove('sahaj_staff_session');
+        safeSessionRemove('sahaj_admin_mode');
         return;
       }
       const data = await resp.json().catch(() => null);
@@ -1482,8 +1522,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         expiresInMs: data.expiresInMs || 12 * 60 * 60 * 1000,
       };
       setStaffSession(nextSession);
+      safeWriteSessionJson('sahaj_staff_session', nextSession);
       await fetchExecutiveWorkspace(nextSession.token);
       setAdminMode(true);
+      safeSessionSet('sahaj_admin_mode', 'true');
       return { success: true };
     } catch (err) {
       return {
@@ -1498,6 +1540,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setStaffSession(null);
     setExecutiveWorkspace(null);
     setAdminMode(false);
+    safeSessionRemove('sahaj_staff_session');
+    safeSessionRemove('sahaj_admin_mode');
     if (!token) return;
     await fetch(apiUrl('/api/staff/logout'), {
       method: 'POST',
