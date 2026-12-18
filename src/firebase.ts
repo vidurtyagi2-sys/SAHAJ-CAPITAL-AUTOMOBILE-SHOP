@@ -129,10 +129,22 @@ export function sanitizeProductForFirestore(
     .filter(Boolean)
     .slice(0, 50);
 
+  const sanitizeImageUrl = (img: unknown): string => {
+    if (typeof img !== 'string') return '';
+    const trimmed = img.trim();
+    // Strictly prevent Base64 data:image strings from ever being saved to Firestore
+    if (/^data:image\//i.test(trimmed)) {
+      return '';
+    }
+    return clampStr(trimmed, 2000);
+  };
+
   const images = (Array.isArray(part.images) ? part.images : [])
-    .map((img) => clampStr(img, 100000))
+    .map(sanitizeImageUrl)
     .filter(Boolean)
     .slice(0, 10);
+
+  const cleanImageUrl = sanitizeImageUrl(part.imageUrl) || images[0] || '';
 
   const specsRaw = part.specs || {};
   const specs: Record<string, string> = {};
@@ -154,7 +166,7 @@ export function sanitizeProductForFirestore(
     price: Math.max(0, Math.min(10000000, Number(part.price) || 0)),
     mrp: Math.max(0, Math.min(10000000, Number(part.mrp) || 0)),
     stock: Math.max(0, Math.min(1000000, Math.floor(Number(part.stock) || 0))),
-    imageUrl: clampStr(part.imageUrl || images[0] || '', 100000),
+    imageUrl: cleanImageUrl,
     images,
     description: clampStr(part.description, 2000),
     specs,

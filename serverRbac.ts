@@ -937,6 +937,7 @@ export function registerRbacRoutes(
   // Update Executive Account (Name, Status, Password Reset)
   app.patch('/api/rbac/staff/:id', async (req: Request, res: Response) => {
     if (!(await requireSuperAdmin(req, res))) return;
+    dbCache = loadDatabase();
 
     const targetId = req.params.id;
     const rec = dbCache.staffAccounts.find((s) => s.id === targetId);
@@ -1009,6 +1010,7 @@ export function registerRbacRoutes(
   // Delete Executive Account
   app.delete('/api/rbac/staff/:id', async (req: Request, res: Response) => {
     if (!(await requireSuperAdmin(req, res))) return;
+    dbCache = loadDatabase();
 
     const targetId = req.params.id;
     const idx = dbCache.staffAccounts.findIndex((s) => s.id === targetId);

@@ -141,16 +141,13 @@ export function normalizeImageUrl(rawUrl: string | undefined | null): string {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
 
-    // 1. Cloudinary URLs: ensure automatic WebP/quality compression when upload segment has no transform
-    if (host === 'res.cloudinary.com' && parsed.pathname.includes('/image/upload/')) {
+    // 1. Cloudinary URLs: ensure HTTPS and automatic WebP/quality compression
+    if ((host === 'res.cloudinary.com' || host.endsWith('.cloudinary.com')) && parsed.pathname.includes('/image/upload/')) {
+      parsed.protocol = 'https:';
       const parts = parsed.pathname.split('/image/upload/');
-      if (parts.length === 2 && !parts[1].startsWith('f_auto') && !parts[1].includes(',f_auto')) {
+      if (parts.length === 2 && !parts[1].startsWith('f_auto') && !parts[1].includes(',f_auto') && !parts[1].includes('f_webp')) {
         const afterUpload = parts[1];
-        // Insert f_auto,q_auto right after /image/upload/ only if no existing format directive
-        if (/^v\d+\//.test(afterUpload)) {
-          parsed.pathname = `${parts[0]}/image/upload/f_auto,q_auto/${afterUpload}`;
-          return parsed.toString();
-        }
+        parsed.pathname = `${parts[0]}/image/upload/f_auto,q_auto/${afterUpload}`;
       }
       return parsed.toString();
     }
@@ -224,6 +221,24 @@ export function getOptimizedProductImageUrl(
 
   const safeWidth =
     Number.isFinite(width) && width > 0 ? Math.max(80, Math.min(1200, Math.round(width))) : 320;
+
+  try {
+    const parsed = new URL(normalized);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'res.cloudinary.com' || host.endsWith('.cloudinary.com')) {
+      parsed.protocol = 'https:';
+      if (parsed.pathname.includes('/image/upload/')) {
+        const parts = parsed.pathname.split('/image/upload/');
+        let after = parts[1] || '';
+        after = after.replace(/^(w_\d+,c_limit,)?(f_auto,q_auto\/)?/, '');
+        parsed.pathname = `${parts[0]}/image/upload/w_${safeWidth},c_limit,f_auto,q_auto/${after}`;
+        return parsed.toString();
+      }
+      return parsed.toString();
+    }
+  } catch {
+    // fallback to proxy
+  }
 
   return `${API_BASE}/api/optimize-image?url=${encodeURIComponent(normalized)}&w=${safeWidth}`;
 }
@@ -396,6 +411,35 @@ export function validateStrictWebpProductImageUrl(
     }
 
     const pathnameLower = parsed.pathname.toLowerCase();
+    const host = parsed.hostname.toLowerCase();
+    const isCloudinary = host === 'res.cloudinary.com' || host.endsWith('.cloudinary.com');
+
+    if (isCloudinary) {
+      // Legitimate Cloudinary delivery: accepts .webp extension, f_auto/f_webp transforms,
+      // or standard Cloudinary upload paths that are not raw non-webp files (.png/.jpg without auto transform)
+      const hasNonWebpExt = NON_WEBP_EXTENSION_RE.test(pathnameLower);
+      const hasWebpDelivery =
+        pathnameLower.endsWith('.webp') ||
+        pathnameLower.includes('f_auto') ||
+        pathnameLower.includes('f_webp') ||
+        !hasNonWebpExt;
+
+      if (!hasWebpDelivery) {
+        return {
+          valid: false,
+          normalizedUrl: fullStr,
+          reason: 'non-webp',
+          error: WEBP_ONLY_VALIDATION_ERROR,
+        };
+      }
+
+      return {
+        valid: true,
+        normalizedUrl: fullStr,
+        reason: 'ok',
+      };
+    }
+
     if (NON_WEBP_EXTENSION_RE.test(pathnameLower) || !pathnameLower.endsWith('.webp')) {
       return {
         valid: false,

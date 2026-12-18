@@ -7,6 +7,7 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { v2 as cloudinary } from 'cloudinary';
 import {
   SUPER_ADMIN_EMAIL,
   getActiveStaffSessionFromHeader,
@@ -19,6 +20,80 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+// --------------------------------------------------------------------------
+// Cloudinary SDK Configuration for Permanent HTTPS WebP Product Image Storage
+// --------------------------------------------------------------------------
+const CLOUDINARY_CLOUD_NAME = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+const CLOUDINARY_API_KEY = (process.env.CLOUDINARY_API_KEY || '').trim();
+const CLOUDINARY_API_SECRET = (process.env.CLOUDINARY_API_SECRET || '').trim();
+
+const isCloudinaryConfigured = Boolean(
+  CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET
+);
+
+if (isCloudinaryConfigured) {
+  cloudinary.config({
+    cloud_name: CLOUDINARY_CLOUD_NAME,
+    api_key: CLOUDINARY_API_KEY,
+    api_secret: CLOUDINARY_API_SECRET,
+    secure: true,
+  });
+  console.log(`[Cloudinary] Configured successfully for cloud: ${CLOUDINARY_CLOUD_NAME}`);
+} else {
+  console.log(
+    '[Cloudinary] Environment variables not detected. Local storage fallback will be used until Render redeploy.'
+  );
+}
+
+interface CloudinaryWebpUploadResult {
+  secure_url: string;
+  bytes: number;
+  public_id: string;
+}
+
+function uploadWebpBufferToCloudinary(
+  buffer: Buffer,
+  options: {
+    fileName?: string;
+    folder?: string;
+  } = {}
+): Promise<CloudinaryWebpUploadResult> {
+  const folder = options.folder || 'sahaj-capital-products';
+  const rawFileName = options.fileName || 'part';
+  const safeSlug =
+    path
+      .basename(rawFileName, path.extname(rawFileName))
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36) || 'part';
+  const publicId = `${safeSlug}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        folder,
+        public_id: publicId,
+        format: 'webp',
+        resource_type: 'image',
+        overwrite: true,
+      },
+      (error, result) => {
+        if (error || !result) {
+          reject(error || new Error('Cloudinary upload returned empty response.'));
+        } else {
+          resolve({
+            secure_url: result.secure_url,
+            bytes: result.bytes || buffer.length,
+            public_id: result.public_id,
+          });
+        }
+      }
+    );
+    uploadStream.end(buffer);
+  });
+}
 
 function isTrustedStorefrontOrigin(origin: string): boolean {
   try {
@@ -4111,6 +4186,24 @@ ${deliveryMetaHtml}
         return;
       }
 
+      if (isCloudinaryConfigured) {
+        try {
+          const cldResult = await uploadWebpBufferToCloudinary(webpBuffer, {
+            fileName: rawFileName,
+            folder: 'sahaj-capital-products',
+          });
+          const sizeKb = Math.max(1, Math.round(cldResult.bytes / 1024));
+          res.json({
+            success: true,
+            url: cldResult.secure_url,
+            sizeKb,
+          });
+          return;
+        } catch (cldErr) {
+          console.error('[convert-image-to-webp] Cloudinary upload failed, falling back to local file:', cldErr);
+        }
+      }
+
       const safeSlug =
         path
           .basename(rawFileName, path.extname(rawFileName))
@@ -4209,16 +4302,31 @@ ${deliveryMetaHtml}
       }
     }
 
-    const safeSlug =
-      path
-        .basename(rawFileName, path.extname(rawFileName))
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 36) || 'part';
-    const fileName = `${safeSlug}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.webp`;
-
     try {
+      if (isCloudinaryConfigured) {
+        const cldResult = await uploadWebpBufferToCloudinary(webpBuffer, {
+          fileName: rawFileName,
+          folder: 'sahaj-capital-products',
+        });
+        const sizeKb = Math.max(1, Math.round(cldResult.bytes / 1024));
+        res.json({
+          success: true,
+          url: cldResult.secure_url,
+          sizeKb,
+        });
+        return;
+      }
+
+      // Local storage fallback for dev environments without Cloudinary credentials
+      const safeSlug =
+        path
+          .basename(rawFileName, path.extname(rawFileName))
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 36) || 'part';
+      const fileName = `${safeSlug}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.webp`;
+
       fs.mkdirSync(publicUploadsDir, { recursive: true });
       fs.writeFileSync(path.join(publicUploadsDir, fileName), webpBuffer);
 
@@ -4234,8 +4342,8 @@ ${deliveryMetaHtml}
         sizeKb,
       });
     } catch (err) {
-      console.error('[upload-webp] Failed to save uploaded WebP file:', err);
-      res.status(500).json({ error: 'Failed to store WebP image on server.' });
+      console.error('[upload-webp] Failed to save/upload WebP file:', err);
+      res.status(500).json({ error: 'Failed to upload WebP image to Cloudinary storage.' });
     }
   });
 

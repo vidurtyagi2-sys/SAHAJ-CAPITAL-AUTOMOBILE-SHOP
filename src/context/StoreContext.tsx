@@ -1223,6 +1223,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const fallbackName =
       user.displayName?.trim() ||
       (email ? email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()) : 'Customer');
+
+    const newAccount: CustomerAccount = {
+      id: user.uid,
+      password: '',
+      name: fallbackName,
+      email: email || '',
+      phone: user.phoneNumber || '',
+      createdAt: new Date().toISOString(),
+    };
+
+    setCustomerAccounts((prev) => {
+      const idx = prev.findIndex((a) => a.id === user.uid || (email && a.email.toLowerCase() === email));
+      if (idx !== -1) {
+        const existing = prev[idx];
+        const updated = {
+          ...existing,
+          name: existing.name && existing.name !== 'Customer' ? existing.name : fallbackName,
+          email: email || existing.email,
+          phone: user.phoneNumber || existing.phone,
+        };
+        const next = [...prev];
+        next[idx] = updated;
+        try {
+          safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(next)));
+        } catch { /* ignore */ }
+        return next;
+      }
+      const next = [newAccount, ...prev];
+      try {
+        safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(next)));
+      } catch { /* ignore */ }
+      return next;
+    });
+
     setCurrentUser((prev) => ({
       id: user.uid,
       name: prev && prev.email?.toLowerCase() === email && prev.name ? prev.name : fallbackName,
@@ -2620,6 +2654,53 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     deductStockForCart(effectiveCart);
+
+    // Upsert customer into customerAccounts directory
+    const custEmail = (customer.email || '').trim().toLowerCase();
+    const custPhone = (customer.phone || '').trim();
+    const custName = (customer.fullName || '').trim() || (custEmail ? custEmail.split('@')[0] : 'Checkout Buyer');
+    const customerAccountId = currentUser?.id || `CUST-${custEmail || custPhone || Date.now()}`;
+    setCustomerAccounts((prev) => {
+      const idx = prev.findIndex((a) => a.id === customerAccountId || (custEmail && a.email.toLowerCase() === custEmail) || (custPhone && a.phone === custPhone));
+      if (idx !== -1) {
+        const existing = prev[idx];
+        const updated: CustomerAccount = {
+          ...existing,
+          name: existing.name && existing.name !== 'Customer' ? existing.name : custName,
+          phone: custPhone || existing.phone,
+          email: custEmail || existing.email,
+          address: customer.street || existing.address,
+          city: customer.city || existing.city,
+          state: customer.state || existing.state,
+          pincode: customer.pincode || existing.pincode,
+        };
+        const next = [...prev];
+        next[idx] = updated;
+        try {
+          safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(next)));
+        } catch { /* ignore */ }
+        return next;
+      }
+      const next: CustomerAccount[] = [
+        {
+          id: customerAccountId,
+          password: '',
+          name: custName,
+          email: custEmail,
+          phone: custPhone,
+          address: customer.street,
+          city: customer.city,
+          state: customer.state,
+          pincode: customer.pincode,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ];
+      try {
+        safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(next)));
+      } catch { /* ignore */ }
+      return next;
+    });
 
     // Immediately update orders state and persist synchronously to safeStorage
     setOrders((prev) => {
