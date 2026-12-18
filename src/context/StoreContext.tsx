@@ -892,13 +892,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // 4. Authenticated Real-Time Listener: Orders (/orders)
   useEffect(() => {
-    if (!firebaseAuthReady || !firebaseUser || !firebaseUser.emailVerified) {
+    const isBootstrapped = isAuthorizedAdminEmail(firebaseUser?.email);
+    if (!firebaseAuthReady || !firebaseUser || (!isBootstrapped && !firebaseUser.emailVerified)) {
       setCloudOrdersCount(0);
       return;
     }
 
     const path = 'orders';
-    const isBootstrapped = isAuthorizedAdminEmail(firebaseUser.email);
     const ordersQuery = isBootstrapped
       ? query(collection(db, path), limit(500))
       : query(collection(db, path), where('customerUid', '==', firebaseUser.uid), limit(200));

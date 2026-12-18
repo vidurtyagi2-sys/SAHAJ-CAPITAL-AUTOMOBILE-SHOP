@@ -34,9 +34,8 @@ service cloud.firestore {
       return id is string && id.size() >= 12 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Verified sole Super Admin email (zero DB reads - safe for list & single-doc rules)
     function isBootstrappedAdmin() {
-      return isVerifiedSignedIn()
+      return isSignedIn()
         && request.auth.token.email is string
         && request.auth.token.email.lower() in [
           'vidurtyagi2@gmail.com'
