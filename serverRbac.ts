@@ -401,6 +401,7 @@ export function registerRbacRoutes(
   // EXECUTIVE / STAFF AUTHENTICATION ROUTES
   // ============================================================================
   app.post('/api/staff/login', (req: Request, res: Response) => {
+    dbCache = loadDatabase();
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -868,6 +869,7 @@ export function registerRbacRoutes(
 
   // List Staff Accounts (never returns passwordHash/passwordSalt)
   app.get('/api/rbac/staff', async (req: Request, res: Response) => {
+    dbCache = loadDatabase();
     if (!(await requireSuperAdmin(req, res))) return;
     res.json({
       staff: dbCache.staffAccounts.map(sanitizeStaffPublic),
@@ -876,6 +878,7 @@ export function registerRbacRoutes(
 
   // Create Executive Account
   app.post('/api/rbac/staff', async (req: Request, res: Response) => {
+    dbCache = loadDatabase();
     if (!(await requireSuperAdmin(req, res))) return;
 
     const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
