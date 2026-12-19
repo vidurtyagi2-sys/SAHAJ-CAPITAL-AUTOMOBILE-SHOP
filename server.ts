@@ -12,8 +12,9 @@ import {
   SUPER_ADMIN_EMAIL,
   getActiveStaffSessionFromHeader,
   registerRbacRoutes,
-} from './serverRbac';
-import { registerSeoSitemapRoutes } from './serverSitemap';
+  upsertOrderIntoRbacSnapshot,
+} from './serverRbac.ts';
+import { registerSeoSitemapRoutes } from './serverSitemap.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -288,6 +289,7 @@ interface ServerRecoveredOrderInput {
   discount: number;
   shippingFee: number;
   total: number;
+  orderDateIso?: string;
   sourceNote: string;
 }
 
@@ -308,21 +310,24 @@ async function persistConfirmedOrderToFirestoreRest(
   const paymentMethod = input.isPartialCod ? 'Partial COD' : 'Online (Razorpay)';
   const paymentMode = input.isPartialCod ? 'Partial COD' : 'Full Prepaid';
   const paymentStatus = input.isPartialCod ? 'Partial Paid' : 'Paid';
-  const transactionRef = input.isPartialCod ? `RZP-ADV: ${input.paymentId}` : `RZP: ${input.paymentId}`;
-  const nowIso = new Date().toISOString();
+  const transactionRef = (input.isPartialCod ? `RZP-ADV: ${input.paymentId}` : `RZP: ${input.paymentId}`).slice(0, 120);
+  const orderDateIso = input.orderDateIso || new Date().toISOString();
   const statusHistory = [
     {
       status: 'confirmed',
       title: input.isPartialCod
         ? `Partial COD Confirmed (Rs.150 Token Paid)`
         : 'Payment Confirmed',
-      timestamp: nowIso,
+      timestamp: orderDateIso,
       description: `${input.sourceNote} · Payment ID: ${input.paymentId}`,
       done: true,
     },
   ];
 
-  const runCommit = async (writes: unknown[]): Promise<{ ok: boolean; status: number }> => {
+  const runCommit = async (
+    writes: unknown[],
+    stepLabel: string
+  ): Promise<{ ok: boolean; status: number }> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 9000);
     try {
@@ -333,8 +338,13 @@ async function persistConfirmedOrderToFirestoreRest(
         redirect: 'error',
         signal: controller.signal,
       });
+      if (!resp.ok && resp.status !== 404 && resp.status !== 409) {
+        const errBody = await resp.text().catch(() => '');
+        console.error(`[FirestoreREST] ${stepLabel} failed (${resp.status}) for ${safeOrderId}:`, errBody.slice(0, 500));
+      }
       return { ok: resp.ok, status: resp.status };
-    } catch {
+    } catch (err) {
+      console.error(`[FirestoreREST] ${stepLabel} network error for ${safeOrderId}:`, err);
       return { ok: false, status: 0 };
     } finally {
       clearTimeout(timer);
@@ -342,7 +352,7 @@ async function persistConfirmedOrderToFirestoreRest(
   };
 
   const { gstAmount } = computeServerInclusiveGst(input.subtotal, input.discount, 18);
-  const invoiceNumber = `INV-${safeOrderId}`;
+  const invoiceNumber = `INV-${safeOrderId}`.slice(0, 64);
 
   // Step 1: Attempt Tier-3 state-locked update on existing Pending Payment guest draft
   const updateFields = toFirestoreFieldsMap({
@@ -359,34 +369,37 @@ async function persistConfirmedOrderToFirestoreRest(
     statusHistory,
   });
 
-  const updateRes = await runCommit([
-    {
-      update: {
-        name: `${docBasePath}/${safeOrderId}`,
-        fields: updateFields,
-      },
-      updateMask: {
-        fieldPaths: [
-          'status',
-          'orderStatus',
-          'paymentStatus',
-          'razorpay_payment_id',
-          'razorpayPaymentId',
-          'transactionRef',
-          'invoiceNumber',
-          'gstMode',
-          'gstPercent',
-          'gstAmount',
-          'statusHistory',
+  const updateRes = await runCommit(
+    [
+      {
+        update: {
+          name: `${docBasePath}/${safeOrderId}`,
+          fields: updateFields,
+        },
+        updateMask: {
+          fieldPaths: [
+            'status',
+            'orderStatus',
+            'paymentStatus',
+            'razorpay_payment_id',
+            'razorpayPaymentId',
+            'transactionRef',
+            'invoiceNumber',
+            'gstMode',
+            'gstPercent',
+            'gstAmount',
+            'statusHistory',
+          ],
+        },
+        updateTransforms: [
+          { fieldPath: 'paidAt', setToServerValue: 'REQUEST_TIME' },
+          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
         ],
+        currentDocument: { exists: true },
       },
-      updateTransforms: [
-        { fieldPath: 'paidAt', setToServerValue: 'REQUEST_TIME' },
-        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-      ],
-      currentDocument: { exists: true },
-    },
-  ]);
+    ],
+    'Step1-UpdateDraft'
+  );
 
   if (updateRes.ok) {
     return { synced: true, docId: safeOrderId, mode: 'updated' };
@@ -402,14 +415,16 @@ async function persistConfirmedOrderToFirestoreRest(
     const codBalanceDue = input.isPartialCod ? Math.max(0, safeTotal - 150) : 0;
     const refundDueIfAny = input.isPartialCod ? Math.max(0, 150 - safeTotal) : 0;
 
+    const rawPhone = (input.customer.phone || '').trim().slice(0, 30);
+    const rawPin = (input.customer.pincode || '').trim().slice(0, 12);
     const customerMap: Record<string, unknown> = {
-      fullName: (input.customer.fullName || 'Razorpay Customer').trim().slice(0, 120),
-      phone: (input.customer.phone || '+91 9548984717').trim().slice(0, 30),
+      fullName: (input.customer.fullName || 'Razorpay Customer').trim().slice(0, 120) || 'Razorpay Customer',
+      phone: rawPhone.length >= 6 ? rawPhone : '+91 9548984717',
       email: (input.customer.email || '').trim().slice(0, 120),
-      street: (input.customer.street || 'Confirmed via Razorpay (Contact Customer)').trim().slice(0, 300),
-      city: (input.customer.city || 'India').trim().slice(0, 100),
-      state: (input.customer.state || 'India').trim().slice(0, 100),
-      pincode: (input.customer.pincode || '201016').trim().slice(0, 12),
+      street: (input.customer.street || 'Confirmed via Razorpay (Contact Customer)').trim().slice(0, 300) || 'Confirmed via Razorpay (Contact Customer)',
+      city: (input.customer.city || 'India').trim().slice(0, 100) || 'India',
+      state: (input.customer.state || 'India').trim().slice(0, 100) || 'India',
+      pincode: rawPin.length >= 4 ? rawPin : '201016',
     };
     if (input.customer.bikeModel && input.customer.bikeModel.trim()) {
       customerMap.bikeModel = input.customer.bikeModel.trim().slice(0, 120);
@@ -432,9 +447,9 @@ async function persistConfirmedOrderToFirestoreRest(
     const createGst = computeServerInclusiveGst(safeSubtotal, safeDiscount, 18);
     const fullFields = toFirestoreFieldsMap({
       id: docId,
-      invoiceNumber: `INV-${docId}`,
+      invoiceNumber: `INV-${docId}`.slice(0, 64),
       customerUid: 'guest-webhook',
-      date: nowIso,
+      date: orderDateIso.slice(0, 64),
       customer: customerMap,
       items: safeItems,
       subtotal: safeSubtotal,
@@ -453,8 +468,8 @@ async function persistConfirmedOrderToFirestoreRest(
       orderStatus: 'confirmed',
       status: 'Confirmed',
       transactionRef,
-      razorpayPaymentId: input.paymentId,
-      razorpay_payment_id: input.paymentId,
+      razorpayPaymentId: input.paymentId.slice(0, 100),
+      razorpay_payment_id: input.paymentId.slice(0, 100),
       gstBillingAddress:
         '82, Gali No. 3, Khasra No. 529, Ram Shyam Enclave, Chipiyana Buzurg, Ghaziabad, Uttar Pradesh 201009',
       pickupAddress:
@@ -481,9 +496,10 @@ async function persistConfirmedOrderToFirestoreRest(
 
   // Step 2: If draft doc did not exist (404), create the confirmed order directly
   if (updateRes.status === 404) {
-    const createRes = await runCommit([
-      buildCreateWrite(safeOrderId, `${input.sourceNote} | Razorpay Order: ${input.razorpayOrderId}`),
-    ]);
+    const createRes = await runCommit(
+      [buildCreateWrite(safeOrderId, `${input.sourceNote} | Razorpay Order: ${input.razorpayOrderId}`)],
+      'Step2-CreateOrder'
+    );
     if (createRes.ok || createRes.status === 409) {
       return { synced: true, docId: safeOrderId, mode: 'created' };
     }
@@ -492,12 +508,15 @@ async function persistConfirmedOrderToFirestoreRest(
   // Step 3: If original doc could not be patched without user auth (e.g. Google-signed-in draft),
   // create an idempotent confirmed webhook backup doc so admin never loses a paid order
   const fallbackDocId = `${safeOrderId.slice(0, 110)}-RZP`;
-  const fallbackRes = await runCommit([
-    buildCreateWrite(
-      fallbackDocId,
-      `Auto-confirmed via ${input.sourceNote} for ${safeOrderId} | Razorpay Order: ${input.razorpayOrderId}`
-    ),
-  ]);
+  const fallbackRes = await runCommit(
+    [
+      buildCreateWrite(
+        fallbackDocId,
+        `Auto-confirmed via ${input.sourceNote} for ${safeOrderId} | Razorpay Order: ${input.razorpayOrderId}`
+      ),
+    ],
+    'Step3-FallbackCreate'
+  );
   if (fallbackRes.ok || fallbackRes.status === 409) {
     return { synced: true, docId: fallbackDocId, mode: 'fallback_created' };
   }
@@ -514,6 +533,7 @@ interface RazorpayPaymentEntity {
   method?: string;
   email?: string;
   contact?: string;
+  created_at?: number;
   notes?: Record<string, unknown>;
 }
 
@@ -1269,8 +1289,20 @@ async function finalizeServerConfirmedOrder(params: {
   orderReceipt?: string;
   pendingFallback?: Partial<PendingServerOrderRecord>;
   sourceNote: string;
+  skipNotifications?: boolean;
+  orderDateIso?: string;
 }): Promise<ConfirmedServerOrderRecord> {
-  const { razorpayOrderId, paymentId, capturedPayment, orderNotes = {}, orderReceipt = '', pendingFallback, sourceNote } = params;
+  const {
+    razorpayOrderId,
+    paymentId,
+    capturedPayment,
+    orderNotes = {},
+    orderReceipt = '',
+    pendingFallback,
+    sourceNote,
+    skipNotifications = false,
+    orderDateIso,
+  } = params;
 
   const storedPending = getPendingServerOrder(razorpayOrderId);
   const storeOrderId = (
@@ -1284,9 +1316,10 @@ async function finalizeServerConfirmedOrder(params: {
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 64) || `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`;
 
-  // Return cached record if this exact order + payment was already finalized
+  // Return cached record if this exact order + payment was already finalized AND synced to Firestore
   const alreadyCached = confirmedServerOrders.get(storeOrderId);
-  if (alreadyCached && alreadyCached.order.razorpayPaymentId === paymentId) {
+  if (alreadyCached && alreadyCached.order.razorpayPaymentId === paymentId && alreadyCached.firestoreSynced) {
+    upsertOrderIntoRbacSnapshot(alreadyCached.order as unknown as Record<string, unknown>);
     return alreadyCached;
   }
 
@@ -1401,7 +1434,11 @@ async function finalizeServerConfirmedOrder(params: {
             },
           ];
 
-  const nowIso = new Date().toISOString();
+  const resolvedDateIso =
+    orderDateIso ||
+    (capturedPayment?.created_at && Number.isFinite(capturedPayment.created_at)
+      ? new Date(capturedPayment.created_at * 1000).toISOString()
+      : new Date().toISOString());
   const advancePaid = isPartialCod ? 150 : total;
   const codBalanceDue = isPartialCod ? Math.max(0, total - 150) : 0;
   const refundDueIfAny = isPartialCod ? Math.max(0, 150 - total) : 0;
@@ -1410,8 +1447,8 @@ async function finalizeServerConfirmedOrder(params: {
   const serverGst = computeServerInclusiveGst(subtotal, discount, 18);
   const order: ServerOrderRecord = {
     id: storeOrderId,
-    invoiceNumber: `INV-${storeOrderId}`,
-    date: nowIso,
+    invoiceNumber: `INV-${storeOrderId}`.slice(0, 64),
+    date: resolvedDateIso,
     customer,
     items: resolvedItems,
     subtotal,
@@ -1432,7 +1469,7 @@ async function finalizeServerConfirmedOrder(params: {
     transactionRef,
     razorpayPaymentId: paymentId,
     razorpay_payment_id: paymentId,
-    paidAt: nowIso,
+    paidAt: resolvedDateIso,
     gstBillingAddress: DEFAULT_GST_BILLING_ADDRESS,
     pickupAddress: `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
     rtoAddress: `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
@@ -1441,12 +1478,15 @@ async function finalizeServerConfirmedOrder(params: {
       {
         status: 'confirmed',
         title: isPartialCod ? 'Partial COD Confirmed (Rs.150 Token Paid)' : 'Payment Confirmed',
-        timestamp: nowIso,
+        timestamp: resolvedDateIso,
         description: `${sourceNote} · Payment ID: ${paymentId}`,
         done: true,
       },
     ],
   };
+
+  // Ensure Executive RBAC snapshot reflects this confirmed order immediately
+  upsertOrderIntoRbacSnapshot(order as unknown as Record<string, unknown>);
 
   // Persist confirmed order to Firestore + dispatch SMS & Email notifications in parallel
   const webhookUrl = getValidatedWebhookUrlGlobal();
@@ -1469,12 +1509,13 @@ async function finalizeServerConfirmedOrder(params: {
       discount,
       shippingFee,
       total,
+      orderDateIso: resolvedDateIso,
       sourceNote,
     }).catch((err) => {
       console.error('[FinalizeOrder] Firestore persist error:', err);
       return { synced: false, docId: storeOrderId, mode: 'skipped' as const };
     }),
-    webhookUrl && customerPhoneE164
+    !skipNotifications && webhookUrl && customerPhoneE164
       ? dispatchServerOrderSms({
           webhookUrl,
           orderNumber: storeOrderId,
@@ -1488,7 +1529,9 @@ async function finalizeServerConfirmedOrder(params: {
           refundDueIfAny: String(Math.round(refundDueIfAny)),
         })
       : Promise.resolve({ ok: false }),
-    dispatchServerOrderEmails(order),
+    !skipNotifications
+      ? dispatchServerOrderEmails(order)
+      : Promise.resolve({ sent: false, customerSent: false, ownerSent: false }),
   ]);
 
   pendingRazorpayOrders.delete(razorpayOrderId);
@@ -1906,9 +1949,7 @@ ${deliveryMetaHtml}
 
     const paymentId = typeof req.query?.payment_id === 'string' ? req.query.payment_id.trim() : '';
     const authHeader = req.headers.authorization || '';
-    const adminToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const adminSession = adminToken ? adminSessions.get(adminToken) : undefined;
-    const isAdminRequest = Boolean(adminSession && adminSession.expiresAt >= Date.now());
+    const isAdminRequest = await isAuthorizedAdminToken(authHeader);
 
     if (!isAdminRequest && !/^[a-zA-Z0-9_]{6,64}$/.test(paymentId)) {
       res.status(401).json({ found: false, error: 'Valid payment_id proof is required to view order receipt.' });
@@ -1960,6 +2001,7 @@ ${deliveryMetaHtml}
             orderNotes: notes,
             orderReceipt: lookup.orderReceipt || '',
             sourceNote: 'Razorpay Receipt Verification Lookup',
+            skipNotifications: true,
           });
           res.json({
             found: true,
@@ -2212,7 +2254,7 @@ ${deliveryMetaHtml}
     }
   });
 
-  app.post('/api/razorpay/verify-payment', (req: Request, res: Response) => {
+  app.post('/api/razorpay/verify-payment', async (req: Request, res: Response) => {
     const keySecret = cleanSecret(process.env.RAZORPAY_KEY_SECRET);
     if (!keySecret) {
       res.status(503).json({
@@ -2255,7 +2297,36 @@ ${deliveryMetaHtml}
       return;
     }
 
-    res.json({ verified: true });
+    // Server-side durability guarantee: persist verified order to Firestore + Executive RBAC snapshot
+    // even if customer closes mobile/desktop browser immediately after Razorpay succeeds.
+    // skipNotifications=true prevents duplicate Email/SMS while browser checkout schedules notifications.
+    const finalizePromise = (async () => {
+      const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId);
+      return await finalizeServerConfirmedOrder({
+        razorpayOrderId,
+        paymentId: razorpayPaymentId,
+        capturedPayment: lookup.capturedPayment,
+        orderNotes: lookup.orderNotes || {},
+        orderReceipt: lookup.orderReceipt || '',
+        sourceNote: 'Razorpay Payment Verification API',
+        skipNotifications: true,
+      });
+    })().catch((err) => {
+      console.error('[VerifyPayment] Server-side order persistence warning:', err);
+      return null;
+    });
+
+    const finalized = await Promise.race([
+      finalizePromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2200)),
+    ]);
+
+    res.json({
+      verified: true,
+      ...(finalized
+        ? { orderId: finalized.order.id, firestoreSynced: finalized.firestoreSynced }
+        : {}),
+    });
   });
 
   app.post('/api/razorpay/recover-order', async (req: Request, res: Response) => {
@@ -2373,6 +2444,123 @@ ${deliveryMetaHtml}
         emailSent: finalized.emailSent,
       },
     });
+  });
+
+  // --------------------------------------------------------------------------
+  // Admin Razorpay Recent Paid Orders Sync / Recovery (Super Admin Only)
+  // Fetches recent captured/authorized Razorpay payments and recovers any missed
+  // orders directly into Firestore & RBAC Executive Snapshot (zero duplicate SMS/Email).
+  // --------------------------------------------------------------------------
+  app.post('/api/admin/razorpay/sync-recent-orders', async (req: Request, res: Response) => {
+    if (!(await isAuthorizedAdminToken(req.headers.authorization))) {
+      res.status(403).json({ success: false, error: 'Super Admin authentication required.' });
+      return;
+    }
+
+    const keyId = cleanSecret(process.env.RAZORPAY_KEY_ID);
+    const keySecret = cleanSecret(process.env.RAZORPAY_KEY_SECRET);
+    if (!keyId || !keySecret) {
+      res.status(503).json({
+        success: false,
+        configured: false,
+        error: 'Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the server.',
+      });
+      return;
+    }
+
+    const countParam = Math.max(5, Math.min(50, Math.floor(Number(req.body?.count) || 35)));
+    const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const { status, paymentsData } = await (async (): Promise<{
+        status: number;
+        paymentsData: { items?: RazorpayPaymentEntity[]; error?: { description?: string } } | null;
+      }> => {
+        try {
+          const rzpRes = await fetch(`${RAZORPAY_API_BASE}/payments?count=${countParam}`, {
+            method: 'GET',
+            headers: { Accept: 'application/json', Authorization: authHeader },
+            redirect: 'error',
+            signal: controller.signal,
+          });
+          const parsed = (await rzpRes.json().catch(() => null)) as {
+            items?: RazorpayPaymentEntity[];
+            error?: { description?: string };
+          } | null;
+          return { status: rzpRes.status, paymentsData: parsed };
+        } finally {
+          clearTimeout(timer);
+        }
+      })();
+
+      if (!paymentsData || status >= 400) {
+        res.status(502).json({
+          success: false,
+          error: paymentsData?.error?.description || `Razorpay payments API returned HTTP ${status}.`,
+        });
+        return;
+      }
+
+      const rawPayments = Array.isArray(paymentsData.items) ? paymentsData.items : [];
+      const paidOrdersSeen = new Set<string>();
+      const candidatePayments: RazorpayPaymentEntity[] = [];
+
+      for (const p of rawPayments) {
+        const rzpOrderId = typeof p?.order_id === 'string' ? p.order_id.trim() : '';
+        const isPaid = p?.status === 'captured' || p?.status === 'authorized';
+        if (isPaid && /^order_[a-zA-Z0-9]{6,40}$/.test(rzpOrderId) && !paidOrdersSeen.has(rzpOrderId)) {
+          paidOrdersSeen.add(rzpOrderId);
+          candidatePayments.push(p);
+        }
+      }
+
+      const syncedOrders: ServerOrderRecord[] = [];
+      let firestoreSyncedCount = 0;
+
+      for (const payment of candidatePayments) {
+        const rzpOrderId = String(payment.order_id || '').trim();
+        try {
+          const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(rzpOrderId);
+          const resolvedPayment = lookup.capturedPayment || payment;
+          const resolvedPid = String(resolvedPayment.id || payment.id || '').trim();
+          if (!resolvedPid) continue;
+
+          const finalized = await finalizeServerConfirmedOrder({
+            razorpayOrderId: rzpOrderId,
+            paymentId: resolvedPid,
+            capturedPayment: resolvedPayment,
+            orderNotes: lookup.orderNotes || {},
+            orderReceipt: lookup.orderReceipt || '',
+            sourceNote: 'Razorpay Admin Sync',
+            skipNotifications: true,
+            orderDateIso:
+              resolvedPayment.created_at && Number.isFinite(resolvedPayment.created_at)
+                ? new Date(resolvedPayment.created_at * 1000).toISOString()
+                : undefined,
+          });
+          syncedOrders.push(finalized.order);
+          if (finalized.firestoreSynced) firestoreSyncedCount += 1;
+        } catch (err) {
+          console.error(`[AdminRazorpaySync] Failed syncing ${rzpOrderId}:`, err);
+        }
+      }
+
+      res.json({
+        success: true,
+        totalScanned: rawPayments.length,
+        matchedOrders: candidatePayments.length,
+        firestoreSyncedCount,
+        orders: syncedOrders,
+      });
+    } catch (err) {
+      console.error('[AdminRazorpaySync] Error querying Razorpay payments:', err);
+      res.status(502).json({
+        success: false,
+        error: 'Unable to reach Razorpay API right now.',
+      });
+    }
   });
 
   // --------------------------------------------------------------------------

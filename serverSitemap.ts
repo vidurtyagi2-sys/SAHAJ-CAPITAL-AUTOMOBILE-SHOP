@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { getRbacSitemapData } from './serverRbac';
+import { getRbacSitemapData } from './serverRbac.ts';
 
 interface FirebaseSitemapConfig {
   projectId: string;

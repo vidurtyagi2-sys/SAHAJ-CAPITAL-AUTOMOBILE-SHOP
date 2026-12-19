@@ -191,6 +191,22 @@ function saveDatabase(db: RbacDatabase): void {
 
 let dbCache: RbacDatabase = loadDatabase();
 
+export function upsertOrderIntoRbacSnapshot(orderObj: Record<string, unknown>): void {
+  const orderId = typeof orderObj?.id === 'string' ? orderObj.id.trim() : '';
+  if (!orderId) return;
+  const existingOrders = Array.isArray(dbCache.workspaceSnapshot.orders)
+    ? dbCache.workspaceSnapshot.orders
+    : [];
+  const filtered = existingOrders.filter((o) => String(o?.id || '') !== orderId);
+  dbCache.workspaceSnapshot.orders = [orderObj, ...filtered].slice(0, 600);
+  dbCache.workspaceSnapshot.updatedAt = new Date().toISOString();
+  try {
+    saveDatabase(dbCache);
+  } catch (err) {
+    console.warn('[RBAC] Failed saving snapshot order:', err);
+  }
+}
+
 function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
   const actualSalt = salt || crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, actualSalt, 64).toString('hex');

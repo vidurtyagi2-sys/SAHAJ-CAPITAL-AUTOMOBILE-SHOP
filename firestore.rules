@@ -35,7 +35,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isSignedIn()
+      return isVerifiedSignedIn()
         && request.auth.token.email is string
         && request.auth.token.email.lower() in [
           'vidurtyagi2@gmail.com'
@@ -117,6 +117,7 @@ service cloud.firestore {
           'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
           'transactionRef', 'razorpayPaymentId', 'razorpay_payment_id', 'paidAt',
           'gstBillingAddress', 'pickupAddress', 'rtoAddress',
+          'invoiceNumber', 'customerGstin', 'gstMode', 'gstPercent', 'gstAmount', 'isWalkInBill',
           'notes', 'statusHistory', 'createdBy', 'createdByEmail',
           'createdAt', 'updatedAt'
         ])
@@ -150,6 +151,12 @@ service cloud.firestore {
         && (!('gstBillingAddress' in data) || (data.gstBillingAddress is string && data.gstBillingAddress.size() <= 400))
         && (!('pickupAddress' in data) || (data.pickupAddress is string && data.pickupAddress.size() <= 400))
         && (!('rtoAddress' in data) || (data.rtoAddress is string && data.rtoAddress.size() <= 400))
+        && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64))
+        && (!('customerGstin' in data) || (data.customerGstin is string && data.customerGstin.size() <= 32))
+        && (!('gstMode' in data) || data.gstMode in ['none', 'inclusive', 'exclusive'])
+        && (!('gstPercent' in data) || (data.gstPercent is number && data.gstPercent >= 0 && data.gstPercent <= 50))
+        && (!('gstAmount' in data) || (data.gstAmount is number && data.gstAmount >= 0 && data.gstAmount <= 10000000))
+        && (!('isWalkInBill' in data) || data.isWalkInBill is bool)
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 20))
         && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150))
@@ -503,6 +510,7 @@ service cloud.firestore {
               'trackingNumber', 'courierName', 'fshipOrderId', 'pickupRegistered',
               'transactionRef', 'razorpayPaymentId', 'razorpay_payment_id', 'paidAt',
               'gstBillingAddress', 'pickupAddress', 'rtoAddress',
+              'invoiceNumber', 'customerGstin', 'gstMode', 'gstPercent', 'gstAmount', 'isWalkInBill',
               'notes', 'statusHistory',
               'updatedAt'
             ])
@@ -538,7 +546,9 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'orderStatus', 'paymentStatus',
               'razorpay_payment_id', 'razorpayPaymentId',
-              'transactionRef', 'paidAt', 'statusHistory', 'updatedAt'
+              'transactionRef', 'paidAt',
+              'invoiceNumber', 'gstMode', 'gstPercent', 'gstAmount',
+              'statusHistory', 'updatedAt'
             ])
           )
         );

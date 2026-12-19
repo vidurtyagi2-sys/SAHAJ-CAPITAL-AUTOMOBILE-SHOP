@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { SparePart, Order, WalkInSale } from '../types';
 import { ShippingLabelModal } from './ShippingLabelModal';
@@ -96,6 +96,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     staffSession,
     pendingApprovalsCount,
     logoutStaffExecutive,
+    syncRazorpayOrders,
   } = useStore();
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>('orders');
@@ -144,6 +145,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     initialTracking: string;
   } | null>(null);
   const [excelToast, setExcelToast] = useState<AdminToastData | null>(null);
+  const [syncingRazorpayOrders, setSyncingRazorpayOrders] = useState(false);
+  const hasAutoSyncedRazorpayRef = useRef(false);
 
   // Static-host safe local estimator status (no direct browser Fship/Delhivery API calls)
   const delhiveryStatus: DelhiveryStatus = {
@@ -158,6 +161,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     setExcelToast({ message, subText, partName });
     setTimeout(() => setExcelToast(null), durationMs);
   };
+
+  const handleSyncRazorpayOrders = async (silent = false) => {
+    if (isExecutive || !isSuperAdmin || syncingRazorpayOrders) return;
+    setSyncingRazorpayOrders(true);
+    try {
+      const res = await syncRazorpayOrders(35);
+      if (res.success) {
+        if (!silent || res.syncedCount > 0) {
+          showToast(
+            res.syncedCount > 0
+              ? `Synced ${res.syncedCount} Razorpay order(s) to Admin Panel!`
+              : `All ${res.matchedOrders} recent Razorpay orders are already up to date.`,
+            res.syncedCount > 0
+              ? 'Firestore database & Executive workspace updated (no duplicate SMS/email sent).'
+              : 'No missing paid orders found in Razorpay.',
+            undefined,
+            5500
+          );
+        }
+      } else if (!silent) {
+        showToast(
+          'Razorpay Sync Notice',
+          res.error || 'Could not sync Razorpay orders right now.',
+          undefined,
+          5500
+        );
+      }
+    } finally {
+      setSyncingRazorpayOrders(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isSuperAdmin || isExecutive || !firebaseState.user || hasAutoSyncedRazorpayRef.current) {
+      return;
+    }
+    hasAutoSyncedRazorpayRef.current = true;
+    void handleSyncRazorpayOrders(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuperAdmin, isExecutive, firebaseState.user]);
 
   // Derived metrics & filtered views
   const totalRevenue = orders.reduce((sum, o) => {
@@ -472,6 +515,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             isExecutive={isExecutive}
             isSuperAdmin={isSuperAdmin}
             onRequestChangeOrDelete={setChangeRequestTarget}
+            onSyncRazorpayOrders={() => {
+              void handleSyncRazorpayOrders(false);
+            }}
+            syncingRazorpayOrders={syncingRazorpayOrders}
           />
         )}
 

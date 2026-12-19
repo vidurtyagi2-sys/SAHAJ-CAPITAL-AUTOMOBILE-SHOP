@@ -20,6 +20,7 @@ import {
   MapPin,
   Check,
   Copy,
+  RefreshCw,
 } from 'lucide-react';
 
 interface OrderQuickDraft {
@@ -59,6 +60,8 @@ interface AdminOrdersTabProps {
   isExecutive?: boolean;
   isSuperAdmin?: boolean;
   onRequestChangeOrDelete?: (target: ChangeRequestTarget) => void;
+  onSyncRazorpayOrders?: () => void;
+  syncingRazorpayOrders?: boolean;
 }
 
 const COURIER_PRESETS = [
@@ -99,6 +102,8 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   isExecutive = false,
   isSuperAdmin = false,
   onRequestChangeOrDelete,
+  onSyncRazorpayOrders,
+  syncingRazorpayOrders = false,
 }) => {
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderQuickDraft>>({});
   const [orderSaveStates, setOrderSaveStates] = useState<Record<string, SaveVisualState>>({});
@@ -194,6 +199,18 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {!isExecutive && isSuperAdmin && onSyncRazorpayOrders && (
+            <button
+              type="button"
+              onClick={onSyncRazorpayOrders}
+              disabled={syncingRazorpayOrders}
+              className="px-3.5 py-2 bg-sky-600/20 hover:bg-sky-600/30 disabled:opacity-60 text-sky-300 font-bold text-xs rounded-xl border border-sky-500/30 flex items-center gap-1.5 transition"
+              title="Razorpay से छूटे हुए या हाल के Paid ऑर्डर्स को तुरंत Admin Panel में सिंक करें"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncingRazorpayOrders ? 'animate-spin' : ''}`} />
+              <span>{syncingRazorpayOrders ? 'Syncing Razorpay...' : 'Sync Razorpay Orders'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenCodReport}

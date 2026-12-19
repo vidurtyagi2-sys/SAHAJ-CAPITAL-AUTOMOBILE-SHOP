@@ -8,13 +8,19 @@ function resolveApiBase(): string {
 
   if (typeof window !== 'undefined' && window.location) {
     const host = (window.location.hostname || '').toLowerCase();
-    // Only static-only GitHub Pages uses Render backend fallback
-    if (host.endsWith('.github.io') || host === 'github.io') {
+    // Static-only GitHub Pages and custom domain use the Render backend fallback
+    if (
+      host === 'sahajcapitalautomobile.com' ||
+      host === 'www.sahajcapitalautomobile.com' ||
+      host.endsWith('.sahajcapitalautomobile.com') ||
+      host.endsWith('.github.io') ||
+      host === 'github.io'
+    ) {
       return DEFAULT_BACKEND_URL;
     }
   }
 
-  // Same-origin for localhost, run.app, onrender.com, and custom domains hosting the full stack
+  // Same-origin for localhost, run.app, and onrender.com full-stack deployments
   return '';
 }
 

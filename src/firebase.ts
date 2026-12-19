@@ -118,7 +118,7 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-testConnection();
+// Connectivity check is invoked cleanly by StoreContext on mount.
 
 // ============================================================================
 // Defensive Payload Sanitizers (strictly synchronized with firebase-blueprint.json)

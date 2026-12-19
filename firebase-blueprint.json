@@ -227,6 +227,27 @@
           "type": "string",
           "maxLength": 400
         },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "customerGstin": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "gstMode": {
+          "type": "string",
+          "enum": ["none", "inclusive", "exclusive"]
+        },
+        "gstPercent": {
+          "type": "number"
+        },
+        "gstAmount": {
+          "type": "number"
+        },
+        "isWalkInBill": {
+          "type": "boolean"
+        },
         "notes": {
           "type": "string",
           "maxLength": 500

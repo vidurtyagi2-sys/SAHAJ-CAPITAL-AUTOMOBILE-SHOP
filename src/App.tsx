@@ -167,7 +167,6 @@ function StorefrontApp() {
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive || Boolean(recoveredOrder);
-  const isMobileAnimationsPaused = isCheckoutMediaPaused || isMobileViewport;
   // Completely unmount heavy catalog, hero, marquees, blog & footer whenever CheckoutModal,
   // Razorpay popup, CheckoutSuccessView, or ?payment_success=1 is active so Chrome holds zero catalog DOM in RAM.
   const isCheckoutIsolated =
@@ -1103,16 +1102,16 @@ function StorefrontApp() {
           )
         ) : activePage === 'home' ? (
           <>
-            <HomeBannerSlider paused={isMobileAnimationsPaused} />
-            <BikeBrandMarquee paused={isMobileAnimationsPaused} />
-            <HeroSection paused={isMobileAnimationsPaused} />
+            <HomeBannerSlider paused={isCheckoutMediaPaused} />
+            <BikeBrandMarquee paused={isCheckoutMediaPaused} />
+            <HeroSection paused={isCheckoutMediaPaused} />
             <CatalogSection
               onSelectProduct={(p) => {
                 setSelectedProduct(p);
                 pushCleanPath(buildProductPath(p));
               }}
             />
-            <OemBrandsMarquee paused={isMobileAnimationsPaused} />
+            <OemBrandsMarquee paused={isCheckoutMediaPaused} />
           </>
         ) : (
           <div className="min-h-[70vh] flex flex-col">
@@ -1180,7 +1179,7 @@ function StorefrontApp() {
             pushCleanPath(policyTabToPath(tab));
           }}
           onNavigatePage={handleNavigatePage}
-          paused={isMobileAnimationsPaused}
+          paused={isCheckoutMediaPaused}
         />
       )}
 

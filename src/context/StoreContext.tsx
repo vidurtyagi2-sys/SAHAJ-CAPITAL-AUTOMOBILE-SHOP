@@ -394,6 +394,12 @@ interface StoreContextType {
     proposedChanges?: string;
   }) => Promise<{ success: boolean; request?: ApprovalRequest; error?: string }>;
   syncSnapshotWithRbacServer: (acknowledgedIds?: string[]) => Promise<void>;
+  syncRazorpayOrders: (count?: number) => Promise<{
+    success: boolean;
+    syncedCount: number;
+    matchedOrders: number;
+    error?: string;
+  }>;
 }
 
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
@@ -802,7 +808,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         productsQuery,
         (snapshot) => handleSnapshot(snapshot),
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, path);
+          console.warn(`[Firestore] Listener notice on ${path}:`, error);
         }
       );
     } else {
@@ -823,7 +829,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const snapshot = await getDocs(productsQuery);
           handleSnapshot(snapshot);
         } catch (error) {
-          handleFirestoreError(error, OperationType.LIST, path);
+          console.warn(`[Firestore] Products fetch notice on ${path}:`, error);
         }
       })();
     }
@@ -832,7 +838,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cancelled = true;
       if (unsub) unsub();
     };
-  }, [isFirebaseAdmin, adminMode]);
+  }, [isFirebaseAdmin, adminMode, isSuperAdmin, isExecutive]);
 
   // Keep IndexedDB product cache fresh after local/admin edits without ever touching localStorage
   useEffect(() => {
@@ -865,7 +871,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, path);
+        console.warn(`[Firestore] Settings listener notice on ${path}:`, error);
       }
     );
     return () => unsub();
@@ -940,7 +946,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        console.warn(`[Firestore] Orders listener notice on ${path}:`, error);
       }
     );
 
@@ -1042,7 +1048,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        console.warn(`[Firestore] Walk-in sales listener notice on ${path}:`, error);
       }
     );
     return () => unsub();
@@ -1103,7 +1109,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        console.warn(`[Firestore] Customers listener notice on ${path}:`, error);
       }
     );
     return () => unsub();
@@ -1751,6 +1757,147 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return result;
     } finally {
       setFirebaseSyncing(false);
+    }
+  };
+
+  const syncRazorpayOrders: StoreContextType['syncRazorpayOrders'] = async (count = 35) => {
+    if (!isSuperAdmin || !firebaseUser) {
+      return {
+        success: false,
+        syncedCount: 0,
+        matchedOrders: 0,
+        error: 'Super Admin authentication required.',
+      };
+    }
+
+    try {
+      // First flush any pending local orders cached in this browser to Firestore
+      const pendingOrders = readPendingLocalOrders();
+      for (const pendingOrd of Object.values(pendingOrders)) {
+        await persistOrderDoc(pendingOrd, {
+          firebaseUser,
+          isFirebaseAdmin: true,
+          orderMetaMap: orderMetaRef.current,
+          forceCreate: true,
+        });
+      }
+      refreshPendingCounter();
+
+      const idToken = await firebaseUser.getIdToken();
+      const resp = await fetch(apiUrl('/api/admin/razorpay/sync-recent-orders'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ count }),
+      });
+
+      const data = (await resp.json().catch(() => ({}))) as {
+        success?: boolean;
+        matchedOrders?: number;
+        firestoreSyncedCount?: number;
+        orders?: Order[];
+        error?: string;
+      };
+
+      if (!resp.ok || !data?.success) {
+        return {
+          success: false,
+          syncedCount: 0,
+          matchedOrders: 0,
+          error: data?.error || `Razorpay sync failed (HTTP ${resp.status}).`,
+        };
+      }
+
+      const recoveredList = Array.isArray(data.orders) ? data.orders : [];
+      let newlyAddedCount = 0;
+
+      if (recoveredList.length > 0) {
+        const currentOrders = [...ordersRef.current];
+        const nextMap = new Map<string, Order>(currentOrders.map((o) => [o.id, o]));
+
+        for (const rawSrvOrder of recoveredList) {
+          if (!rawSrvOrder?.id) continue;
+          const baseSrvId = rawSrvOrder.id.replace(/-RZP$/, '');
+          const srvPid = (rawSrvOrder.razorpayPaymentId || rawSrvOrder.razorpay_payment_id || '').trim();
+          const matchingExisting = currentOrders.find(
+            (o) =>
+              o.id === rawSrvOrder.id ||
+              o.id.replace(/-RZP$/, '') === baseSrvId ||
+              (srvPid && ((o.razorpayPaymentId || '').trim() === srvPid || (o.razorpay_payment_id || '').trim() === srvPid))
+          );
+
+          const isSummaryOnly =
+            Array.isArray(rawSrvOrder.items) &&
+            (rawSrvOrder.items[0]?.id === 'rzp-recovered' || rawSrvOrder.items[0]?.id === 'rzp-callback-item');
+
+          if (!matchingExisting) {
+            nextMap.set(rawSrvOrder.id, rawSrvOrder);
+            newlyAddedCount += 1;
+            if (!orderMetaRef.current.has(rawSrvOrder.id)) {
+              await persistOrderDoc(rawSrvOrder, {
+                firebaseUser,
+                isFirebaseAdmin: true,
+                orderMetaMap: orderMetaRef.current,
+                forceCreate: true,
+              });
+            }
+          } else if (
+            matchingExisting.orderStatus === 'pending' &&
+            matchingExisting.paymentStatus === 'pending'
+          ) {
+            const promoted: Order = {
+              ...matchingExisting,
+              status: 'Confirmed',
+              orderStatus: 'confirmed',
+              paymentStatus: rawSrvOrder.paymentStatus,
+              razorpayPaymentId: srvPid || matchingExisting.razorpayPaymentId,
+              razorpay_payment_id: srvPid || matchingExisting.razorpay_payment_id,
+              transactionRef: rawSrvOrder.transactionRef || matchingExisting.transactionRef,
+              paidAt: rawSrvOrder.paidAt || new Date().toISOString(),
+              items:
+                isSummaryOnly && matchingExisting.items.length > 0
+                  ? matchingExisting.items
+                  : rawSrvOrder.items,
+            };
+            nextMap.set(matchingExisting.id, promoted);
+            newlyAddedCount += 1;
+            await persistOrderDoc(promoted, {
+              firebaseUser,
+              isFirebaseAdmin: true,
+              orderMetaMap: orderMetaRef.current,
+            });
+          }
+        }
+
+        if (newlyAddedCount > 0) {
+          const merged = Array.from(nextMap.values()).sort(
+            (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+          );
+          setOrders(merged);
+          try {
+            safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(merged)));
+          } catch {
+            // ignore
+          }
+          markSyncedNow();
+        }
+      }
+
+      return {
+        success: true,
+        syncedCount: newlyAddedCount || data.firestoreSyncedCount || 0,
+        matchedOrders: Number(data.matchedOrders) || recoveredList.length,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        syncedCount: 0,
+        matchedOrders: 0,
+        error: err instanceof Error ? err.message : 'Unable to sync Razorpay orders right now.',
+      };
     }
   };
 
@@ -2604,6 +2751,58 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     clearPendingRazorpayCheckout();
     clearCart();
     deductStockForCart(effectiveCart);
+
+    // Upsert checkout buyer into customerAccounts directory
+    const custEmail = (customer.email || '').trim().toLowerCase();
+    const custPhone = (customer.phone || '').trim();
+    const custName = (customer.fullName || '').trim() || (custEmail ? custEmail.split('@')[0] : 'Checkout Buyer');
+    const customerAccountId = currentUser?.id || `CUST-${custEmail || custPhone || Date.now()}`;
+    setCustomerAccounts((prev) => {
+      const idx = prev.findIndex(
+        (a) =>
+          a.id === customerAccountId ||
+          (custEmail && a.email.toLowerCase() === custEmail) ||
+          (custPhone && a.phone === custPhone)
+      );
+      if (idx !== -1) {
+        const existing = prev[idx];
+        const updated: CustomerAccount = {
+          ...existing,
+          name: existing.name && existing.name !== 'Customer' ? existing.name : custName,
+          phone: custPhone || existing.phone,
+          email: custEmail || existing.email,
+          address: customer.street || existing.address,
+          city: customer.city || existing.city,
+          state: customer.state || existing.state,
+          pincode: customer.pincode || existing.pincode,
+        };
+        const next = [...prev];
+        next[idx] = updated;
+        try {
+          safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(next)));
+        } catch { /* ignore */ }
+        return next;
+      }
+      const next: CustomerAccount[] = [
+        {
+          id: customerAccountId,
+          password: '',
+          name: custName,
+          email: custEmail,
+          phone: custPhone,
+          address: customer.street,
+          city: customer.city,
+          state: customer.state,
+          pincode: customer.pincode,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ];
+      try {
+        safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(next)));
+      } catch { /* ignore */ }
+      return next;
+    });
 
     setOrders((prev) => {
       const next = [confirmedOrder, ...prev.filter((o) => o.id !== confirmedOrder.id)];
@@ -3672,6 +3871,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshExecutiveWorkspace,
         submitApprovalRequest,
         syncSnapshotWithRbacServer,
+        syncRazorpayOrders,
       }}
     >
       {children}
