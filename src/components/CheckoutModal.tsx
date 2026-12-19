@@ -10,7 +10,7 @@ import {
   formatPhoneForCheckoutInput,
 } from '../utils/orderWebhook';
 import { API_BASE } from '../utils/apiBase';
-import { AlertTriangle, CheckCircle2, Copy, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ShieldCheck, X } from 'lucide-react';
 import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
 import { CheckoutAddressStep, LocalPincodeCheckResult } from './checkout/CheckoutAddressStep';
 import { CheckoutPaymentStep } from './checkout/CheckoutPaymentStep';
@@ -557,8 +557,39 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const handleDetailsSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (validateDetails()) {
+    const errors: Record<string, string> = {};
+    if (!customer.fullName.trim()) errors.fullName = 'Please enter your full name';
+    const phoneDigits = extractIndianMobileDigits(customer.phone);
+    if (phoneDigits.length !== 10 || !normalizePhoneToE164(`+91${phoneDigits}`)) {
+      errors.phone = 'Please enter a valid 10-digit Indian mobile number';
+    }
+    if (!customer.street.trim()) errors.street = 'Delivery address is required';
+    if (!customer.city.trim()) errors.city = 'City name is required';
+    if (!customer.pincode.trim() || customer.pincode.trim().length !== 6) {
+      errors.pincode = 'Valid 6-digit Pincode required';
+    }
+
+    setFormErrors(errors);
+    if (Object.keys(errors).length === 0) {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       setStep('payment');
+    } else {
+      const firstInvalidField = ['fullName', 'phone', 'street', 'pincode', 'city'].find(
+        (key) => errors[key]
+      );
+      if (firstInvalidField) {
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector<HTMLElement>(
+            `#checkout-address-form [data-field="${firstInvalidField}"]`
+          );
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.focus({ preventScroll: true });
+          }
+        });
+      }
     }
   };
 
@@ -1359,42 +1390,85 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     : step;
   const isRazorpayOverlayActive = isRazorpayPopupOpen && effectiveStep === 'payment';
 
+  const isPartialCodSelected = paymentMethod === 'Partial COD';
+  const hasRazorpayKey = razorpayKeyId.trim().length > 0;
+  const totalCartQty = effectiveCart.reduce((s, i) => s + i.quantity, 0);
+
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 transition-opacity ${
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity ${
         isRazorpayOverlayActive
           ? 'opacity-0 pointer-events-none'
           : 'bg-black/60 md:backdrop-blur-xs opacity-100'
       }`}
     >
-      <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white border border-slate-200 rounded-2xl md:shadow-2xl overflow-hidden flex flex-col">
-        {/* Sticky Header with Sahaj Capital Automobile Logo & Always-Visible Close (X) Button */}
-        <div className="shrink-0 p-3.5 sm:p-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
-          <div className="flex items-center gap-3 min-w-0">
-            <BrandLogo size="sm" />
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 leading-tight truncate">
-                {effectiveStep === 'auth' && 'Customer Login for Booking'}
-                {effectiveStep === 'details' && 'Step 1: Shipping & Delivery Details'}
-                {effectiveStep === 'payment' && 'Step 2: Payment & Booking Confirmation'}
-                {effectiveStep === 'success' && 'Payment Successful · Order Confirmed'}
-              </h2>
-              <p className="text-[11px] sm:text-xs text-slate-500 truncate">
-                {effectiveStep === 'auth' && 'Log in with your email or mobile to book motorcycle parts'}
-                {effectiveStep === 'details' && 'Confirm your shipping address in Ghaziabad or across India'}
-                {effectiveStep === 'payment' && 'Full Prepaid Online (Recommended) or Partial COD (₹150 Token Advance)'}
-                {effectiveStep === 'success' && `Order ID: ${activeConfirmedOrder?.id} · Track anytime in your account`}
-              </p>
+      <div className="relative w-full max-w-xl h-[100dvh] sm:h-auto sm:max-h-[92dvh] bg-white border-0 sm:border border-slate-200 rounded-none sm:rounded-2xl md:shadow-2xl overflow-hidden flex flex-col">
+        {/* Compact Sticky Header with Logo, Step Progress & Always-Visible Close Button */}
+        <div className="shrink-0 px-3.5 py-2.5 sm:px-4 sm:py-3 border-b border-slate-200 bg-slate-50">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandLogo size="sm" />
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 leading-tight truncate">
+                  {effectiveStep === 'auth' && 'Customer Login'}
+                  {effectiveStep === 'details' && 'Delivery & Payment Mode'}
+                  {effectiveStep === 'payment' && 'Confirm & Pay'}
+                  {effectiveStep === 'success' && 'Order Confirmed'}
+                </h2>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {effectiveStep === 'auth' && 'Quick sign-in to book genuine parts'}
+                  {effectiveStep === 'details' && `${totalCartQty} item${totalCartQty === 1 ? '' : 's'} · Pan-India delivery`}
+                  {effectiveStep === 'payment' && `${customer.city || 'India'}${customer.pincode ? ` - ${customer.pincode}` : ''} · Secure Razorpay`}
+                  {effectiveStep === 'success' && `Order ID: ${activeConfirmedOrder?.id}`}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={handleCloseModal}
+              aria-label="Close checkout"
+              className="shrink-0 p-1.5 sm:p-2 bg-slate-200/80 hover:bg-red-600 text-slate-700 hover:text-white rounded-lg sm:rounded-xl transition-colors"
+            >
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleCloseModal}
-            aria-label="Close checkout"
-            className="shrink-0 p-2 bg-slate-200/80 hover:bg-red-600 text-slate-700 hover:text-white rounded-xl transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          {(effectiveStep === 'details' || effectiveStep === 'payment') && (
+            <div className="mt-2 flex items-center gap-1.5 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => effectiveStep === 'payment' && setStep('details')}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-full transition-colors ${
+                  effectiveStep === 'details'
+                    ? 'bg-red-600 text-white'
+                    : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 cursor-pointer'
+                }`}
+              >
+                <span>{effectiveStep === 'payment' ? '✓' : '1'}</span>
+                <span>Details</span>
+              </button>
+              <div
+                className={`h-0.5 flex-1 rounded-full ${
+                  effectiveStep === 'payment' ? 'bg-red-500' : 'bg-slate-200'
+                }`}
+              />
+              <span
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                  effectiveStep === 'payment'
+                    ? 'bg-red-600 text-white'
+                    : 'bg-slate-200/80 text-slate-500'
+                }`}
+              >
+                <span>2</span>
+                <span>Pay</span>
+              </span>
+              <div className="h-0.5 flex-1 rounded-full bg-slate-200" />
+              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-500">
+                <span>3</span>
+                <span>Done</span>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Scrollable Modal Body */}
@@ -1544,6 +1618,95 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             />
           )}
         </div>
+
+        {/* Always-Visible Sticky Bottom Action Bar (Never buried below scroll or mobile keyboard) */}
+        {effectiveStep === 'details' && (
+          <div className="shrink-0 border-t border-slate-200 bg-white px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-3 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+            <div className="min-w-0">
+              <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 leading-none">
+                {isPartialCodSelected ? 'Pay Now (Token)' : 'Payable Total'}
+              </span>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-base sm:text-lg font-black text-slate-900 tabular-nums leading-none">
+                  ₹{(isPartialCodSelected ? PARTIAL_COD_ADVANCE_AMOUNT : grandTotal).toLocaleString('en-IN')}
+                </span>
+                {isPrepaidSelected && activePrepaidDiscount > 0 ? (
+                  <span className="text-[10px] font-extrabold text-emerald-700 truncate">
+                    Save ₹{activePrepaidDiscount.toLocaleString('en-IN')}
+                  </span>
+                ) : isPartialCodSelected ? (
+                  <span className="text-[10px] font-semibold text-slate-500 truncate">
+                    of ₹{grandTotal.toLocaleString('en-IN')}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              form="checkout-address-form"
+              className={`shrink-0 px-4 sm:px-6 py-2.5 text-white font-extrabold text-xs sm:text-sm rounded-xl transition-all flex items-center gap-1.5 shadow-md active:scale-[0.98] cursor-pointer ${
+                isPrepaidSelected
+                  ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20'
+                  : 'bg-red-600 hover:bg-red-700 shadow-red-600/20'
+              }`}
+            >
+              <span>
+                {isPartialCodSelected ? 'Continue (₹150 COD)' : 'Continue to Pay'}
+              </span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+          </div>
+        )}
+
+        {effectiveStep === 'payment' && (
+          <div className="shrink-0 border-t border-slate-200 bg-white px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2.5 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setStep('details')}
+                disabled={isProcessing}
+                className="shrink-0 px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                ← Back
+              </button>
+              <div className="min-w-0">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 leading-none">
+                  {isPartialCodSelected ? 'Token Advance' : 'Pay Now'}
+                </span>
+                <span className="text-base sm:text-lg font-black text-red-600 tabular-nums leading-tight block">
+                  ₹{(isPartialCodSelected ? PARTIAL_COD_ADVANCE_AMOUNT : grandTotal).toLocaleString('en-IN')}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isProcessing || !hasRazorpayKey}
+              onClick={handleExecutePayment}
+              className={`shrink-0 px-4 sm:px-6 py-2.5 text-white font-black text-xs sm:text-sm rounded-xl transition-all flex items-center gap-1.5 shadow-md active:scale-[0.98] disabled:opacity-50 cursor-pointer ${
+                isPartialCodSelected
+                  ? 'bg-red-600 hover:bg-red-700 shadow-red-600/20'
+                  : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20'
+              }`}
+            >
+              {isVerifyingPayment ? (
+                <span>Verifying...</span>
+              ) : isProcessing ? (
+                <span>Opening...</span>
+              ) : (
+                <>
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isPartialCodSelected
+                      ? 'Pay ₹150 & Confirm'
+                      : `Pay ₹${grandTotal.toLocaleString('en-IN')}`}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
