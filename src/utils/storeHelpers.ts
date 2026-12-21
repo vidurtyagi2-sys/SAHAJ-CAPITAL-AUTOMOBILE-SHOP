@@ -1064,6 +1064,28 @@ function canRunAdminOrderWrite(isFirebaseAdminFlag: boolean): boolean {
   return Boolean(user && user.emailVerified && isAuthorizedAdminEmail(user.email));
 }
 
+async function formatAdminOrderWriteError(
+  error: unknown,
+  path: string,
+  actionLabel: string
+): Promise<string> {
+  const errObj = error as { code?: string; message?: string } | null;
+  const user = auth.currentUser;
+  const authSummary = `email=${user?.email || 'none'}, verified=${Boolean(user?.emailVerified)}`;
+  let docState = 'unknown';
+  try {
+    const snap = await getDoc(doc(db, ...path.split('/') as [string, string]));
+    docState = snap.exists() ? 'exists' : 'missing';
+  } catch (readErr) {
+    const readCode = (readErr as { code?: string } | null)?.code || 'read-err';
+    docState = readCode;
+  }
+  const baseMsg = errObj?.code
+    ? `Firestore error (${errObj.code}): ${errObj.message || actionLabel}`
+    : errObj?.message || actionLabel;
+  return `${baseMsg} [${authSummary}, doc=${docState}]`;
+}
+
 export async function softDeleteOrderDoc(
   orderId: string,
   isFirebaseAdmin: boolean,
@@ -1073,27 +1095,49 @@ export async function softDeleteOrderDoc(
     return { ok: false, error: 'Super Admin Google login required to delete orders from Firestore.' };
   }
   const path = `orders/${orderId}`;
+  const orderRef = doc(db, 'orders', orderId);
+  const payload = {
+    isDeleted: true,
+    deletedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await updateDoc(doc(db, 'orders', orderId), {
-      isDeleted: true,
-      deletedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return { ok: true };
-  } catch (error) {
-    const errObj = error as { code?: string; message?: string } | null;
-    if (errObj?.code === 'not-found') {
+    const snap = await getDoc(orderRef);
+    if (!snap.exists()) {
       orderMetaMap.delete(orderId);
       return { ok: true };
     }
-    console.warn(`[Firestore] Failed to soft-delete ${path}:`, error);
-    return {
-      ok: false,
-      error: errObj?.code
-        ? `Firestore error (${errObj.code}): ${errObj.message || 'Could not move order to Recycle Bin.'}`
-        : errObj?.message || 'Could not move order to Recycle Bin.',
-    };
+  } catch {
+    // Proceed to updateDoc attempt so exact write error surfaces if rules deny
   }
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await updateDoc(orderRef, payload);
+      return { ok: true };
+    } catch (error) {
+      const errObj = error as { code?: string; message?: string } | null;
+      if (errObj?.code === 'not-found') {
+        orderMetaMap.delete(orderId);
+        return { ok: true };
+      }
+      if (errObj?.code === 'permission-denied' && attempt === 0 && auth.currentUser) {
+        try {
+          await auth.currentUser.getIdToken(true);
+          continue;
+        } catch {
+          // Fall through to detailed error return
+        }
+      }
+      console.warn(`[Firestore] Failed to soft-delete ${path}:`, error);
+      return {
+        ok: false,
+        error: await formatAdminOrderWriteError(error, path, 'Could not move order to Recycle Bin.'),
+      };
+    }
+  }
+  return { ok: false, error: 'Could not move order to Recycle Bin.' };
 }
 
 export async function restoreOrderDoc(
@@ -1104,23 +1148,35 @@ export async function restoreOrderDoc(
     return { ok: false, error: 'Super Admin Google login required to restore orders.' };
   }
   const path = `orders/${orderId}`;
-  try {
-    await updateDoc(doc(db, 'orders', orderId), {
-      isDeleted: false,
-      deletedAt: deleteField(),
-      updatedAt: serverTimestamp(),
-    });
-    return { ok: true };
-  } catch (error) {
-    const errObj = error as { code?: string; message?: string } | null;
-    console.warn(`[Firestore] Failed to restore ${path}:`, error);
-    return {
-      ok: false,
-      error: errObj?.code
-        ? `Firestore error (${errObj.code}): ${errObj.message || 'Could not restore order.'}`
-        : errObj?.message || 'Could not restore order.',
-    };
+  const orderRef = doc(db, 'orders', orderId);
+  const payload = {
+    isDeleted: false,
+    deletedAt: deleteField(),
+    updatedAt: serverTimestamp(),
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await updateDoc(orderRef, payload);
+      return { ok: true };
+    } catch (error) {
+      const errObj = error as { code?: string; message?: string } | null;
+      if (errObj?.code === 'permission-denied' && attempt === 0 && auth.currentUser) {
+        try {
+          await auth.currentUser.getIdToken(true);
+          continue;
+        } catch {
+          // Fall through to detailed error return
+        }
+      }
+      console.warn(`[Firestore] Failed to restore ${path}:`, error);
+      return {
+        ok: false,
+        error: await formatAdminOrderWriteError(error, path, 'Could not restore order.'),
+      };
+    }
   }
+  return { ok: false, error: 'Could not restore order.' };
 }
 
 export async function permanentlyDeleteOrderDoc(

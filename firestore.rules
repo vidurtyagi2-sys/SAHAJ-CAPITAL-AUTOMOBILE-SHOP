@@ -471,7 +471,7 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isVerifiedSignedIn()
         && isValidId(orderId)
-        && (existing().customerUid == request.auth.uid || isAdmin());
+        && (isAdmin() || existing().customerUid == request.auth.uid);
 
       // Pillar 8: Zero get()/exists() in allow list; enforces resource.data owner or bootstrapped admin
       allow list: if isBootstrappedAdmin()
@@ -525,7 +525,18 @@ service cloud.firestore {
       allow update: if isValidId(orderId)
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Store Admin can update order status, shipping AWB, payment status, or customer corrections
+          // Tier 1 (FIRST): Store Admin Soft-Delete / Restore (Recycle Bin) — works on all order docs including legacy
+          (
+            isVerifiedSignedIn()
+            && isAdmin()
+            && incoming().isDeleted is bool
+            && (!('deletedAt' in incoming()) || incoming().deletedAt is timestamp)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isDeleted', 'deletedAt', 'updatedAt'
+            ])
+          )
+          ||
+          // Tier 1b: Store Admin can update order status, shipping AWB, payment status, or customer corrections
           (
             isVerifiedSignedIn()
             && isAdmin()
@@ -545,18 +556,6 @@ service cloud.firestore {
               'notes', 'statusHistory',
               'isDeleted', 'deletedAt',
               'updatedAt'
-            ])
-          )
-          ||
-          // Tier 1b: Store Admin Soft-Delete / Restore (Recycle Bin) — safe even on legacy order docs
-          (
-            isVerifiedSignedIn()
-            && isAdmin()
-            && (!('id' in existing()) || incoming().id == existing().id)
-            && incoming().isDeleted is bool
-            && (!('deletedAt' in incoming()) || incoming().deletedAt is timestamp)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'isDeleted', 'deletedAt', 'updatedAt'
             ])
           )
           ||
