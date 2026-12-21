@@ -119,6 +119,7 @@ service cloud.firestore {
           'gstBillingAddress', 'pickupAddress', 'rtoAddress',
           'invoiceNumber', 'customerGstin', 'gstMode', 'gstPercent', 'gstAmount', 'isWalkInBill',
           'notes', 'statusHistory', 'createdBy', 'createdByEmail',
+          'isDeleted', 'deletedAt',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -161,6 +162,8 @@ service cloud.firestore {
         && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 20))
         && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150))
         && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
+        && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('deletedAt' in data) || data.deletedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -421,6 +424,14 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDeletedOrder(data) {
+      return data.keys().hasAll(['id', 'deletedAt'])
+        && data.keys().hasOnly(['id', 'razorpayPaymentId', 'deletedAt'])
+        && isValidId(data.id)
+        && (!('razorpayPaymentId' in data) || (data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 100))
+        && data.deletedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection 1: /products/{productId} (Public Catalog, Admin-Only Writes)
     // =========================================================================
@@ -532,6 +543,7 @@ service cloud.firestore {
               'gstBillingAddress', 'pickupAddress', 'rtoAddress',
               'invoiceNumber', 'customerGstin', 'gstMode', 'gstPercent', 'gstAmount', 'isWalkInBill',
               'notes', 'statusHistory',
+              'isDeleted', 'deletedAt',
               'updatedAt'
             ])
           )
@@ -983,6 +995,35 @@ service cloud.firestore {
 
       allow delete: if isBootstrappedAdmin()
         && isValidId(staffId);
+    }
+
+    // =========================================================================
+    // Collection 12: /deletedOrders/{orderId} (Admin-Only Permanent Delete Tombstones)
+    // =========================================================================
+    match /deletedOrders/{orderId} {
+      allow get: if isVerifiedSignedIn()
+        && isValidId(orderId)
+        && isAdmin();
+
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(orderId)
+        && isValidDeletedOrder(incoming())
+        && incoming().id == orderId
+        && incoming().deletedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidId(orderId)
+        && isValidDeletedOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().deletedAt == request.time
+        && isAdmin();
+
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(orderId)
+        && isAdmin();
     }
   }
 }

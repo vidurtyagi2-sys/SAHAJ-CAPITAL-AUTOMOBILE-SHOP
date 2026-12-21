@@ -5,7 +5,7 @@ import {
   setPersistence,
   browserSessionPersistence,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { getFirestore, doc, getDocFromServer, serverTimestamp, deleteField, Timestamp } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
   SparePart,
@@ -372,6 +372,21 @@ export function sanitizeOrderForFirestore(
   }
   if (order.createdByEmail) {
     payload.createdByEmail = clampStr(order.createdByEmail, 120).toLowerCase();
+  }
+
+  if (order.isDeleted === true) {
+    payload.isDeleted = true;
+    if (order.deletedAt) {
+      const parsedMs = Date.parse(order.deletedAt);
+      payload.deletedAt = Number.isFinite(parsedMs) ? Timestamp.fromMillis(parsedMs) : serverTimestamp();
+    } else {
+      payload.deletedAt = serverTimestamp();
+    }
+  } else if (order.isDeleted === false) {
+    payload.isDeleted = false;
+    if (mode === 'update') {
+      payload.deletedAt = deleteField();
+    }
   }
 
   if (mode === 'create') {

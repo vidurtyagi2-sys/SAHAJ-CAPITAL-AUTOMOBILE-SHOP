@@ -27,6 +27,7 @@ import { AdminQuickPhotoModal } from './admin/AdminQuickPhotoModal';
 import { AdminTopBar, AdminTabBar, AdminTabKey } from './admin/AdminHeaderNav';
 import { AdminStaffTab } from './admin/AdminStaffTab';
 import { AdminApprovalsTab } from './admin/AdminApprovalsTab';
+import { AdminRecycleBinTab } from './admin/AdminRecycleBinTab';
 import {
   AdminChangeRequestModal,
   ChangeRequestTarget,
@@ -45,6 +46,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   const {
     products,
     orders,
+    deletedOrders,
     customerAccounts,
     settings,
     categories,
@@ -66,6 +68,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     updatePaymentStatus,
     editOrder,
     deleteOrder,
+    restoreOrder,
+    permanentlyDeleteOrder,
+    emptyRecycleBin,
     updateSettings,
     saveCategoryDisplayOrder,
     fshipApiSignature,
@@ -110,11 +115,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
       'blog',
       'team_staff',
       'approvals',
+      'recycle_bin',
     ];
     if (isExecutive && restrictedForExec.includes(activeTab)) {
       return 'orders';
     }
-    if (!isSuperAdmin && (activeTab === 'team_staff' || activeTab === 'approvals')) {
+    if (
+      !isSuperAdmin &&
+      (activeTab === 'team_staff' || activeTab === 'approvals' || activeTab === 'recycle_bin')
+    ) {
       return 'orders';
     }
     return activeTab;
@@ -385,6 +394,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           onSelectTab={setActiveTab}
           productsCount={products.length}
           ordersCount={orders.length}
+          deletedOrdersCount={deletedOrders.length}
           returnsCount={returnRequests.length}
           pendingReturnsCount={pendingReturnsCount}
           walkInSalesCount={walkInSales.length}
@@ -775,6 +785,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           />
         )}
 
+        {safeActiveTab === 'recycle_bin' && isSuperAdmin && !isExecutive && (
+          <AdminRecycleBinTab
+            deletedOrders={deletedOrders}
+            onRestoreOrder={restoreOrder}
+            onPermanentlyDeleteOrder={permanentlyDeleteOrder}
+            onEmptyRecycleBin={emptyRecycleBin}
+            onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
+          />
+        )}
+
         {safeActiveTab === 'settings' && isSuperAdmin && !isExecutive && (
           <AdminSettingsTab
             settings={settings}
@@ -911,8 +931,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             deleteOrder(deletedId);
             setOrderToDelete(null);
             showToast(
-              `✓ आर्डर #${deletedId} सफलतापूर्वक हटा दिया गया!`,
-              'Admin Panel और Firestore दोनों से स्थायी रूप से हटा दिया गया है।'
+              `✓ Order #${deletedId} moved to Recycle Bin`,
+              'Saved in Firestore. You can restore it or delete it forever from the Recycle Bin tab.'
             );
           }}
         />

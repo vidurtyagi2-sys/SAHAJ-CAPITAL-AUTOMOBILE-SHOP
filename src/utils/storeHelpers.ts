@@ -4,6 +4,8 @@ import {
   updateDoc,
   deleteDoc,
   getDoc,
+  serverTimestamp,
+  deleteField,
   Timestamp,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
@@ -445,6 +447,8 @@ export function mapFirestoreOrderDoc(docId: string, d: Record<string, unknown>):
     gstAmount: typeof d.gstAmount === 'number' ? d.gstAmount : undefined,
     isWalkInBill: typeof d.isWalkInBill === 'boolean' ? d.isWalkInBill : undefined,
     notes: d.notes ? String(d.notes) : undefined,
+    isDeleted: d.isDeleted === true,
+    deletedAt: d.deletedAt ? timestampToIso(d.deletedAt) : undefined,
     statusHistory: Array.isArray(d.statusHistory) ? (d.statusHistory as Order['statusHistory']) : undefined,
   };
 }
@@ -1052,7 +1056,7 @@ export async function persistOrderDoc(
   }
 }
 
-export async function deleteOrderDoc(
+export async function softDeleteOrderDoc(
   orderId: string,
   isFirebaseAdmin: boolean,
   orderMetaMap: Map<string, OrderDocMeta>
@@ -1060,13 +1064,88 @@ export async function deleteOrderDoc(
   if (!isFirebaseAdmin) return false;
   const path = `orders/${orderId}`;
   try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      isDeleted: true,
+      deletedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'not-found') {
+      orderMetaMap.delete(orderId);
+      return true;
+    }
+    console.warn(`[Firestore] Failed to soft-delete ${path}:`, error);
+    return false;
+  }
+}
+
+export async function restoreOrderDoc(
+  orderId: string,
+  isFirebaseAdmin: boolean
+): Promise<boolean> {
+  if (!isFirebaseAdmin) return false;
+  const path = `orders/${orderId}`;
+  try {
+    await updateDoc(doc(db, 'orders', orderId), {
+      isDeleted: false,
+      deletedAt: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    console.warn(`[Firestore] Failed to restore ${path}:`, error);
+    return false;
+  }
+}
+
+export async function permanentlyDeleteOrderDoc(
+  orderId: string,
+  razorpayPaymentId: string | undefined,
+  isFirebaseAdmin: boolean,
+  orderMetaMap: Map<string, OrderDocMeta>
+): Promise<boolean> {
+  if (!isFirebaseAdmin) return false;
+  const path = `orders/${orderId}`;
+  const cleanId = orderId.trim();
+  const cleanRzpPid = (razorpayPaymentId || '').trim().slice(0, 100);
+  try {
+    // Write tombstone FIRST so Razorpay auto-sync never resurrects this order
+    if (/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) {
+      const tombstone: Record<string, unknown> = {
+        id: cleanId,
+        deletedAt: serverTimestamp(),
+      };
+      if (cleanRzpPid) {
+        tombstone.razorpayPaymentId = cleanRzpPid;
+      }
+      await setDoc(doc(db, 'deletedOrders', cleanId), tombstone);
+    }
+  } catch (tombErr) {
+    console.warn(`[Firestore] Failed to write deletedOrders tombstone for ${cleanId}:`, tombErr);
+  }
+  try {
     await deleteDoc(doc(db, 'orders', orderId));
     orderMetaMap.delete(orderId);
     return true;
   } catch (error) {
-    console.warn(`[Firestore] Failed to delete ${path}:`, error);
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'not-found') {
+      orderMetaMap.delete(orderId);
+      return true;
+    }
+    console.warn(`[Firestore] Failed to permanently delete ${path}:`, error);
     return false;
   }
+}
+
+export async function deleteOrderDoc(
+  orderId: string,
+  isFirebaseAdmin: boolean,
+  orderMetaMap: Map<string, OrderDocMeta>
+): Promise<boolean> {
+  return permanentlyDeleteOrderDoc(orderId, undefined, isFirebaseAdmin, orderMetaMap);
 }
 
 export async function persistSettingsDoc(

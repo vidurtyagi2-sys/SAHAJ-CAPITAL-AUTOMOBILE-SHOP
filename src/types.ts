@@ -134,6 +134,8 @@ export interface Order {
   notes?: string;
   createdBy?: string;
   createdByEmail?: string;
+  isDeleted?: boolean;
+  deletedAt?: string;
   statusHistory?: Array<{
     status: string;
     title: string;

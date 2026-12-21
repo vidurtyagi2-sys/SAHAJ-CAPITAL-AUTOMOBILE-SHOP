@@ -263,6 +263,13 @@
           "type": "string",
           "maxLength": 120
         },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1060,6 +1067,28 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DeletedOrder": {
+      "title": "DeletedOrder",
+      "description": "Admin-only tombstone record for permanently deleted orders so auto-sync never resurrects deleted Razorpay orders.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "razorpayPaymentId": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "deletedAt"]
     }
   },
   "firestore": {
@@ -1146,6 +1175,12 @@
         "$ref": "#/entities/StaffAccount"
       },
       "description": "Strictly Super-Admin-only executive/staff account credentials (scrypt salt + hash only; never plaintext passwords) synced across backend restarts and deployments."
+    },
+    "/deletedOrders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/DeletedOrder"
+      },
+      "description": "Strictly admin-only tombstones for permanently deleted orders to prevent Razorpay sync resurrection."
     }
   }
 }

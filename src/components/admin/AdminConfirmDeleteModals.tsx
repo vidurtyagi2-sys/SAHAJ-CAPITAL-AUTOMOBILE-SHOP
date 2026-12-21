@@ -166,10 +166,10 @@ export const AdminConfirmDeleteModals: React.FC<AdminConfirmDeleteModalsProps> =
               </div>
               <div>
                 <h3 className="text-base font-bold text-white">
-                  Delete Order Record (आर्डर हटाएं)
+                  Move Order to Recycle Bin (आर्डर रीसायकल बिन में भेजें)
                 </h3>
                 <p className="text-xs text-rose-300">
-                  Permanently deletes this order from both Admin UI &amp; Firestore without affecting other orders
+                  Hides this order permanently from Active Orders until restored or deleted forever
                 </p>
               </div>
             </div>
@@ -193,7 +193,7 @@ export const AdminConfirmDeleteModals: React.FC<AdminConfirmDeleteModalsProps> =
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              क्या आप वाकई आर्डर <strong className="text-white">#{orderToDelete.id}</strong> को हटाना चाहते हैं? यह बिक्री रिकॉर्ड सेल्स डैशबोर्ड और कस्टमर पोर्टल दोनों जगह से हट जाएगा।
+              क्या आप वाकई आर्डर <strong className="text-white">#{orderToDelete.id}</strong> को <strong className="text-amber-300">Recycle Bin</strong> में भेजना चाहते हैं? आप इसे कभी भी Restore कर सकते हैं या वहां से स्थायी रूप से Delete Forever कर सकते हैं।
             </p>
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
@@ -210,7 +210,7 @@ export const AdminConfirmDeleteModals: React.FC<AdminConfirmDeleteModalsProps> =
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white font-extrabold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-rose-600/30 transition-all hover:scale-[1.02]"
               >
                 <Trash2 className="w-4 h-4" />
-                <span>Yes, Delete Order (हाँ, आर्डर हटाएं)</span>
+                <span>Move to Recycle Bin</span>
               </button>
             </div>
           </div>

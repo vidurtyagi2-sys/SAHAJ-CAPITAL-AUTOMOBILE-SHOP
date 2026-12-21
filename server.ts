@@ -2516,22 +2516,109 @@ ${deliveryMetaHtml}
         }
       }
 
+      const excludedOrderIds = new Set<string>();
+      const excludedPaymentIds = new Set<string>();
+      if (Array.isArray(req.body?.excludedOrderIds)) {
+        for (const raw of req.body.excludedOrderIds) {
+          if (typeof raw === 'string' && raw.trim()) {
+            const clean = raw.trim();
+            excludedOrderIds.add(clean);
+            excludedOrderIds.add(clean.replace(/-RZP$/, ''));
+          }
+        }
+      }
+      if (Array.isArray(req.body?.excludedPaymentIds)) {
+        for (const raw of req.body.excludedPaymentIds) {
+          if (typeof raw === 'string' && raw.trim()) excludedPaymentIds.add(raw.trim());
+        }
+      }
+
+      // Also check Firestore tombstones (/deletedOrders) & soft-deleted /orders via caller's verified Super Admin token
+      const adminBearer =
+        typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')
+          ? req.headers.authorization.slice(7).trim()
+          : '';
+      if (FIREBASE_SERVER_CONFIG?.projectId && adminBearer) {
+        const { projectId, firestoreDatabaseId } = FIREBASE_SERVER_CONFIG;
+        const dbBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          projectId
+        )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
+        const fetchExclusionCollection = async (colPath: string, onlySoftDeleted: boolean) => {
+          const ctl = new AbortController();
+          const tmr = setTimeout(() => ctl.abort(), 6000);
+          try {
+            const r = await fetch(`${dbBase}/${colPath}?pageSize=300`, {
+              headers: { Authorization: `Bearer ${adminBearer}`, Accept: 'application/json' },
+              signal: ctl.signal,
+            });
+            if (!r.ok) return;
+            const d = (await r.json().catch(() => ({}))) as {
+              documents?: Array<{ fields?: Record<string, Record<string, unknown>> }>;
+            };
+            for (const docItem of Array.isArray(d.documents) ? d.documents : []) {
+              const f = docItem.fields || {};
+              if (onlySoftDeleted && f.isDeleted?.booleanValue !== true) continue;
+              const idVal = typeof f.id?.stringValue === 'string' ? f.id.stringValue.trim() : '';
+              const pidVal =
+                typeof f.razorpayPaymentId?.stringValue === 'string'
+                  ? f.razorpayPaymentId.stringValue.trim()
+                  : typeof f.razorpay_payment_id?.stringValue === 'string'
+                    ? f.razorpay_payment_id.stringValue.trim()
+                    : '';
+              if (idVal) {
+                excludedOrderIds.add(idVal);
+                excludedOrderIds.add(idVal.replace(/-RZP$/, ''));
+              }
+              if (pidVal) excludedPaymentIds.add(pidVal);
+            }
+          } catch {
+            // Non-blocking fallback to request-provided exclusions
+          } finally {
+            clearTimeout(tmr);
+          }
+        };
+        await Promise.all([
+          fetchExclusionCollection('deletedOrders', false),
+          fetchExclusionCollection('orders', true),
+        ]);
+      }
+
       const syncedOrders: ServerOrderRecord[] = [];
       let firestoreSyncedCount = 0;
 
       for (const payment of candidatePayments) {
         const rzpOrderId = String(payment.order_id || '').trim();
+        const paymentIdHint = String(payment.id || '').trim();
+        if (paymentIdHint && excludedPaymentIds.has(paymentIdHint)) continue;
         try {
           const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(rzpOrderId);
           const resolvedPayment = lookup.capturedPayment || payment;
           const resolvedPid = String(resolvedPayment.id || payment.id || '').trim();
-          if (!resolvedPid) continue;
+          if (!resolvedPid || excludedPaymentIds.has(resolvedPid)) continue;
+
+          const notes = lookup.orderNotes || {};
+          const candidateStoreOrderId = (
+            getPendingServerOrder(rzpOrderId)?.storeOrderId ||
+            notes.order_doc_id ||
+            notes.order_id ||
+            lookup.orderReceipt ||
+            `SCA-ORD-${rzpOrderId.slice(-6).toUpperCase()}`
+          )
+            .replace(/[^a-zA-Z0-9_-]/g, '')
+            .slice(0, 64);
+          if (
+            candidateStoreOrderId &&
+            (excludedOrderIds.has(candidateStoreOrderId) ||
+              excludedOrderIds.has(candidateStoreOrderId.replace(/-RZP$/, '')))
+          ) {
+            continue;
+          }
 
           const finalized = await finalizeServerConfirmedOrder({
             razorpayOrderId: rzpOrderId,
             paymentId: resolvedPid,
             capturedPayment: resolvedPayment,
-            orderNotes: lookup.orderNotes || {},
+            orderNotes: notes,
             orderReceipt: lookup.orderReceipt || '',
             sourceNote: 'Razorpay Admin Sync',
             skipNotifications: true,

@@ -16,6 +16,7 @@ import {
   ClipboardCheck,
   LogOut,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { StaffSession } from '../../types';
 import { SUPER_ADMIN_EMAIL } from '../../utils/rbac';
@@ -32,7 +33,8 @@ export type AdminTabKey =
   | 'blog'
   | 'settings'
   | 'team_staff'
-  | 'approvals';
+  | 'approvals'
+  | 'recycle_bin';
 
 interface AdminHeaderNavProps {
   storeName: string;
@@ -40,6 +42,7 @@ interface AdminHeaderNavProps {
   onSelectTab: (tab: AdminTabKey) => void;
   productsCount: number;
   ordersCount: number;
+  deletedOrdersCount: number;
   returnsCount: number;
   pendingReturnsCount: number;
   walkInSalesCount: number;
@@ -122,6 +125,7 @@ export const AdminTabBar: React.FC<
   onSelectTab,
   productsCount,
   ordersCount,
+  deletedOrdersCount,
   returnsCount,
   pendingReturnsCount,
   walkInSalesCount,
@@ -215,6 +219,16 @@ export const AdminTabBar: React.FC<
           <button type="button" onClick={() => onSelectTab('blog')} className={tabClass('blog')}>
             <BookOpen className="w-4 h-4" />
             <span>Auto Care Blog ({blogsCount})</span>
+          </button>
+
+          <button type="button" onClick={() => onSelectTab('recycle_bin')} className={`${tabClass('recycle_bin')} relative`}>
+            <Trash2 className="w-4 h-4" />
+            <span>Recycle Bin</span>
+            {deletedOrdersCount > 0 && (
+              <span className="bg-rose-500 text-white text-[10px] font-black px-1.5 py-0.2 rounded-full">
+                {deletedOrdersCount}
+              </span>
+            )}
           </button>
 
           <button type="button" onClick={() => onSelectTab('settings')} className={tabClass('settings')}>

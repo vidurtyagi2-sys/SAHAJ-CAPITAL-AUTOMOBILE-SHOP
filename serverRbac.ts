@@ -602,23 +602,25 @@ function redactSettingsForExecutive(raw: Record<string, unknown>): Record<string
 }
 
 function buildDlpMaskedWorkspace(snapshot: WorkspaceSnapshot) {
-  const orders = (Array.isArray(snapshot.orders) ? snapshot.orders : []).map((order) => {
-    const rawCust =
-      order && typeof order.customer === 'object' && order.customer !== null
-        ? (order.customer as Record<string, unknown>)
-        : {};
-    return {
-      ...order,
-      razorpayPaymentId: undefined,
-      razorpay_payment_id: undefined,
-      transactionRef: order.transactionRef ? 'REDACTED' : undefined,
-      customer: {
-        ...rawCust,
-        phone: maskPhoneServer(rawCust.phone),
-        email: maskEmailServer(rawCust.email),
-      },
-    };
-  });
+  const orders = (Array.isArray(snapshot.orders) ? snapshot.orders : [])
+    .filter((order) => order?.isDeleted !== true)
+    .map((order) => {
+      const rawCust =
+        order && typeof order.customer === 'object' && order.customer !== null
+          ? (order.customer as Record<string, unknown>)
+          : {};
+      return {
+        ...order,
+        razorpayPaymentId: undefined,
+        razorpay_payment_id: undefined,
+        transactionRef: order.transactionRef ? 'REDACTED' : undefined,
+        customer: {
+          ...rawCust,
+          phone: maskPhoneServer(rawCust.phone),
+          email: maskEmailServer(rawCust.email),
+        },
+      };
+    });
 
   const walkInSales = (Array.isArray(snapshot.walkInSales) ? snapshot.walkInSales : []).map(
     (sale) => ({
