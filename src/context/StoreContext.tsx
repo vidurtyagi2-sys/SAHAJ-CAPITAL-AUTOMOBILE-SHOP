@@ -195,6 +195,7 @@ interface StoreContextType {
   products: SparePart[];
   orders: Order[];
   deletedOrders: Order[];
+  ordersCloudReady: boolean;
   cart: CartItem[];
   wishlist: string[];
   settings: StoreSettings;
@@ -323,10 +324,10 @@ interface StoreContextType {
   ) => void;
   updatePaymentStatus: (orderId: string, status: Order['paymentStatus']) => void;
   editOrder: (orderId: string, updatedOrder: Partial<Order>) => void;
-  deleteOrder: (orderId: string) => void;
-  restoreOrder: (orderId: string) => void;
-  permanentlyDeleteOrder: (orderId: string) => Promise<void>;
-  emptyRecycleBin: () => Promise<{ deletedCount: number }>;
+  deleteOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
+  restoreOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
+  permanentlyDeleteOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
+  emptyRecycleBin: () => Promise<{ deletedCount: number; failedCount?: number; error?: string }>;
   bulkDeleteProducts: (productIds: string[]) => void;
   updateSettings: (newSettings: Partial<StoreSettings>) => void;
   saveCategoryDisplayOrder: (
@@ -529,6 +530,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [firebaseSyncing, setFirebaseSyncing] = useState<boolean>(false);
   const [cloudProductsCount, setCloudProductsCount] = useState<number>(0);
   const [cloudOrdersCount, setCloudOrdersCount] = useState<number>(0);
+  const [ordersCloudReady, setOrdersCloudReady] = useState<boolean>(false);
   const [settingsSynced, setSettingsSynced] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -963,10 +965,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // 4. Authenticated Real-Time Listener: Orders (/orders)
   useEffect(() => {
     const isBootstrapped = isAuthorizedAdminEmail(firebaseUser?.email);
+    setOrdersCloudReady(false);
     if (!firebaseAuthReady || !firebaseUser || (!isBootstrapped && !firebaseUser.emailVerified)) {
       setCloudOrdersCount(0);
       return;
     }
+
+    let ordersSnapLoaded = false;
+    let deletedSnapLoaded = !isBootstrapped;
+    const markOrdersCloudReadyIfDone = () => {
+      if (ordersSnapLoaded && deletedSnapLoaded) {
+        setOrdersCloudReady(true);
+      }
+    };
+
+    const getOrderBaseId = (id: string) => id.trim().replace(/-RZP$/, '');
+    const isOrderTombstoned = (
+      id: string,
+      pid: string | undefined,
+      tombIds: Set<string>,
+      tombPids: Set<string>
+    ) => {
+      const cleanId = id.trim();
+      const baseId = getOrderBaseId(cleanId);
+      const cleanPid = (pid || '').trim();
+      return (
+        tombIds.has(cleanId) ||
+        tombIds.has(baseId) ||
+        (cleanPid.length >= 4 && tombPids.has(cleanPid))
+      );
+    };
 
     const path = 'orders';
     const ordersQuery = isBootstrapped
@@ -976,29 +1004,63 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const unsub = onSnapshot(
       ordersQuery,
       (snapshot) => {
-        const tombIds = deletedOrderTombstonesRef.current.ids;
+        const tombIds = new Set<string>();
+        deletedOrderTombstonesRef.current.ids.forEach((id) => {
+          const clean = id.trim();
+          if (clean) {
+            tombIds.add(clean);
+            tombIds.add(getOrderBaseId(clean));
+          }
+        });
+        const tombPids = deletedOrderTombstonesRef.current.paymentIds;
         const orderMap = new Map<string, Order>();
         const nextMeta = new Map<string, OrderDocMeta>();
+        const trashedBaseIds = new Set<string>();
+        const trashedPids = new Set<string>();
+
         snapshot.forEach((docSnap) => {
-          if (tombIds.has(docSnap.id)) return;
           const d = docSnap.data();
+          const mapped = mapFirestoreOrderDoc(docSnap.id, d);
+          const pid = (mapped.razorpayPaymentId || mapped.razorpay_payment_id || '').trim();
+          if (isOrderTombstoned(docSnap.id, pid, tombIds, tombPids)) return;
           if (d.createdAt && typeof d.createdAt.toDate === 'function') {
             nextMeta.set(docSnap.id, {
               createdAt: d.createdAt as Timestamp,
               customerUid: String(d.customerUid || firebaseUser.uid),
             });
           }
-          orderMap.set(docSnap.id, mapFirestoreOrderDoc(docSnap.id, d));
+          if (mapped.isDeleted === true) {
+            trashedBaseIds.add(getOrderBaseId(mapped.id));
+            if (pid.length >= 4) trashedPids.add(pid);
+          }
+          orderMap.set(docSnap.id, mapped);
         });
+
+        // Suppress any non-trashed duplicate (-RZP fallback) sharing the same baseId or paymentId as a trashed order
+        orderMap.forEach((ord, key) => {
+          if (ord.isDeleted === true) return;
+          const pid = (ord.razorpayPaymentId || ord.razorpay_payment_id || '').trim();
+          if (trashedBaseIds.has(getOrderBaseId(ord.id)) || (pid.length >= 4 && trashedPids.has(pid))) {
+            orderMap.delete(key);
+          }
+        });
+
         setCloudOrdersCount(orderMap.size);
 
         const pendingOrders = readPendingLocalOrders();
         Object.values(pendingOrders).forEach((localOrd) => {
-          if (tombIds.has(localOrd.id)) return;
+          const localPid = (localOrd.razorpayPaymentId || localOrd.razorpay_payment_id || '').trim();
+          if (isOrderTombstoned(localOrd.id, localPid, tombIds, tombPids)) return;
+          if (
+            localOrd.isDeleted !== true &&
+            (trashedBaseIds.has(getOrderBaseId(localOrd.id)) || (localPid.length >= 4 && trashedPids.has(localPid)))
+          ) {
+            return;
+          }
           if (!orderMap.has(localOrd.id)) orderMap.set(localOrd.id, localOrd);
         });
 
-        if (orderMap.size > 0 || (isBootstrapped && orderMetaRef.current.size > 0)) {
+        if (orderMap.size > 0 || isBootstrapped) {
           orderMetaRef.current = nextMeta;
           const nextOrders = Array.from(orderMap.values()).sort(
             (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
@@ -1011,9 +1073,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
           markSyncedNow();
         }
+        ordersSnapLoaded = true;
+        markOrdersCloudReadyIfDone();
       },
       (error) => {
         console.warn(`[Firestore] Orders listener notice on ${path}:`, error);
+        ordersSnapLoaded = true;
+        markOrdersCloudReadyIfDone();
       }
     );
 
@@ -1033,12 +1099,39 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           });
           if (entries.length > 0) {
             recordDeletedOrderTombstones(entries);
-            const tombSet = new Set(entries.map((e) => e.id));
-            setOrders((prev) => prev.filter((o) => !tombSet.has(o.id)));
+            const tombIdSet = new Set<string>();
+            const tombPidSet = new Set<string>();
+            entries.forEach((e) => {
+              const clean = e.id.trim();
+              if (clean) {
+                tombIdSet.add(clean);
+                tombIdSet.add(getOrderBaseId(clean));
+              }
+              const pid = (e.razorpayPaymentId || '').trim();
+              if (pid.length >= 4) tombPidSet.add(pid);
+            });
+            setOrders((prev) => {
+              const next = prev.filter((o) => {
+                const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
+                return !isOrderTombstoned(o.id, pid, tombIdSet, tombPidSet);
+              });
+              if (next.length !== prev.length) {
+                try {
+                  safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
+                } catch {
+                  // ignore
+                }
+              }
+              return next;
+            });
           }
+          deletedSnapLoaded = true;
+          markOrdersCloudReadyIfDone();
         },
         (error) => {
           console.warn('[Firestore] deletedOrders listener notice:', error);
+          deletedSnapLoaded = true;
+          markOrdersCloudReadyIfDone();
         }
       );
     }
@@ -1338,21 +1431,58 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void restoreAll();
   }, [firebaseAuthReady, isFirebaseAdmin, wipedImagesPendingCount]);
 
-  // Auto-flush any locally queued paid Razorpay orders to Firestore on load / reconnect
+  // Auto-flush any locally queued active paid Razorpay orders to Firestore on load / reconnect
   useEffect(() => {
     if (!firebaseAuthReady) return;
-    const pendingOrders = Object.values(readPendingLocalOrders());
+    if (isAuthorizedAdminEmail(firebaseUser?.email) && !ordersCloudReady) return;
+    const pendingMap = readPendingLocalOrders();
+    const pendingOrders = Object.values(pendingMap);
     if (pendingOrders.length === 0) return;
+
+    const tombIds = new Set<string>();
+    deletedOrderTombstonesRef.current.ids.forEach((id) => {
+      tombIds.add(id.trim());
+      tombIds.add(id.trim().replace(/-RZP$/, ''));
+    });
+    const tombPids = deletedOrderTombstonesRef.current.paymentIds;
+    const trashedBaseIds = new Set<string>();
+    const trashedPids = new Set<string>();
+    ordersRef.current.forEach((o) => {
+      if (o.isDeleted === true) {
+        trashedBaseIds.add(o.id.trim().replace(/-RZP$/, ''));
+        const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
+        if (pid.length >= 4) trashedPids.add(pid);
+      }
+    });
+
+    let dirtyPending = false;
     const flushable = pendingOrders.filter((ord) => {
-      const hasPid = typeof ord.razorpayPaymentId === 'string' && ord.razorpayPaymentId.trim().length >= 4;
+      const baseId = ord.id.trim().replace(/-RZP$/, '');
+      const pid = (ord.razorpayPaymentId || ord.razorpay_payment_id || '').trim();
+      const blocked =
+        ord.isDeleted === true ||
+        tombIds.has(ord.id.trim()) ||
+        tombIds.has(baseId) ||
+        trashedBaseIds.has(baseId) ||
+        (pid.length >= 4 && (tombPids.has(pid) || trashedPids.has(pid)));
+      if (blocked) {
+        delete pendingMap[ord.id];
+        dirtyPending = true;
+        return false;
+      }
+      const hasPid = pid.length >= 4;
       const isRzp = ord.paymentMethod === 'Online (Razorpay)' || ord.paymentMethod === 'Partial COD';
       return (hasPid && isRzp) || Boolean(firebaseUser && firebaseUser.emailVerified);
     });
+    if (dirtyPending) {
+      writePendingLocalOrders(pendingMap);
+      refreshPendingCounter();
+    }
     if (flushable.length === 0) return;
     flushable.forEach((ord) => {
       void persistOrderToFirestore(ord, true);
     });
-  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin, ordersCloudReady]);
 
   const syncFirebaseUserToCustomer = (user: User) => {
     const email = (user.email || '').trim().toLowerCase();
@@ -1881,21 +2011,58 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     try {
       // Collect all soft-deleted & permanently deleted IDs/paymentIds so sync NEVER resurrects them
-      const excludedOrderIds = new Set<string>(deletedOrderTombstonesRef.current.ids);
+      const excludedOrderIds = new Set<string>();
+      deletedOrderTombstonesRef.current.ids.forEach((id) => {
+        const clean = id.trim();
+        if (clean) {
+          excludedOrderIds.add(clean);
+          excludedOrderIds.add(clean.replace(/-RZP$/, ''));
+        }
+      });
       const excludedPaymentIds = new Set<string>(deletedOrderTombstonesRef.current.paymentIds);
+
+      // Fetch fresh tombstones directly from Firestore right before syncing
+      try {
+        const tombSnap = await getDocs(query(collection(db, 'deletedOrders'), limit(500)));
+        const freshEntries: Array<{ id: string; razorpayPaymentId?: string }> = [];
+        tombSnap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const cleanId = docSnap.id.trim();
+          const pid = typeof d.razorpayPaymentId === 'string' ? d.razorpayPaymentId.trim() : '';
+          if (cleanId) {
+            excludedOrderIds.add(cleanId);
+            excludedOrderIds.add(cleanId.replace(/-RZP$/, ''));
+          }
+          if (pid.length >= 4) excludedPaymentIds.add(pid);
+          freshEntries.push({ id: cleanId, razorpayPaymentId: pid || undefined });
+        });
+        if (freshEntries.length > 0) {
+          recordDeletedOrderTombstones(freshEntries);
+        }
+      } catch (tombReadErr) {
+        console.warn('[RazorpaySync] Fresh deletedOrders read skipped:', tombReadErr);
+      }
+
       ordersRef.current.forEach((o) => {
         if (o.isDeleted === true) {
           excludedOrderIds.add(o.id);
           excludedOrderIds.add(o.id.replace(/-RZP$/, ''));
           const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
-          if (pid) excludedPaymentIds.add(pid);
+          if (pid.length >= 4) excludedPaymentIds.add(pid);
         }
       });
 
       // First flush any pending active local orders cached in this browser to Firestore
       const pendingOrders = readPendingLocalOrders();
       for (const pendingOrd of Object.values(pendingOrders)) {
-        if (pendingOrd.isDeleted === true || excludedOrderIds.has(pendingOrd.id)) {
+        const pBase = pendingOrd.id.trim().replace(/-RZP$/, '');
+        const pPid = (pendingOrd.razorpayPaymentId || pendingOrd.razorpay_payment_id || '').trim();
+        if (
+          pendingOrd.isDeleted === true ||
+          excludedOrderIds.has(pendingOrd.id) ||
+          excludedOrderIds.has(pBase) ||
+          (pPid.length >= 4 && excludedPaymentIds.has(pPid))
+        ) {
           delete pendingOrders[pendingOrd.id];
           writePendingLocalOrders(pendingOrders);
           continue;
@@ -3152,13 +3319,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void persistOrderToFirestore(merged);
   };
 
-  // Persistent Soft Delete -> Moves order to Recycle Bin (isDeleted: true, deletedAt: timestamp)
-  const deleteOrder = (orderId: string) => {
-    if (isExecutive) return;
+  const findMatchingOrderSiblings = (allOrders: Order[], targetOrderId: string): Order[] => {
+    const cleanTarget = targetOrderId.trim();
+    const baseTarget = cleanTarget.replace(/-RZP$/, '');
+    const direct = allOrders.find((o) => o.id === cleanTarget);
+    const directPid = (direct?.razorpayPaymentId || direct?.razorpay_payment_id || '').trim();
+    return allOrders.filter((o) => {
+      if (o.id === cleanTarget) return true;
+      if (o.id.trim().replace(/-RZP$/, '') === baseTarget) return true;
+      if (directPid.length >= 4) {
+        const oPid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
+        if (oPid === directPid) return true;
+      }
+      return false;
+    });
+  };
+
+  // Persistent Soft Delete -> Moves order (& any -RZP duplicate) to Recycle Bin with rollback if Firestore rejects
+  const deleteOrder = async (orderId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (isExecutive) {
+      return { ok: false, error: 'Executive accounts cannot delete orders.' };
+    }
+    const previousOrders = ordersRef.current;
+    const previousPending = readPendingLocalOrders();
+    const siblings = findMatchingOrderSiblings(previousOrders, orderId);
+    const siblingIds = Array.from(new Set([orderId, ...siblings.map((o) => o.id)]));
+    const siblingIdSet = new Set(siblingIds);
     const deletedAtIso = new Date().toISOString();
+
     setOrders((prev) => {
       const next = prev.map((o) =>
-        o.id === orderId ? { ...o, isDeleted: true, deletedAt: deletedAtIso } : o
+        siblingIdSet.has(o.id) ? { ...o, isDeleted: true, deletedAt: deletedAtIso } : o
       );
       try {
         safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
@@ -3167,97 +3358,149 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return next;
     });
-    const pendingOrders = readPendingLocalOrders();
-    if (pendingOrders[orderId]) {
-      pendingOrders[orderId] = {
-        ...pendingOrders[orderId],
-        isDeleted: true,
-        deletedAt: deletedAtIso,
-      };
+    const pendingOrders = { ...previousPending };
+    let pendingChanged = false;
+    siblingIds.forEach((id) => {
+      if (pendingOrders[id]) {
+        pendingOrders[id] = {
+          ...pendingOrders[id],
+          isDeleted: true,
+          deletedAt: deletedAtIso,
+        };
+        pendingChanged = true;
+      }
+    });
+    if (pendingChanged) {
       writePendingLocalOrders(pendingOrders);
       refreshPendingCounter();
     }
-    void (async () => {
-      const ok = await softDeleteOrderDoc(orderId, isFirebaseAdmin, orderMetaRef.current);
-      if (ok) markSyncedNow();
-      void syncSnapshotWithRbacServer();
-    })();
-  };
 
-  // Restore order from Recycle Bin -> Back to Active Orders (isDeleted: false)
-  const restoreOrder = (orderId: string) => {
-    if (isExecutive) return;
-    setOrders((prev) => {
-      const next = prev.map((o) =>
-        o.id === orderId ? { ...o, isDeleted: false, deletedAt: undefined } : o
-      );
+    const results = await Promise.all(
+      siblingIds.map((id) => softDeleteOrderDoc(id, isFirebaseAdmin, orderMetaRef.current))
+    );
+    const firstFailure = results.find((r) => !r.ok);
+    if (firstFailure) {
+      setOrders(previousOrders);
       try {
-        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(previousOrders)));
       } catch {
         // ignore
       }
-      return next;
-    });
-    const pendingOrders = readPendingLocalOrders();
-    if (pendingOrders[orderId]) {
-      pendingOrders[orderId] = {
-        ...pendingOrders[orderId],
-        isDeleted: false,
-        deletedAt: undefined,
-      };
-      writePendingLocalOrders(pendingOrders);
-      refreshPendingCounter();
-    }
-    void (async () => {
-      const ok = await restoreOrderDoc(orderId, isFirebaseAdmin);
-      if (ok) markSyncedNow();
-      void syncSnapshotWithRbacServer();
-    })();
-  };
-
-  // Permanently delete order from Recycle Bin (removes Firestore doc + saves tombstone against Razorpay sync)
-  const permanentlyDeleteOrder = async (orderId: string): Promise<void> => {
-    if (isExecutive) return;
-    const target = ordersRef.current.find((o) => o.id === orderId);
-    const rzpPid = target?.razorpayPaymentId || target?.razorpay_payment_id;
-    recordDeletedOrderTombstones([{ id: orderId, razorpayPaymentId: rzpPid }]);
-
-    setOrders((prev) => {
-      const next = prev.filter((o) => o.id !== orderId);
-      try {
-        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
-      } catch {
-        // ignore
+      if (pendingChanged) {
+        writePendingLocalOrders(previousPending);
+        refreshPendingCounter();
       }
-      return next;
-    });
-    const pendingOrders = readPendingLocalOrders();
-    if (pendingOrders[orderId]) {
-      delete pendingOrders[orderId];
-      writePendingLocalOrders(pendingOrders);
-      refreshPendingCounter();
+      return {
+        ok: false,
+        error: firstFailure.error || 'Could not move order to Recycle Bin in Firestore.',
+      };
     }
-    const ok = await permanentlyDeleteOrderDoc(orderId, rzpPid, isFirebaseAdmin, orderMetaRef.current);
-    if (ok) markSyncedNow();
+
+    markSyncedNow();
     void syncSnapshotWithRbacServer();
+    return { ok: true };
   };
 
-  // Permanently delete ALL orders currently in Recycle Bin
-  const emptyRecycleBin = async (): Promise<{ deletedCount: number }> => {
-    if (isExecutive) return { deletedCount: 0 };
-    const trash = ordersRef.current.filter((o) => o.isDeleted === true);
-    if (trash.length === 0) return { deletedCount: 0 };
+  // Restore order (& any -RZP duplicate) from Recycle Bin -> Back to Active Orders with rollback if Firestore rejects
+  const restoreOrder = async (orderId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (isExecutive) {
+      return { ok: false, error: 'Executive accounts cannot restore orders.' };
+    }
+    const previousOrders = ordersRef.current;
+    const previousPending = readPendingLocalOrders();
+    const siblings = findMatchingOrderSiblings(previousOrders, orderId);
+    const siblingIds = Array.from(new Set([orderId, ...siblings.map((o) => o.id)]));
+    const siblingIdSet = new Set(siblingIds);
+
+    setOrders((prev) => {
+      const next = prev.map((o) =>
+        siblingIdSet.has(o.id) ? { ...o, isDeleted: false, deletedAt: undefined } : o
+      );
+      try {
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    const pendingOrders = { ...previousPending };
+    let pendingChanged = false;
+    siblingIds.forEach((id) => {
+      if (pendingOrders[id]) {
+        pendingOrders[id] = {
+          ...pendingOrders[id],
+          isDeleted: false,
+          deletedAt: undefined,
+        };
+        pendingChanged = true;
+      }
+    });
+    if (pendingChanged) {
+      writePendingLocalOrders(pendingOrders);
+      refreshPendingCounter();
+    }
+
+    const results = await Promise.all(
+      siblingIds.map((id) => restoreOrderDoc(id, isFirebaseAdmin))
+    );
+    const firstFailure = results.find((r) => !r.ok);
+    if (firstFailure) {
+      setOrders(previousOrders);
+      try {
+        safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(previousOrders)));
+      } catch {
+        // ignore
+      }
+      if (pendingChanged) {
+        writePendingLocalOrders(previousPending);
+        refreshPendingCounter();
+      }
+      return {
+        ok: false,
+        error: firstFailure.error || 'Could not restore order in Firestore.',
+      };
+    }
+
+    markSyncedNow();
+    void syncSnapshotWithRbacServer();
+    return { ok: true };
+  };
+
+  // Permanently delete order (& any -RZP duplicate) from Recycle Bin (removes Firestore docs + saves tombstones)
+  const permanentlyDeleteOrder = async (
+    orderId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (isExecutive) {
+      return { ok: false, error: 'Executive accounts cannot permanently delete orders.' };
+    }
+    const previousOrders = ordersRef.current;
+    const siblings = findMatchingOrderSiblings(previousOrders, orderId);
+    const targetMap = new Map<string, string | undefined>();
+    targetMap.set(orderId, undefined);
+    siblings.forEach((o) => {
+      targetMap.set(o.id, o.razorpayPaymentId || o.razorpay_payment_id);
+    });
+    const entries = Array.from(targetMap.entries()).map(([id, pid]) => ({ id, pid }));
+
+    const results = await Promise.all(
+      entries.map(({ id, pid }) =>
+        permanentlyDeleteOrderDoc(id, pid, isFirebaseAdmin, orderMetaRef.current)
+      )
+    );
+    const firstFailure = results.find((r) => !r.ok);
+    if (firstFailure) {
+      return {
+        ok: false,
+        error: firstFailure.error || 'Could not permanently delete order from Firestore.',
+      };
+    }
 
     recordDeletedOrderTombstones(
-      trash.map((o) => ({
-        id: o.id,
-        razorpayPaymentId: o.razorpayPaymentId || o.razorpay_payment_id,
-      }))
+      entries.map(({ id, pid }) => ({ id, razorpayPaymentId: pid }))
     );
-
-    const trashIdSet = new Set(trash.map((o) => o.id));
+    const removedSet = new Set(entries.map((e) => e.id));
     setOrders((prev) => {
-      const next = prev.filter((o) => !trashIdSet.has(o.id));
+      const next = prev.filter((o) => !removedSet.has(o.id));
       try {
         safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
       } catch {
@@ -3267,7 +3510,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     const pendingOrders = readPendingLocalOrders();
     let changedPending = false;
-    trashIdSet.forEach((id) => {
+    removedSet.forEach((id) => {
       if (pendingOrders[id]) {
         delete pendingOrders[id];
         changedPending = true;
@@ -3278,19 +3521,79 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       refreshPendingCounter();
     }
 
-    await Promise.allSettled(
-      trash.map((o) =>
-        permanentlyDeleteOrderDoc(
-          o.id,
-          o.razorpayPaymentId || o.razorpay_payment_id,
-          isFirebaseAdmin,
-          orderMetaRef.current
-        )
-      )
-    );
     markSyncedNow();
     void syncSnapshotWithRbacServer();
-    return { deletedCount: trash.length };
+    return { ok: true };
+  };
+
+  // Permanently delete ALL orders currently in Recycle Bin (& any -RZP duplicates)
+  const emptyRecycleBin = async (): Promise<{
+    deletedCount: number;
+    failedCount?: number;
+    error?: string;
+  }> => {
+    if (isExecutive) {
+      return { deletedCount: 0, error: 'Executive accounts cannot empty Recycle Bin.' };
+    }
+    const previousOrders = ordersRef.current;
+    const trash = previousOrders.filter((o) => o.isDeleted === true);
+    if (trash.length === 0) return { deletedCount: 0 };
+
+    const targetMap = new Map<string, string | undefined>();
+    trash.forEach((o) => {
+      const sibs = findMatchingOrderSiblings(previousOrders, o.id);
+      targetMap.set(o.id, o.razorpayPaymentId || o.razorpay_payment_id);
+      sibs.forEach((s) => {
+        targetMap.set(s.id, s.razorpayPaymentId || s.razorpay_payment_id);
+      });
+    });
+
+    const entries = Array.from(targetMap.entries()).map(([id, pid]) => ({ id, pid }));
+    const results = await Promise.all(
+      entries.map(({ id, pid }) =>
+        permanentlyDeleteOrderDoc(id, pid, isFirebaseAdmin, orderMetaRef.current)
+      )
+    );
+
+    const succeededEntries = entries.filter((_, idx) => results[idx].ok);
+    const failedResults = results.filter((r) => !r.ok);
+    if (succeededEntries.length > 0) {
+      recordDeletedOrderTombstones(
+        succeededEntries.map(({ id, pid }) => ({ id, razorpayPaymentId: pid }))
+      );
+      const removedSet = new Set(succeededEntries.map((e) => e.id));
+      setOrders((prev) => {
+        const next = prev.filter((o) => !removedSet.has(o.id));
+        try {
+          safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      const pendingOrders = readPendingLocalOrders();
+      let changedPending = false;
+      removedSet.forEach((id) => {
+        if (pendingOrders[id]) {
+          delete pendingOrders[id];
+          changedPending = true;
+        }
+      });
+      if (changedPending) {
+        writePendingLocalOrders(pendingOrders);
+        refreshPendingCounter();
+      }
+      markSyncedNow();
+      void syncSnapshotWithRbacServer();
+    }
+
+    const succeededSet = new Set(succeededEntries.map((e) => e.id));
+    const trashDeletedCount = trash.filter((o) => succeededSet.has(o.id)).length;
+    return {
+      deletedCount: trashDeletedCount,
+      failedCount: failedResults.length,
+      error: failedResults[0]?.error,
+    };
   };
 
   const bulkDeleteProducts = (productIds: string[]) => {
@@ -4051,6 +4354,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         products: exposedProducts,
         orders: exposedOrders,
         deletedOrders: exposedDeletedOrders,
+        ordersCloudReady,
         cart,
         wishlist,
         settings: exposedSettings,

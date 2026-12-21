@@ -34,6 +34,8 @@ import { estimateDeliveryByPincode } from './shippingEstimator';
 import { calculateGstBreakdown } from './gstCalculator';
 import {
   db,
+  auth,
+  isAuthorizedAdminEmail,
   OperationType,
   handleFirestoreError,
   sanitizeProductForFirestore,
@@ -1056,12 +1058,20 @@ export async function persistOrderDoc(
   }
 }
 
+function canRunAdminOrderWrite(isFirebaseAdminFlag: boolean): boolean {
+  if (isFirebaseAdminFlag) return true;
+  const user = auth.currentUser;
+  return Boolean(user && user.emailVerified && isAuthorizedAdminEmail(user.email));
+}
+
 export async function softDeleteOrderDoc(
   orderId: string,
   isFirebaseAdmin: boolean,
   orderMetaMap: Map<string, OrderDocMeta>
-): Promise<boolean> {
-  if (!isFirebaseAdmin) return false;
+): Promise<{ ok: boolean; error?: string }> {
+  if (!canRunAdminOrderWrite(isFirebaseAdmin)) {
+    return { ok: false, error: 'Super Admin Google login required to delete orders from Firestore.' };
+  }
   const path = `orders/${orderId}`;
   try {
     await updateDoc(doc(db, 'orders', orderId), {
@@ -1069,23 +1079,30 @@ export async function softDeleteOrderDoc(
       deletedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return true;
+    return { ok: true };
   } catch (error) {
-    const code = (error as { code?: string } | null)?.code;
-    if (code === 'not-found') {
+    const errObj = error as { code?: string; message?: string } | null;
+    if (errObj?.code === 'not-found') {
       orderMetaMap.delete(orderId);
-      return true;
+      return { ok: true };
     }
     console.warn(`[Firestore] Failed to soft-delete ${path}:`, error);
-    return false;
+    return {
+      ok: false,
+      error: errObj?.code
+        ? `Firestore error (${errObj.code}): ${errObj.message || 'Could not move order to Recycle Bin.'}`
+        : errObj?.message || 'Could not move order to Recycle Bin.',
+    };
   }
 }
 
 export async function restoreOrderDoc(
   orderId: string,
   isFirebaseAdmin: boolean
-): Promise<boolean> {
-  if (!isFirebaseAdmin) return false;
+): Promise<{ ok: boolean; error?: string }> {
+  if (!canRunAdminOrderWrite(isFirebaseAdmin)) {
+    return { ok: false, error: 'Super Admin Google login required to restore orders.' };
+  }
   const path = `orders/${orderId}`;
   try {
     await updateDoc(doc(db, 'orders', orderId), {
@@ -1093,10 +1110,16 @@ export async function restoreOrderDoc(
       deletedAt: deleteField(),
       updatedAt: serverTimestamp(),
     });
-    return true;
+    return { ok: true };
   } catch (error) {
+    const errObj = error as { code?: string; message?: string } | null;
     console.warn(`[Firestore] Failed to restore ${path}:`, error);
-    return false;
+    return {
+      ok: false,
+      error: errObj?.code
+        ? `Firestore error (${errObj.code}): ${errObj.message || 'Could not restore order.'}`
+        : errObj?.message || 'Could not restore order.',
+    };
   }
 }
 
@@ -1105,8 +1128,10 @@ export async function permanentlyDeleteOrderDoc(
   razorpayPaymentId: string | undefined,
   isFirebaseAdmin: boolean,
   orderMetaMap: Map<string, OrderDocMeta>
-): Promise<boolean> {
-  if (!isFirebaseAdmin) return false;
+): Promise<{ ok: boolean; error?: string }> {
+  if (!canRunAdminOrderWrite(isFirebaseAdmin)) {
+    return { ok: false, error: 'Super Admin Google login required to permanently delete orders.' };
+  }
   const path = `orders/${orderId}`;
   const cleanId = orderId.trim();
   const cleanRzpPid = (razorpayPaymentId || '').trim().slice(0, 100);
@@ -1128,15 +1153,20 @@ export async function permanentlyDeleteOrderDoc(
   try {
     await deleteDoc(doc(db, 'orders', orderId));
     orderMetaMap.delete(orderId);
-    return true;
+    return { ok: true };
   } catch (error) {
-    const code = (error as { code?: string } | null)?.code;
-    if (code === 'not-found') {
+    const errObj = error as { code?: string; message?: string } | null;
+    if (errObj?.code === 'not-found') {
       orderMetaMap.delete(orderId);
-      return true;
+      return { ok: true };
     }
     console.warn(`[Firestore] Failed to permanently delete ${path}:`, error);
-    return false;
+    return {
+      ok: false,
+      error: errObj?.code
+        ? `Firestore error (${errObj.code}): ${errObj.message || 'Could not permanently delete order.'}`
+        : errObj?.message || 'Could not permanently delete order.',
+    };
   }
 }
 
@@ -1145,7 +1175,8 @@ export async function deleteOrderDoc(
   isFirebaseAdmin: boolean,
   orderMetaMap: Map<string, OrderDocMeta>
 ): Promise<boolean> {
-  return permanentlyDeleteOrderDoc(orderId, undefined, isFirebaseAdmin, orderMetaMap);
+  const res = await permanentlyDeleteOrderDoc(orderId, undefined, isFirebaseAdmin, orderMetaMap);
+  return res.ok;
 }
 
 export async function persistSettingsDoc(

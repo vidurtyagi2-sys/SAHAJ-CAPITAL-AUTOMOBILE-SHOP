@@ -2553,21 +2553,25 @@ ${deliveryMetaHtml}
             });
             if (!r.ok) return;
             const d = (await r.json().catch(() => ({}))) as {
-              documents?: Array<{ fields?: Record<string, Record<string, unknown>> }>;
+              documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
             };
             for (const docItem of Array.isArray(d.documents) ? d.documents : []) {
               const f = docItem.fields || {};
               if (onlySoftDeleted && f.isDeleted?.booleanValue !== true) continue;
-              const idVal = typeof f.id?.stringValue === 'string' ? f.id.stringValue.trim() : '';
+              const nameDocId =
+                typeof docItem.name === 'string' ? docItem.name.split('/').pop()?.trim() || '' : '';
+              const fieldDocId = typeof f.id?.stringValue === 'string' ? f.id.stringValue.trim() : '';
               const pidVal =
                 typeof f.razorpayPaymentId?.stringValue === 'string'
                   ? f.razorpayPaymentId.stringValue.trim()
                   : typeof f.razorpay_payment_id?.stringValue === 'string'
                     ? f.razorpay_payment_id.stringValue.trim()
                     : '';
-              if (idVal) {
-                excludedOrderIds.add(idVal);
-                excludedOrderIds.add(idVal.replace(/-RZP$/, ''));
+              for (const idVal of [nameDocId, fieldDocId]) {
+                if (idVal) {
+                  excludedOrderIds.add(idVal);
+                  excludedOrderIds.add(idVal.replace(/-RZP$/, ''));
+                }
               }
               if (pidVal) excludedPaymentIds.add(pidVal);
             }

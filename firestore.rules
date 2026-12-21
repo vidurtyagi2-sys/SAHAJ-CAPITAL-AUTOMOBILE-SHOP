@@ -523,16 +523,16 @@ service cloud.firestore {
         );
 
       allow update: if isValidId(orderId)
-        && isValidOrder(incoming())
-        && incoming().id == existing().id
-        && incoming().customerUid == existing().customerUid
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           // Tier 1: Store Admin can update order status, shipping AWB, payment status, or customer corrections
           (
             isVerifiedSignedIn()
             && isAdmin()
+            && isValidOrder(incoming())
+            && incoming().id == existing().id
+            && incoming().customerUid == existing().customerUid
+            && incoming().createdAt == existing().createdAt
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'customer', 'items', 'subtotal', 'discount', 'shippingFee', 'total',
               'paymentMethod', 'paymentMode', 'paymentStatus',
@@ -548,9 +548,25 @@ service cloud.firestore {
             ])
           )
           ||
+          // Tier 1b: Store Admin Soft-Delete / Restore (Recycle Bin) — safe even on legacy order docs
+          (
+            isVerifiedSignedIn()
+            && isAdmin()
+            && (!('id' in existing()) || incoming().id == existing().id)
+            && incoming().isDeleted is bool
+            && (!('deletedAt' in incoming()) || incoming().deletedAt is timestamp)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isDeleted', 'deletedAt', 'updatedAt'
+            ])
+          )
+          ||
           // Tier 2: Owning customer can only cancel a non-terminal order (Terminal State Locking)
           (
             isVerifiedSignedIn()
+            && isValidOrder(incoming())
+            && incoming().id == existing().id
+            && incoming().customerUid == existing().customerUid
+            && incoming().createdAt == existing().createdAt
             && existing().customerUid == request.auth.uid
             && existing().orderStatus in ['pending', 'confirmed']
             && incoming().orderStatus == 'cancelled'
@@ -559,7 +575,11 @@ service cloud.firestore {
           ||
           // Tier 3: Step B Razorpay Payment Confirmation (One-way state-locked transition from Pending Payment -> Confirmed)
           (
-            existing().orderStatus == 'pending'
+            isValidOrder(incoming())
+            && incoming().id == existing().id
+            && incoming().customerUid == existing().customerUid
+            && incoming().createdAt == existing().createdAt
+            && existing().orderStatus == 'pending'
             && existing().paymentStatus == 'pending'
             && (
               (isVerifiedSignedIn() && existing().customerUid == request.auth.uid)

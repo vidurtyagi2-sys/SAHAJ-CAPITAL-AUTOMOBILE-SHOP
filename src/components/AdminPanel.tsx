@@ -47,6 +47,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     products,
     orders,
     deletedOrders,
+    ordersCloudReady,
     customerAccounts,
     settings,
     categories,
@@ -203,13 +204,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   };
 
   useEffect(() => {
-    if (!isSuperAdmin || isExecutive || !firebaseState.user || hasAutoSyncedRazorpayRef.current) {
+    if (
+      !isSuperAdmin ||
+      isExecutive ||
+      !firebaseState.user ||
+      !ordersCloudReady ||
+      hasAutoSyncedRazorpayRef.current
+    ) {
       return;
     }
     hasAutoSyncedRazorpayRef.current = true;
     void handleSyncRazorpayOrders(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSuperAdmin, isExecutive, firebaseState.user]);
+  }, [isSuperAdmin, isExecutive, firebaseState.user, ordersCloudReady]);
 
   // Derived metrics & filtered views
   const totalRevenue = orders.reduce((sum, o) => {
@@ -925,15 +932,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           }}
           orderToDelete={orderToDelete}
           onCancelDeleteOrder={() => setOrderToDelete(null)}
-          onConfirmDeleteOrder={() => {
+          onConfirmDeleteOrder={async () => {
             if (!orderToDelete) return;
             const deletedId = orderToDelete.id;
-            deleteOrder(deletedId);
             setOrderToDelete(null);
-            showToast(
-              `✓ Order #${deletedId} moved to Recycle Bin`,
-              'Saved in Firestore. You can restore it or delete it forever from the Recycle Bin tab.'
-            );
+            const res = await deleteOrder(deletedId);
+            if (res.ok) {
+              showToast(
+                `✓ Order #${deletedId} moved to Recycle Bin`,
+                'Saved in Firestore. You can restore it or delete it forever from the Recycle Bin tab.'
+              );
+            } else {
+              showToast(
+                `Could not delete Order #${deletedId}`,
+                res.error || 'Firestore rejected the delete request. Order was kept active.',
+                undefined,
+                8000
+              );
+            }
           }}
         />
       )}

@@ -14,9 +14,9 @@ import {
 
 interface AdminRecycleBinTabProps {
   deletedOrders: Order[];
-  onRestoreOrder: (orderId: string) => void;
-  onPermanentlyDeleteOrder: (orderId: string) => Promise<void>;
-  onEmptyRecycleBin: () => Promise<{ deletedCount: number }>;
+  onRestoreOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
+  onPermanentlyDeleteOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
+  onEmptyRecycleBin: () => Promise<{ deletedCount: number; failedCount?: number; error?: string }>;
   onNotify: (msg: string, sub?: string) => void;
 }
 
@@ -46,12 +46,24 @@ export const AdminRecycleBinTab: React.FC<AdminRecycleBinTabProps> = ({
     );
   }, [deletedOrders, searchQuery]);
 
-  const handleRestore = (order: Order) => {
-    onRestoreOrder(order.id);
-    onNotify(
-      `✓ Order #${order.id} restored!`,
-      'Moved back to Active Orders list and synced with Firestore.'
-    );
+  const handleRestore = async (order: Order) => {
+    setBusyId(order.id);
+    try {
+      const res = await onRestoreOrder(order.id);
+      if (res.ok) {
+        onNotify(
+          `✓ Order #${order.id} restored!`,
+          'Moved back to Active Orders list and synced with Firestore.'
+        );
+      } else {
+        onNotify(
+          `Could not restore #${order.id}`,
+          res.error || 'Firestore rejected the restore request. Order stayed in Recycle Bin.'
+        );
+      }
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleConfirmPermanentDelete = async () => {
@@ -59,12 +71,19 @@ export const AdminRecycleBinTab: React.FC<AdminRecycleBinTabProps> = ({
     const targetId = confirmPermanentOrder.id;
     setBusyId(targetId);
     try {
-      await onPermanentlyDeleteOrder(targetId);
+      const res = await onPermanentlyDeleteOrder(targetId);
       setConfirmPermanentOrder(null);
-      onNotify(
-        `Permanently deleted #${targetId}`,
-        'Order removed forever from database and blocked from auto-sync recovery.'
-      );
+      if (res.ok) {
+        onNotify(
+          `Permanently deleted #${targetId}`,
+          'Order removed forever from database and blocked from auto-sync recovery.'
+        );
+      } else {
+        onNotify(
+          `Could not permanently delete #${targetId}`,
+          res.error || 'Firestore rejected the permanent delete request.'
+        );
+      }
     } finally {
       setBusyId(null);
     }
@@ -75,10 +94,17 @@ export const AdminRecycleBinTab: React.FC<AdminRecycleBinTabProps> = ({
     try {
       const res = await onEmptyRecycleBin();
       setShowEmptyConfirm(false);
-      onNotify(
-        `Recycle Bin emptied (${res.deletedCount} order${res.deletedCount === 1 ? '' : 's'})`,
-        'All trashed orders were permanently removed from Firestore.'
-      );
+      if (res.failedCount && res.failedCount > 0) {
+        onNotify(
+          `Deleted ${res.deletedCount}, failed ${res.failedCount} order(s)`,
+          res.error || 'Some orders could not be removed from Firestore.'
+        );
+      } else {
+        onNotify(
+          `Recycle Bin emptied (${res.deletedCount} order${res.deletedCount === 1 ? '' : 's'})`,
+          'All trashed orders were permanently removed from Firestore.'
+        );
+      }
     } finally {
       setEmptying(false);
     }
@@ -218,11 +244,15 @@ export const AdminRecycleBinTab: React.FC<AdminRecycleBinTabProps> = ({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleRestore(order)}
+                  onClick={() => void handleRestore(order)}
                   disabled={busyId === order.id}
-                  className="px-3.5 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  className="px-3.5 py-2 bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-60 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  {busyId === order.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
                   <span>Restore</span>
                 </button>
                 <button
