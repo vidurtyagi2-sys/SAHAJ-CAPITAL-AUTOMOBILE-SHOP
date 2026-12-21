@@ -1465,9 +1465,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     await signOut(auth);
   };
 
-  const fetchExecutiveWorkspace = async (tokenOverride?: string) => {
+  const fetchExecutiveWorkspace = async (
+    tokenOverride?: string
+  ): Promise<{ ok: boolean; unauthorized?: boolean }> => {
     const token = tokenOverride || staffSession?.token;
-    if (!token) return;
+    if (!token) return { ok: false, unauthorized: true };
     try {
       const resp = await fetch(apiUrl('/api/staff/workspace'), {
         headers: {
@@ -1480,10 +1482,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAdminMode(false);
         safeSessionRemove('sahaj_staff_session');
         safeSessionRemove('sahaj_admin_mode');
-        return;
+        return { ok: false, unauthorized: true };
       }
       const data = await resp.json().catch(() => null);
-      if (!resp.ok || !data) return;
+      if (!resp.ok || !data) return { ok: false };
       setExecutiveWorkspace({
         products: Array.isArray(data.products) ? data.products : [],
         orders: Array.isArray(data.orders) ? data.orders : [],
@@ -1496,8 +1498,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         settings: data.settings ? mergeFirestoreSettingsDoc(INITIAL_SETTINGS, data.settings) : INITIAL_SETTINGS,
         myApprovalRequests: Array.isArray(data.myApprovalRequests) ? data.myApprovalRequests : [],
       });
+      return { ok: true };
     } catch {
-      // Ignore transient network errors
+      // Ignore transient network errors without logging out active session
+      return { ok: false };
     }
   };
 
@@ -1509,7 +1513,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const resp = await fetch(apiUrl('/api/staff/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password: password.trim() }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         success?: boolean;
@@ -1527,9 +1531,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         staff: data.staff,
         expiresInMs: data.expiresInMs || 12 * 60 * 60 * 1000,
       };
+      // Verify session & load masked workspace BEFORE updating staffSession/adminMode
+      // so the login modal never silently closes on a 401/expired token.
+      const workspaceRes = await fetchExecutiveWorkspace(nextSession.token);
+      if (workspaceRes.unauthorized) {
+        return {
+          success: false,
+          error: 'Executive session could not be initialized. Please try signing in again.',
+        };
+      }
       setStaffSession(nextSession);
       safeWriteSessionJson('sahaj_staff_session', nextSession);
-      await fetchExecutiveWorkspace(nextSession.token);
       setAdminMode(true);
       safeSessionSet('sahaj_admin_mode', 'true');
       return { success: true };

@@ -13,6 +13,8 @@ import {
   EyeOff,
   Power,
   X,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { StaffAccount, StaffStatus } from '../../types';
@@ -42,6 +44,16 @@ export const AdminStaffTab: React.FC = () => {
   // Delete Confirmation Target
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
+  // Ephemeral in-memory credentials banner shown right after account creation (never persisted)
+  const [createdCredentials, setCreatedCredentials] = useState<{
+    name: string;
+    email: string;
+    password: string;
+    firestoreSynced: boolean;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
+  const [firestoreSyncWarning, setFirestoreSyncWarning] = useState(false);
+
   const getToken = async () => (await auth.currentUser?.getIdToken().catch(() => '')) || '';
 
   const loadStaff = useCallback(async () => {
@@ -55,12 +67,14 @@ export const AdminStaffTab: React.FC = () => {
       });
       const data = (await resp.json().catch(() => ({}))) as {
         staff?: StaffAccount[];
+        firestoreSynced?: boolean;
         error?: string;
       };
       if (!resp.ok) {
         setErrorMsg(data.error || 'Failed to load executive accounts.');
       } else {
         setStaffList(Array.isArray(data.staff) ? data.staff : []);
+        setFirestoreSyncWarning(data.firestoreSynced === false);
       }
     } catch {
       setErrorMsg('Unable to reach server to fetch executive accounts.');
@@ -85,6 +99,21 @@ export const AdminStaffTab: React.FC = () => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+    setCreatedCredentials(null);
+    setCopiedCreds(false);
+
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
+    if (!cleanName || !cleanEmail.includes('@')) {
+      setErrorMsg('Please enter a valid full name and email address.');
+      return;
+    }
+    if (cleanPassword.length < 6) {
+      setErrorMsg('Password must be at least 6 characters (without leading/trailing spaces).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const token = await getToken();
@@ -95,30 +124,55 @@ export const AdminStaffTab: React.FC = () => {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim().toLowerCase(),
-          password,
+          name: cleanName,
+          email: cleanEmail,
+          password: cleanPassword,
           status,
         }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         staff?: StaffAccount;
+        firestoreSynced?: boolean;
         error?: string;
       };
       if (!resp.ok || !data.staff) {
         setErrorMsg(data.error || 'Unable to create executive account.');
         return;
       }
+      const synced = data.firestoreSynced !== false;
+      setFirestoreSyncWarning(!synced);
       setStaffList((prev) => [data.staff!, ...prev]);
+      setCreatedCredentials({
+        name: data.staff.name,
+        email: data.staff.email,
+        password: cleanPassword,
+        firestoreSynced: synced,
+      });
       setName('');
       setEmail('');
       setPassword('');
       setStatus('Active');
-      setSuccessMsg(`Executive account created for ${data.staff.email}.`);
+      setSuccessMsg(
+        synced
+          ? `Executive account created and synced to cloud for ${data.staff.email}.`
+          : `Executive account created for ${data.staff.email}, but cloud sync is pending.`
+      );
     } catch {
       setErrorMsg('Unable to create executive account.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCopyCredentials = async () => {
+    if (!createdCredentials) return;
+    const text = `Executive Login Details\nName: ${createdCredentials.name}\nEmail: ${createdCredentials.email}\nPassword: ${createdCredentials.password}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCreds(true);
+      setTimeout(() => setCopiedCreds(false), 2500);
+    } catch {
+      setErrorMsg('Could not copy automatically. Please select and copy the details manually.');
     }
   };
 
@@ -156,6 +210,11 @@ export const AdminStaffTab: React.FC = () => {
     if (!resetTarget) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+    const cleanNewPassword = resetPasswordInput.trim();
+    if (cleanNewPassword.length < 6) {
+      setErrorMsg('New password must be at least 6 characters (without leading/trailing spaces).');
+      return;
+    }
     setSubmitting(true);
     try {
       const token = await getToken();
@@ -165,16 +224,18 @@ export const AdminStaffTab: React.FC = () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ newPassword: resetPasswordInput }),
+        body: JSON.stringify({ newPassword: cleanNewPassword }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         staff?: StaffAccount;
+        firestoreSynced?: boolean;
         error?: string;
       };
       if (!resp.ok || !data.staff) {
         setErrorMsg(data.error || 'Password reset failed.');
         return;
       }
+      setFirestoreSyncWarning(data.firestoreSynced === false);
       setStaffList((prev) => prev.map((s) => (s.id === resetTarget.id ? data.staff! : s)));
       setSuccessMsg(`Password updated for ${resetTarget.email}.`);
       setResetTarget(null);
@@ -241,10 +302,68 @@ export const AdminStaffTab: React.FC = () => {
         </div>
       )}
 
+      {firestoreSyncWarning && (
+        <div className="p-3 bg-amber-950/50 border border-amber-500/50 rounded-xl text-amber-200 text-xs flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Cloud backup sync is pending for staff accounts. Accounts work on this server right now, and clicking Refresh after Firestore rules finish deploying will sync them permanently.
+          </span>
+        </div>
+      )}
+
       {successMsg && (
         <div className="p-3 bg-emerald-950/50 border border-emerald-500/50 rounded-xl text-emerald-200 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{successMsg}</span>
+        </div>
+      )}
+
+      {createdCredentials && (
+        <div className="p-4 bg-emerald-950/40 border border-emerald-500/50 rounded-2xl text-xs space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 text-emerald-300 font-bold">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Executive Account Ready — Copy Login Details</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCreatedCredentials(null);
+                setCopiedCreds(false);
+              }}
+              aria-label="Dismiss login details"
+              className="text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-950/60 border border-slate-800 rounded-xl p-3 font-mono text-[11px] text-slate-200">
+            <div>
+              <div className="text-[10px] font-sans font-semibold text-slate-400 uppercase">Name</div>
+              <div className="truncate">{createdCredentials.name}</div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans font-semibold text-slate-400 uppercase">Email</div>
+              <div className="truncate">{createdCredentials.email}</div>
+            </div>
+            <div>
+              <div className="text-[10px] font-sans font-semibold text-slate-400 uppercase">Password</div>
+              <div className="truncate">{createdCredentials.password}</div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-400">
+              Shown once right after creation. Closing this banner clears the password from screen.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopyCredentials()}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {copiedCreds ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedCreds ? 'Copied!' : 'Copy Login Details'}</span>
+            </button>
+          </div>
         </div>
       )}
 

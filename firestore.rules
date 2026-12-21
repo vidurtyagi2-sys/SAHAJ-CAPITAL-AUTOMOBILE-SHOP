@@ -401,6 +401,26 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStaffAccount(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'email', 'passwordSalt', 'passwordHash', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'passwordSalt', 'passwordHash', 'status', 'createdBy', 'lastLoginAt', 'passwordChangedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 128
+        && data.passwordHash is string && data.passwordHash.size() >= 64 && data.passwordHash.size() <= 256
+        && data.status in ['Active', 'Inactive']
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 120
+        && (!('lastLoginAt' in data) || (data.lastLoginAt is string && data.lastLoginAt.size() <= 64))
+        && (!('passwordChangedAt' in data) || (data.passwordChangedAt is string && data.passwordChangedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection 1: /products/{productId} (Public Catalog, Admin-Only Writes)
     // =========================================================================
@@ -933,6 +953,36 @@ service cloud.firestore {
       allow delete: if isVerifiedSignedIn()
         && isValidId(requestId)
         && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection 11: /staffAccounts/{staffId} (Strictly Super-Admin-Only Executive Credentials)
+    // =========================================================================
+    match /staffAccounts/{staffId} {
+      allow get: if isBootstrappedAdmin()
+        && isValidId(staffId);
+
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isBootstrappedAdmin()
+        && isValidId(staffId)
+        && isValidStaffAccount(incoming())
+        && incoming().id == staffId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isBootstrappedAdmin()
+        && isValidId(staffId)
+        && isValidStaffAccount(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'passwordSalt', 'passwordHash', 'status', 'lastLoginAt', 'passwordChangedAt', 'updatedAt'
+        ]);
+
+      allow delete: if isBootstrappedAdmin()
+        && isValidId(staffId);
     }
   }
 }

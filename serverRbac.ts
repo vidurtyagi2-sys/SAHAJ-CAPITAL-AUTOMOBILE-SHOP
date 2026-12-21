@@ -18,6 +18,11 @@ export type ApprovalItemType =
 export type ApprovalActionType = 'edit' | 'delete';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export interface FirebaseRbacConfig {
+  projectId: string;
+  firestoreDatabaseId: string;
+}
+
 export interface ServerStaffRecord {
   id: string;
   name: string;
@@ -29,6 +34,7 @@ export interface ServerStaffRecord {
   updatedAt: string;
   createdBy: string;
   lastLoginAt?: string;
+  passwordChangedAt?: string;
 }
 
 export interface ServerApprovalRequest {
@@ -112,11 +118,79 @@ export interface StaffSessionEntry {
   expiresAt: number;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = process.env.RBAC_DATA_DIR?.trim()
+  ? path.resolve(process.env.RBAC_DATA_DIR.trim())
+  : path.resolve(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'rbac-db.json');
 const STAFF_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+// Signed stateless staff session tokens (HMAC-SHA256) so sessions survive Render restarts/sleep
+const STAFF_TOKEN_PREFIX = 'sx1';
+const STAFF_SIGNING_KEY: Buffer = (() => {
+  const explicit = (process.env.STAFF_SESSION_SECRET || process.env.SESSION_SECRET || '').trim();
+  if (explicit) {
+    return crypto.createHash('sha256').update(`sahaj-staff-session-v1:${explicit}`).digest();
+  }
+  const existingServerSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  if (existingServerSecret) {
+    return crypto
+      .createHash('sha256')
+      .update(`sahaj-staff-session-v1:${existingServerSecret}`)
+      .digest();
+  }
+  return crypto.randomBytes(32);
+})();
+
 const staffSessions = new Map<string, StaffSessionEntry>();
+const revokedStaffTokens = new Set<string>();
+const revokedStaffBeforeMs = new Map<string, number>();
+const deletedStaffIds = new Set<string>();
+
+function createSignedStaffToken(entry: StaffSessionEntry): string {
+  const payloadB64 = Buffer.from(JSON.stringify(entry), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', STAFF_SIGNING_KEY)
+    .update(`${STAFF_TOKEN_PREFIX}.${payloadB64}`)
+    .digest('base64url');
+  return `${STAFF_TOKEN_PREFIX}.${payloadB64}.${sigB64}`;
+}
+
+function verifySignedStaffToken(token: string): StaffSessionEntry | null {
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== STAFF_TOKEN_PREFIX) return null;
+  const [, payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', STAFF_SIGNING_KEY)
+    .update(`${STAFF_TOKEN_PREFIX}.${payloadB64}`)
+    .digest('base64url');
+  const bufA = Buffer.from(sigB64, 'utf8');
+  const bufB = Buffer.from(expectedSig, 'utf8');
+  if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as Partial<StaffSessionEntry>;
+    if (
+      typeof parsed.staffId !== 'string' ||
+      typeof parsed.email !== 'string' ||
+      typeof parsed.name !== 'string' ||
+      typeof parsed.createdAt !== 'number' ||
+      typeof parsed.expiresAt !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      staffId: parsed.staffId,
+      email: parsed.email,
+      name: parsed.name,
+      createdAt: parsed.createdAt,
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function getRbacSitemapData(): {
   workspaceSnapshot: WorkspaceSnapshot;
@@ -231,6 +305,244 @@ function sanitizeStaffPublic(rec: ServerStaffRecord) {
     createdBy: rec.createdBy,
     lastLoginAt: rec.lastLoginAt,
   };
+}
+
+function getFirestoreString(field: unknown): string {
+  if (field && typeof field === 'object' && 'stringValue' in field) {
+    const val = (field as { stringValue?: unknown }).stringValue;
+    return typeof val === 'string' ? val : '';
+  }
+  if (field && typeof field === 'object' && 'timestampValue' in field) {
+    const val = (field as { timestampValue?: unknown }).timestampValue;
+    return typeof val === 'string' ? val : '';
+  }
+  return '';
+}
+
+function extractBearerToken(authHeader: string | undefined): string {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return '';
+  return authHeader.slice(7).trim();
+}
+
+async function listStaffAccountsFromFirestore(
+  firebaseCfg: FirebaseRbacConfig | null,
+  superAdminIdToken: string
+): Promise<ServerStaffRecord[] | null> {
+  if (!firebaseCfg?.projectId || !superAdminIdToken) return null;
+  const dbId = firebaseCfg.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseCfg.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/staffAccounts?pageSize=200`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${superAdminIdToken}`,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      if (resp.status !== 404) {
+        const body = await resp.text().catch(() => '');
+        console.warn(`[RBAC/Firestore] List staffAccounts failed (${resp.status}):`, body.slice(0, 240));
+      }
+      return null;
+    }
+    const data = (await resp.json().catch(() => ({}))) as {
+      documents?: Array<{ fields?: Record<string, unknown> }>;
+    };
+    const docs = Array.isArray(data.documents) ? data.documents : [];
+    const results: ServerStaffRecord[] = [];
+    for (const doc of docs) {
+      const f = doc.fields || {};
+      const id = getFirestoreString(f.id).trim();
+      const name = getFirestoreString(f.name).trim();
+      const email = getFirestoreString(f.email).trim().toLowerCase();
+      const passwordSalt = getFirestoreString(f.passwordSalt);
+      const passwordHash = getFirestoreString(f.passwordHash);
+      const statusRaw = getFirestoreString(f.status);
+      const status: StaffStatus = statusRaw === 'Inactive' ? 'Inactive' : 'Active';
+      const createdBy = getFirestoreString(f.createdBy).trim() || SUPER_ADMIN_EMAIL;
+      const createdAt = getFirestoreString(f.createdAt) || new Date().toISOString();
+      const updatedAt = getFirestoreString(f.updatedAt) || createdAt;
+      const lastLoginAt = getFirestoreString(f.lastLoginAt) || undefined;
+      const passwordChangedAt = getFirestoreString(f.passwordChangedAt) || undefined;
+      if (!id || !name || !email || !passwordSalt || !passwordHash) continue;
+      results.push({
+        id,
+        name,
+        email,
+        passwordSalt,
+        passwordHash,
+        status,
+        createdAt,
+        updatedAt,
+        createdBy,
+        ...(lastLoginAt ? { lastLoginAt } : {}),
+        ...(passwordChangedAt ? { passwordChangedAt } : {}),
+      });
+    }
+    return results;
+  } catch (err) {
+    console.warn('[RBAC/Firestore] List staffAccounts error:', err);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function upsertStaffAccountToFirestore(
+  firebaseCfg: FirebaseRbacConfig | null,
+  superAdminIdToken: string,
+  rec: ServerStaffRecord,
+  isNew: boolean
+): Promise<boolean> {
+  if (!firebaseCfg?.projectId || !superAdminIdToken) return false;
+  const dbId = firebaseCfg.firestoreDatabaseId || '(default)';
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseCfg.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents:commit`;
+  const docName = `projects/${firebaseCfg.projectId}/databases/${dbId}/documents/staffAccounts/${rec.id}`;
+
+  const fields: Record<string, { stringValue: string }> = {
+    id: { stringValue: rec.id },
+    name: { stringValue: rec.name.slice(0, 100) },
+    email: { stringValue: rec.email.toLowerCase().slice(0, 120) },
+    passwordSalt: { stringValue: rec.passwordSalt },
+    passwordHash: { stringValue: rec.passwordHash },
+    status: { stringValue: rec.status },
+    createdBy: { stringValue: rec.createdBy.slice(0, 120) },
+  };
+  if (rec.lastLoginAt) fields.lastLoginAt = { stringValue: rec.lastLoginAt.slice(0, 64) };
+  if (rec.passwordChangedAt) {
+    fields.passwordChangedAt = { stringValue: rec.passwordChangedAt.slice(0, 64) };
+  }
+
+  const runWrite = async (createMode: boolean): Promise<number> => {
+    const fieldTransforms = createMode
+      ? [
+          { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+          { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ]
+      : [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }];
+
+    const writeObj: Record<string, unknown> = {
+      update: { name: docName, fields },
+      updateTransforms: fieldTransforms,
+    };
+    if (createMode) {
+      writeObj.currentDocument = { exists: false };
+    } else {
+      writeObj.updateMask = { fieldPaths: Object.keys(fields) };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const resp = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${superAdminIdToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ writes: [writeObj] }),
+        signal: controller.signal,
+      });
+      if (!resp.ok && resp.status !== 404 && resp.status !== 409) {
+        const body = await resp.text().catch(() => '');
+        console.warn(`[RBAC/Firestore] Upsert staff (${createMode ? 'create' : 'update'}) failed (${resp.status}):`, body.slice(0, 260));
+      }
+      return resp.status;
+    } catch (err) {
+      console.warn('[RBAC/Firestore] Upsert staff error:', err);
+      return 0;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let status = await runWrite(isNew);
+  if (!isNew && status === 404) {
+    status = await runWrite(true);
+  } else if (isNew && status === 409) {
+    status = await runWrite(false);
+  }
+  return status >= 200 && status < 300;
+}
+
+async function deleteStaffAccountFromFirestore(
+  firebaseCfg: FirebaseRbacConfig | null,
+  superAdminIdToken: string,
+  staffId: string
+): Promise<boolean> {
+  if (!firebaseCfg?.projectId || !superAdminIdToken || !staffId) return false;
+  const dbId = firebaseCfg.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseCfg.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents/staffAccounts/${encodeURIComponent(staffId)}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const resp = await fetch(url, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${superAdminIdToken}` },
+      signal: controller.signal,
+    });
+    return resp.ok || resp.status === 404;
+  } catch (err) {
+    console.warn('[RBAC/Firestore] Delete staff error:', err);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function syncStaffCacheWithFirestore(
+  firebaseCfg: FirebaseRbacConfig | null,
+  superAdminIdToken: string
+): Promise<boolean> {
+  const remoteList = await listStaffAccountsFromFirestore(firebaseCfg, superAdminIdToken);
+  if (remoteList === null) return false;
+
+  const byId = new Map<string, ServerStaffRecord>();
+  const remoteIds = new Set<string>();
+  for (const r of remoteList) {
+    remoteIds.add(r.id);
+    byId.set(r.id, r);
+  }
+
+  let changed = false;
+  for (const local of dbCache.staffAccounts) {
+    if (deletedStaffIds.has(local.id)) continue;
+    const remote = byId.get(local.id);
+    if (!remote) {
+      // Backfill legacy local-only executive account into Firestore
+      byId.set(local.id, local);
+      void upsertStaffAccountToFirestore(firebaseCfg, superAdminIdToken, local, true);
+      changed = true;
+    } else {
+      const localMs = Date.parse(local.updatedAt || '') || 0;
+      const remoteMs = Date.parse(remote.updatedAt || '') || 0;
+      if (localMs > remoteMs) {
+        byId.set(local.id, local);
+      }
+    }
+  }
+
+  const merged = Array.from(byId.values()).sort(
+    (a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0)
+  );
+  if (merged.length !== dbCache.staffAccounts.length || changed || remoteIds.size > 0) {
+    dbCache.staffAccounts = merged;
+    saveDatabase(dbCache);
+  }
+  return true;
 }
 
 function appendAuditLog(entry: Omit<ServerAuditLog, 'id' | 'timestamp'>): ServerAuditLog {
@@ -377,32 +689,79 @@ export function getActiveStaffSessionFromHeader(
 ): { session: StaffSessionEntry; staff: ServerStaffRecord } | null {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
-  if (!token) return null;
-  const session = staffSessions.get(token);
+  if (!token || revokedStaffTokens.has(token)) return null;
+
+  let session = staffSessions.get(token) || null;
+  if (!session) {
+    session = verifySignedStaffToken(token);
+  }
   if (!session) return null;
   if (session.expiresAt < Date.now()) {
     staffSessions.delete(token);
     return null;
   }
-  const staff = dbCache.staffAccounts.find((s) => s.id === session.staffId);
-  if (!staff || staff.status !== 'Active') {
+
+  const revokedBefore = revokedStaffBeforeMs.get(session.staffId);
+  if (revokedBefore && session.createdAt <= revokedBefore) {
     staffSessions.delete(token);
     return null;
   }
-  return { session, staff };
+  if (deletedStaffIds.has(session.staffId)) {
+    staffSessions.delete(token);
+    return null;
+  }
+
+  const staff = dbCache.staffAccounts.find((s) => s.id === session.staffId);
+  if (staff) {
+    if (staff.status !== 'Active') {
+      staffSessions.delete(token);
+      return null;
+    }
+    if (staff.passwordChangedAt) {
+      const changedMs = Date.parse(staff.passwordChangedAt);
+      if (Number.isFinite(changedMs) && session.createdAt + 1000 < changedMs) {
+        staffSessions.delete(token);
+        return null;
+      }
+    }
+    return { session, staff };
+  }
+
+  // After a cold server restart (empty local cache), accept valid HMAC-signed active session
+  // until the Super Admin refreshes/syncs the staff registry.
+  if (dbCache.staffAccounts.length === 0 && token.startsWith(`${STAFF_TOKEN_PREFIX}.`)) {
+    const ephemeralStaff: ServerStaffRecord = {
+      id: session.staffId,
+      name: session.name,
+      email: session.email,
+      passwordSalt: '',
+      passwordHash: '',
+      status: 'Active',
+      createdAt: new Date(session.createdAt).toISOString(),
+      updatedAt: new Date(session.createdAt).toISOString(),
+      createdBy: SUPER_ADMIN_EMAIL,
+    };
+    return { session, staff: ephemeralStaff };
+  }
+
+  staffSessions.delete(token);
+  return null;
 }
 
 function revokeStaffTokensById(staffId: string) {
+  revokedStaffBeforeMs.set(staffId, Date.now());
   for (const [token, session] of staffSessions.entries()) {
     if (session.staffId === staffId) {
       staffSessions.delete(token);
+      revokedStaffTokens.add(token);
     }
   }
 }
 
 export function registerRbacRoutes(
   app: Express,
-  isSuperAdminToken: (authHeader: string | undefined) => Promise<boolean>
+  isSuperAdminToken: (authHeader: string | undefined) => Promise<boolean>,
+  firebaseCfg: FirebaseRbacConfig | null = null
 ) {
   const requireSuperAdmin = async (req: Request, res: Response): Promise<boolean> => {
     const ok = await isSuperAdminToken(req.headers.authorization);
@@ -433,12 +792,24 @@ export function registerRbacRoutes(
 
     const staff = dbCache.staffAccounts.find((s) => s.email.toLowerCase() === email);
     if (!staff) {
+      if (dbCache.staffAccounts.length === 0) {
+        res.status(503).json({
+          error:
+            'Staff accounts are syncing after a server restart. Please ask Super Admin to open the Admin Panel once, then try signing in again.',
+        });
+        return;
+      }
       res.status(401).json({ error: 'Invalid staff email or password.' });
       return;
     }
 
-    const computed = hashPassword(password, staff.passwordSalt);
-    if (!safeEqualHex(computed.hash, staff.passwordHash)) {
+    const computedExact = hashPassword(password, staff.passwordSalt);
+    let passwordMatches = safeEqualHex(computedExact.hash, staff.passwordHash);
+    if (!passwordMatches && password.trim() !== password && password.trim().length > 0) {
+      const computedTrimmed = hashPassword(password.trim(), staff.passwordSalt);
+      passwordMatches = safeEqualHex(computedTrimmed.hash, staff.passwordHash);
+    }
+    if (!passwordMatches) {
       res.status(401).json({ error: 'Invalid staff email or password.' });
       return;
     }
@@ -449,14 +820,15 @@ export function registerRbacRoutes(
     }
 
     const now = Date.now();
-    const token = crypto.randomBytes(32).toString('hex');
-    staffSessions.set(token, {
+    const sessionEntry: StaffSessionEntry = {
       staffId: staff.id,
       email: staff.email,
       name: staff.name,
       createdAt: now,
       expiresAt: now + STAFF_SESSION_TTL_MS,
-    });
+    };
+    const token = createSignedStaffToken(sessionEntry);
+    staffSessions.set(token, sessionEntry);
 
     staff.lastLoginAt = new Date(now).toISOString();
     appendAuditLog({
@@ -471,6 +843,7 @@ export function registerRbacRoutes(
     res.json({
       success: true,
       token,
+      expiresInMs: STAFF_SESSION_TTL_MS,
       role: 'executive',
       staff: sanitizeStaffPublic(staff),
     });
@@ -481,6 +854,7 @@ export function registerRbacRoutes(
     if (authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7).trim();
       staffSessions.delete(token);
+      revokedStaffTokens.add(token);
     }
     res.json({ success: true });
   });
@@ -842,6 +1216,8 @@ export function registerRbacRoutes(
   // Sync StoreSnapshot from Super Admin session + return pending Executive entries
   app.post('/api/rbac/sync-snapshot', async (req: Request, res: Response) => {
     if (!(await requireSuperAdmin(req, res))) return;
+    const superAdminIdToken = extractBearerToken(req.headers.authorization);
+    await syncStaffCacheWithFirestore(firebaseCfg, superAdminIdToken);
 
     const body = req.body || {};
     const pendingEntries = [...dbCache.pendingExecutiveEntries];
@@ -888,8 +1264,11 @@ export function registerRbacRoutes(
   app.get('/api/rbac/staff', async (req: Request, res: Response) => {
     dbCache = loadDatabase();
     if (!(await requireSuperAdmin(req, res))) return;
+    const superAdminIdToken = extractBearerToken(req.headers.authorization);
+    const firestoreSynced = await syncStaffCacheWithFirestore(firebaseCfg, superAdminIdToken);
     res.json({
       staff: dbCache.staffAccounts.map(sanitizeStaffPublic),
+      firestoreSynced,
     });
   });
 
@@ -897,10 +1276,13 @@ export function registerRbacRoutes(
   app.post('/api/rbac/staff', async (req: Request, res: Response) => {
     dbCache = loadDatabase();
     if (!(await requireSuperAdmin(req, res))) return;
+    const superAdminIdToken = extractBearerToken(req.headers.authorization);
+    await syncStaffCacheWithFirestore(firebaseCfg, superAdminIdToken);
 
     const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    const password = rawPassword.trim();
     const status: StaffStatus = req.body?.status === 'Inactive' ? 'Inactive' : 'Active';
 
     if (!name || !email || !email.includes('@')) {
@@ -932,8 +1314,10 @@ export function registerRbacRoutes(
       createdAt: nowIso,
       updatedAt: nowIso,
       createdBy: SUPER_ADMIN_EMAIL,
+      passwordChangedAt: nowIso,
     };
 
+    deletedStaffIds.delete(rec.id);
     dbCache.staffAccounts = [rec, ...dbCache.staffAccounts];
     appendAuditLog({
       eventType: 'staff_created',
@@ -946,14 +1330,26 @@ export function registerRbacRoutes(
       summary: `Created executive account for ${rec.name} (${rec.email}) [${rec.status}]`,
     });
     saveDatabase(dbCache);
+    const firestoreSynced = await upsertStaffAccountToFirestore(
+      firebaseCfg,
+      superAdminIdToken,
+      rec,
+      true
+    );
 
-    res.status(201).json({ success: true, staff: sanitizeStaffPublic(rec) });
+    res.status(201).json({
+      success: true,
+      staff: sanitizeStaffPublic(rec),
+      firestoreSynced,
+    });
   });
 
   // Update Executive Account (Name, Status, Password Reset)
   app.patch('/api/rbac/staff/:id', async (req: Request, res: Response) => {
     if (!(await requireSuperAdmin(req, res))) return;
     dbCache = loadDatabase();
+    const superAdminIdToken = extractBearerToken(req.headers.authorization);
+    await syncStaffCacheWithFirestore(firebaseCfg, superAdminIdToken);
 
     const targetId = req.params.id;
     const rec = dbCache.staffAccounts.find((s) => s.id === targetId);
@@ -970,7 +1366,8 @@ export function registerRbacRoutes(
       req.body?.status === 'Active' || req.body?.status === 'Inactive'
         ? (req.body.status as StaffStatus)
         : undefined;
-    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    const rawNewPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    const newPassword = rawNewPassword.trim();
 
     const changes: string[] = [];
     if (nextName && nextName !== rec.name) {
@@ -984,7 +1381,7 @@ export function registerRbacRoutes(
         revokeStaffTokensById(rec.id);
       }
     }
-    if (newPassword) {
+    if (rawNewPassword) {
       if (newPassword.length < 6) {
         res.status(400).json({ error: 'New password must be at least 6 characters.' });
         return;
@@ -992,6 +1389,7 @@ export function registerRbacRoutes(
       const { salt, hash } = hashPassword(newPassword);
       rec.passwordSalt = salt;
       rec.passwordHash = hash;
+      rec.passwordChangedAt = new Date().toISOString();
       revokeStaffTokensById(rec.id);
       appendAuditLog({
         eventType: 'staff_password_reset',
@@ -1020,24 +1418,41 @@ export function registerRbacRoutes(
     }
 
     saveDatabase(dbCache);
-    res.json({ success: true, staff: sanitizeStaffPublic(rec) });
+    const firestoreSynced = await upsertStaffAccountToFirestore(
+      firebaseCfg,
+      superAdminIdToken,
+      rec,
+      false
+    );
+    res.json({ success: true, staff: sanitizeStaffPublic(rec), firestoreSynced });
   });
 
   // Delete Executive Account
   app.delete('/api/rbac/staff/:id', async (req: Request, res: Response) => {
     if (!(await requireSuperAdmin(req, res))) return;
     dbCache = loadDatabase();
+    const superAdminIdToken = extractBearerToken(req.headers.authorization);
 
     const targetId = req.params.id;
     const idx = dbCache.staffAccounts.findIndex((s) => s.id === targetId);
-    if (idx === -1) {
+    let removedName = targetId;
+    if (idx !== -1) {
+      const removed = dbCache.staffAccounts[idx];
+      removedName = `${removed.name} (${removed.email})`;
+      dbCache.staffAccounts.splice(idx, 1);
+    }
+    deletedStaffIds.add(targetId);
+    revokeStaffTokensById(targetId);
+
+    const firestoreDeleted = await deleteStaffAccountFromFirestore(
+      firebaseCfg,
+      superAdminIdToken,
+      targetId
+    );
+    if (idx === -1 && !firestoreDeleted) {
       res.status(404).json({ error: 'Staff account not found.' });
       return;
     }
-
-    const removed = dbCache.staffAccounts[idx];
-    dbCache.staffAccounts.splice(idx, 1);
-    revokeStaffTokensById(removed.id);
 
     appendAuditLog({
       eventType: 'staff_deleted',
@@ -1045,13 +1460,13 @@ export function registerRbacRoutes(
       actorName: 'Super Admin',
       actorRole: 'super_admin',
       targetType: 'staff',
-      targetId: removed.id,
-      targetName: `${removed.name} (${removed.email})`,
-      summary: `Deleted executive account ${removed.name} (${removed.email})`,
+      targetId,
+      targetName: removedName,
+      summary: `Deleted executive account ${removedName}`,
     });
     saveDatabase(dbCache);
 
-    res.json({ success: true });
+    res.json({ success: true, firestoreSynced: firestoreDeleted });
   });
 
   // List All Approval Requests

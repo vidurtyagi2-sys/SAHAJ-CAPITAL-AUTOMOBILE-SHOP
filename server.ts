@@ -4538,7 +4538,7 @@ ${deliveryMetaHtml}
   // --------------------------------------------------------------------------
   // RBAC, Staff Auth, Approval Requests, Audit Logs & DLP Workspace API Routes
   // --------------------------------------------------------------------------
-  registerRbacRoutes(app, isSuperAdminFirebaseToken);
+  registerRbacRoutes(app, isSuperAdminFirebaseToken, FIREBASE_SERVER_CONFIG);
 
   // --------------------------------------------------------------------------
   // Dynamic SEO Sitemap (/sitemap.xml) & Robots (/robots.txt) Routes

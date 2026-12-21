@@ -76,17 +76,18 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     setInfoMsg(null);
 
     const cleanEmail = staffEmail.trim().toLowerCase();
+    const cleanPassword = staffPassword.trim();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setErrorMsg('Please enter your assigned staff email address.');
       return;
     }
-    if (!staffPassword) {
+    if (!cleanPassword) {
       setErrorMsg('Please enter your password.');
       return;
     }
 
     setLoading(true);
-    const res = await loginStaffExecutive(cleanEmail, staffPassword);
+    const res = await loginStaffExecutive(cleanEmail, cleanPassword);
     setLoading(false);
     if (!res.success) {
       setErrorMsg(res.error || 'Invalid executive credentials.');

@@ -991,6 +991,75 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Executive/staff login account stored securely with scrypt-hashed password credentials; strictly restricted to verified Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "passwordSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 256
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Inactive"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "passwordChangedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email",
+        "passwordSalt",
+        "passwordHash",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1071,6 +1140,12 @@
         "$ref": "#/entities/ReturnRequest"
       },
       "description": "Live production return and exchange requests collection alias; write-only create for storefront customers, PII-isolated read/manage strictly for verified store admins."
+    },
+    "/staffAccounts/{staffId}": {
+      "schema": {
+        "$ref": "#/entities/StaffAccount"
+      },
+      "description": "Strictly Super-Admin-only executive/staff account credentials (scrypt salt + hash only; never plaintext passwords) synced across backend restarts and deployments."
     }
   }
 }
