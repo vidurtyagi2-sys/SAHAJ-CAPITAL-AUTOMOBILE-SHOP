@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from './ProductCard';
 import { SparePart } from '../types';
@@ -54,8 +54,72 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
 
   const bikeBarRef = useRef<HTMLDivElement | null>(null);
   const catalogGridTopRef = useRef<HTMLDivElement | null>(null);
+  const categoryTrackRef = useRef<HTMLDivElement | null>(null);
   const lastScrollYRef = useRef<number>(0);
   const isBarFocusedRef = useRef<boolean>(false);
+
+  const [canScrollCatLeft, setCanScrollCatLeft] = useState(false);
+  const [canScrollCatRight, setCanScrollCatRight] = useState(false);
+
+  const updateCategoryScrollButtons = useCallback(() => {
+    const el = categoryTrackRef.current;
+    if (!el) return;
+    setCanScrollCatLeft(el.scrollLeft > 2);
+    setCanScrollCatRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
+
+  useEffect(() => {
+    const el = categoryTrackRef.current;
+    if (!el) return;
+    updateCategoryScrollButtons();
+
+    const handleScroll = () => updateCategoryScrollButtons();
+    el.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', updateCategoryScrollButtons, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => updateCategoryScrollButtons());
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      el.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', updateCategoryScrollButtons);
+      resizeObserver?.disconnect();
+    };
+  }, [categories, updateCategoryScrollButtons]);
+
+  // Keep the selected category button smoothly visible when chosen from dropdown or URL
+  useEffect(() => {
+    const container = categoryTrackRef.current;
+    if (!container) return;
+    const buttons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[data-category-btn]')
+    );
+    const activeBtn = buttons.find((btn) => btn.dataset.categoryBtn === selectedCategory);
+    if (!activeBtn) return;
+
+    const btnLeft = activeBtn.offsetLeft;
+    const btnRight = btnLeft + activeBtn.offsetWidth;
+    const viewLeft = container.scrollLeft;
+    const viewRight = viewLeft + container.clientWidth;
+
+    if (btnLeft < viewLeft || btnRight > viewRight) {
+      const targetLeft = Math.max(0, btnLeft - (container.clientWidth - activeBtn.offsetWidth) / 2);
+      container.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    }
+  }, [selectedCategory]);
+
+  const handleScrollCategories = (direction: 'left' | 'right') => {
+    const el = categoryTrackRef.current;
+    if (!el) return;
+    const scrollStep = Math.max(180, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({
+      left: direction === 'left' ? -scrollStep : scrollStep,
+      behavior: 'smooth',
+    });
+  };
 
   useEffect(() => {
     setDraftSearch(searchQuery);
@@ -551,22 +615,69 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
         </form>
       </div>
 
-      {/* Interactive Category Segmented Bar */}
-      <div className="w-full max-w-full flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-200 scrollbar-none">
-        {['All', ...categories].map((category) => (
-          <button
-            key={category}
-            type="button"
-            onClick={() => setSelectedCategory(category)}
-            className={`px-4 py-2 text-xs font-bold rounded-xl transition-all whitespace-nowrap shrink-0 ${
-              selectedCategory === category
-                ? 'bg-red-600 text-white shadow-md shadow-red-600/30'
-                : 'bg-white text-slate-700 hover:text-red-600 hover:border-red-300 border border-slate-200'
-            }`}
+      {/* Interactive Category Horizontal Carousel */}
+      <div
+        role="region"
+        aria-label="Spare parts categories"
+        className="w-full max-w-full flex items-center gap-2 pb-2.5 border-b border-slate-200 overflow-x-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => handleScrollCategories('left')}
+          disabled={!canScrollCatLeft}
+          aria-label="Scroll categories left"
+          title="Previous categories"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full shrink-0 border flex items-center justify-center transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 bg-white border-slate-300 text-slate-700 hover:border-red-500 hover:text-red-600 hover:bg-red-50 shadow-xs cursor-pointer active:scale-95 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-300 disabled:opacity-55 disabled:shadow-none disabled:cursor-not-allowed disabled:hover:bg-slate-100 disabled:hover:border-slate-200 disabled:hover:text-slate-300"
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+
+        <div className="relative flex-1 min-w-0 overflow-hidden">
+          <div
+            ref={categoryTrackRef}
+            className="flex items-center gap-2 overflow-x-auto scroll-smooth no-scrollbar touch-pan-x py-0.5"
           >
-            {category}
-          </button>
-        ))}
+            {['All', ...categories].map((category) => (
+              <button
+                key={category}
+                type="button"
+                data-category-btn={category}
+                onClick={() => setSelectedCategory(category)}
+                className={`px-4 py-2 text-xs font-bold rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  selectedCategory === category
+                    ? 'bg-red-600 text-white shadow-md shadow-red-600/30'
+                    : 'bg-white text-slate-700 hover:text-red-600 hover:border-red-300 border border-slate-200'
+                }`}
+              >
+                {category}
+              </button>
+            ))}
+          </div>
+
+          {canScrollCatLeft && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-7 bg-gradient-to-r from-slate-50 to-transparent"
+            />
+          )}
+          {canScrollCatRight && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-slate-50 to-transparent"
+            />
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleScrollCategories('right')}
+          disabled={!canScrollCatRight}
+          aria-label="Scroll categories right"
+          title="Next categories"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full shrink-0 border flex items-center justify-center transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 bg-white border-slate-300 text-slate-700 hover:border-red-500 hover:text-red-600 hover:bg-red-50 shadow-xs cursor-pointer active:scale-95 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-300 disabled:opacity-55 disabled:shadow-none disabled:cursor-not-allowed disabled:hover:bg-slate-100 disabled:hover:border-slate-200 disabled:hover:text-slate-300"
+        >
+          <ChevronRight className="w-4 h-4" />
+        </button>
       </div>
 
       {/* Secondary Filters & Sort strip */}

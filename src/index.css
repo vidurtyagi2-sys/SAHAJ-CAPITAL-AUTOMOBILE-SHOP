@@ -38,6 +38,16 @@
   background: #dc2626;
 }
 
+/* Hide default scrollbar on horizontal carousels while preserving touch/swipe scroll */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 @media print {
   body:has(#printable-shipping-label) * {
     visibility: hidden;
