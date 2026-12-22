@@ -4119,9 +4119,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
         .map((o) => o.id);
 
-    // Optionally delete associated orders if admin explicitly checked that option
+    // Optionally soft-delete associated orders sequentially to avoid parallel rollback races
     if (target.deleteOrders && matchingOrderIds.length > 0) {
-      matchingOrderIds.forEach((oid) => deleteOrder(oid));
+      void (async () => {
+        for (const oid of matchingOrderIds) {
+          await deleteOrder(oid);
+        }
+      })();
     }
 
     const hasRemainingOrders = !target.deleteOrders && matchingOrderIds.length > 0;

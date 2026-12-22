@@ -155,6 +155,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
     initialTracking: string;
   } | null>(null);
   const [excelToast, setExcelToast] = useState<AdminToastData | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [syncingRazorpayOrders, setSyncingRazorpayOrders] = useState(false);
   const hasAutoSyncedRazorpayRef = useRef(false);
 
@@ -167,9 +168,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
   const [testPincode, setTestPincode] = useState('201016');
   const [testPincodeResult, setTestPincodeResult] = useState<DelhiveryServiceabilityResult | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
   const showToast = (message: string, subText?: string, partName?: string, durationMs = 6000) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setExcelToast({ message, subText, partName });
-    setTimeout(() => setExcelToast(null), durationMs);
+    toastTimerRef.current = setTimeout(() => {
+      setExcelToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
   };
 
   const handleSyncRazorpayOrders = async (silent = false) => {

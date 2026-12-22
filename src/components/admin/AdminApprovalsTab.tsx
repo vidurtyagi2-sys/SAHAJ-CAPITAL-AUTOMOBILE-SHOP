@@ -99,17 +99,18 @@ export const AdminApprovalsTab: React.FC<AdminApprovalsTabProps> = ({ onApproveE
     );
   }
 
-  const executeApprovedDelete = (req: ApprovalRequest) => {
+  const executeApprovedDelete = async (
+    req: ApprovalRequest
+  ): Promise<{ ok: boolean; error?: string }> => {
     switch (req.itemType) {
       case 'product':
         deleteProduct(req.itemId);
-        break;
+        return { ok: true };
       case 'order':
-        deleteOrder(req.itemId);
-        break;
+        return await deleteOrder(req.itemId);
       case 'walkin_sale':
         deleteWalkInSale(req.itemId);
-        break;
+        return { ok: true };
       case 'customer': {
         const rawKey = (req.itemId || '').trim();
         const isEmail = rawKey.includes('@');
@@ -121,22 +122,22 @@ export const AdminApprovalsTab: React.FC<AdminApprovalsTabProps> = ({ onApproveE
           phone: isPhone ? rawKey : undefined,
           deleteOrders: false,
         });
-        break;
+        return { ok: true };
       }
       case 'return':
         deleteReturnRequest(req.itemId);
-        break;
+        return { ok: true };
       case 'category':
         deleteCategory(req.itemId);
-        break;
+        return { ok: true };
       case 'team':
         deleteTeamMember(req.itemId);
-        break;
+        return { ok: true };
       case 'blog':
         deleteBlogPost(req.itemId);
-        break;
+        return { ok: true };
       default:
-        break;
+        return { ok: true };
     }
   };
 
@@ -164,8 +165,14 @@ export const AdminApprovalsTab: React.FC<AdminApprovalsTabProps> = ({ onApproveE
       }
 
       if (decision === 'approve' && req.actionType === 'delete') {
-        executeApprovedDelete(req);
-        setFeedbackMsg(`Approved & deleted ${req.itemType} "${req.itemName}".`);
+        const delRes = await executeApprovedDelete(req);
+        if (delRes.ok) {
+          setFeedbackMsg(`Approved & deleted ${req.itemType} "${req.itemName}".`);
+        } else {
+          setErrorMsg(
+            delRes.error || `Approval recorded, but deleting "${req.itemName}" failed in Firestore.`
+          );
+        }
       } else if (decision === 'approve' && req.actionType === 'edit') {
         setFeedbackMsg(
           `Approved change request for "${req.itemName}". You can apply the requested modification now.`

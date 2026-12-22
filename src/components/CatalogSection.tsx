@@ -72,6 +72,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
     const el = categoryTrackRef.current;
     if (!el) return;
     updateCategoryScrollButtons();
+    const settleTimer = setTimeout(updateCategoryScrollButtons, 150);
 
     const handleScroll = () => updateCategoryScrollButtons();
     el.addEventListener('scroll', handleScroll, { passive: true });
@@ -84,6 +85,7 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
     }
 
     return () => {
+      clearTimeout(settleTimer);
       el.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', updateCategoryScrollButtons);
       resizeObserver?.disconnect();
