@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { Order } from '../types';
-import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../utils/imageUrl';
+import {
+  normalizeImageUrl,
+  getWatermarkedImageUrl,
+  handleImageErrorFallback,
+  DEFAULT_PART_IMAGE,
+} from '../utils/imageUrl';
 import { BrandLogo } from './BrandLogo';
 import {
   X,
@@ -306,12 +311,14 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
                           className="flex items-center gap-3 p-2.5 bg-slate-50 rounded-lg border border-slate-200"
                         >
                           <img
-                            src={normalizeImageUrl(item.imageUrl) || DEFAULT_PART_IMAGE}
+                            src={getWatermarkedImageUrl(
+                              normalizeImageUrl(item.imageUrl) || DEFAULT_PART_IMAGE
+                            )}
                             alt={item.name}
                             loading="lazy"
                             decoding="async"
                             draggable={false}
-                            onError={handleImageErrorFallback}
+                            onError={(e) => handleImageErrorFallback(e, item.imageUrl)}
                             className="w-10 h-10 object-contain rounded bg-white p-1 shrink-0 border border-slate-200 select-none"
                             referrerPolicy="no-referrer"
                           />

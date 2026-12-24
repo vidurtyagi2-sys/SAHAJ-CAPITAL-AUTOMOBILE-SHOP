@@ -4,8 +4,10 @@ import { useStore } from '../context/StoreContext';
 import {
   normalizeImageUrl,
   getOptimizedProductImageUrl,
+  getWatermarkedImageUrl,
   FALLBACK_PRODUCT_IMAGE,
 } from '../utils/imageUrl';
+import { ImageWatermarkOverlay } from './ImageWatermarkOverlay';
 import {
   getProductFitmentStatus,
   getEffectiveCompatibleBikes,
@@ -22,8 +24,12 @@ interface ProductCardProps {
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) => {
   const { addToCart, selectedBike } = useStore();
-  const rawImageUrl = normalizeImageUrl(product.imageUrl) || FALLBACK_PRODUCT_IMAGE;
-  const optimizedImageUrl = getOptimizedProductImageUrl(rawImageUrl, 320);
+  const rawImageUrl = getWatermarkedImageUrl(
+    normalizeImageUrl(product.imageUrl) || FALLBACK_PRODUCT_IMAGE
+  );
+  const optimizedImageUrl = getWatermarkedImageUrl(
+    getOptimizedProductImageUrl(rawImageUrl, 320)
+  );
   const [imgSrc, setImgSrc] = useState<string>(optimizedImageUrl);
   const [isImageLoaded, setIsImageLoaded] = useState<boolean>(false);
   const [addedAnimation, setAddedAnimation] = useState(false);
@@ -91,6 +97,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
             isImageLoaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
+        {isImageLoaded && <ImageWatermarkOverlay imageUrl={imgSrc} size="sm" />}
 
         {/* Non-overlapping top badges bar */}
         <div className="absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-1.5 pointer-events-none">

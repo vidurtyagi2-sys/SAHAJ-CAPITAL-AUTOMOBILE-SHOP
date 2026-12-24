@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { estimateDeliveryByPincode, isTestOrderCart } from '../utils/shippingEstimator';
-import { normalizeImageUrl, handleImageErrorFallback, DEFAULT_PART_IMAGE } from '../utils/imageUrl';
+import {
+  normalizeImageUrl,
+  getWatermarkedImageUrl,
+  handleImageErrorFallback,
+  DEFAULT_PART_IMAGE,
+} from '../utils/imageUrl';
 import {
   X,
   Trash2,
@@ -362,12 +367,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 >
                   <div className="w-16 h-16 rounded-lg bg-slate-50 p-1 shrink-0 overflow-hidden flex items-center justify-center border border-slate-200">
                     <img
-                      src={normalizeImageUrl(item.part.imageUrl) || DEFAULT_PART_IMAGE}
+                      src={getWatermarkedImageUrl(
+                        normalizeImageUrl(item.part.imageUrl) || DEFAULT_PART_IMAGE
+                      )}
                       alt={item.part.name}
                       loading="lazy"
                       decoding="async"
                       draggable={false}
-                      onError={handleImageErrorFallback}
+                      onError={(e) => handleImageErrorFallback(e, item.part.imageUrl)}
                       className="w-full h-full object-contain select-none"
                       referrerPolicy="no-referrer"
                     />

@@ -4,9 +4,12 @@ import { useStore } from '../context/StoreContext';
 import {
   getValidProductImages,
   getOptimizedProductImageUrl,
+  getWatermarkedImageUrl,
   handleImageErrorFallback,
   FALLBACK_PRODUCT_IMAGE,
 } from '../utils/imageUrl';
+import { ImageWatermarkOverlay } from './ImageWatermarkOverlay';
+import { ProductImageZoomModal } from './ProductImageZoomModal';
 import {
   getProductFitmentStatus,
   getEffectiveCompatibleBikes,
@@ -15,7 +18,7 @@ import {
   getSelectedBikeFullName,
   matchesProductSearch,
 } from '../utils/bikeCompatibility';
-import { X, Check, ShieldCheck, Truck, RefreshCw, ShoppingBag, ArrowRight, Star, Heart, Layers, Sparkles, AlertCircle, Bike, MessageCircle } from 'lucide-react';
+import { X, Check, ShieldCheck, Truck, RefreshCw, ShoppingBag, ArrowRight, Star, Heart, Layers, Sparkles, AlertCircle, Bike, MessageCircle, ZoomIn } from 'lucide-react';
 
 interface ProductDetailModalProps {
   product: SparePart | null;
@@ -36,11 +39,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   // 0 = optimized URL, 1 = original rawUrl fallback, 2 = local WebP fallback
   const [mainFallbackStage, setMainFallbackStage] = useState<0 | 1 | 2>(0);
   const [mainImageLoaded, setMainImageLoaded] = useState<boolean>(false);
+  const [isZoomOpen, setIsZoomOpen] = useState<boolean>(false);
 
   useEffect(() => {
     setActiveImageIndex(0);
     setMainFallbackStage(0);
     setMainImageLoaded(false);
+    setIsZoomOpen(false);
     setQuantity(1);
   }, [product?.id, product?.imageUrl]);
 
@@ -83,8 +88,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   const productImages = getValidProductImages(product.imageUrl, product.images);
   const safeIndex = activeImageIndex < productImages.length ? activeImageIndex : 0;
-  const currentRawImage = productImages[safeIndex] || productImages[0] || FALLBACK_PRODUCT_IMAGE;
-  const currentOptimizedImage = getOptimizedProductImageUrl(currentRawImage, 700);
+  const rawSelectedImage = productImages[safeIndex] || productImages[0] || FALLBACK_PRODUCT_IMAGE;
+  const currentRawImage = getWatermarkedImageUrl(rawSelectedImage);
+  const currentOptimizedImage = getWatermarkedImageUrl(
+    getOptimizedProductImageUrl(rawSelectedImage, 700)
+  );
   const activeMainSrc =
     mainFallbackStage === 0
       ? currentOptimizedImage
@@ -150,7 +158,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           <div className="md:col-span-5 bg-[#f8fafc] p-6 flex flex-col justify-between border-b md:border-b-0 md:border-r border-slate-200">
             <div className="space-y-4">
               {/* Main Active Image Box */}
-              <div className="relative min-h-[220px] md:aspect-square rounded-2xl overflow-hidden bg-white flex items-center justify-center p-4 border border-slate-200">
+              <div
+                onClick={() => setIsZoomOpen(true)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsZoomOpen(true);
+                  }
+                }}
+                aria-label={`Zoom ${product.name} photo`}
+                className="group relative min-h-[220px] md:aspect-square rounded-2xl overflow-hidden bg-white flex items-center justify-center p-4 pb-8 border border-slate-200 cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-red-500/40"
+              >
                 {!mainImageLoaded && (
                   <div
                     aria-hidden="true"
@@ -179,19 +199,37 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       setMainImageLoaded(true);
                     }
                   }}
-                  className={`max-h-[260px] w-full object-contain select-none transition-opacity duration-200 ${
+                  className={`max-h-[260px] w-full object-contain select-none transition-opacity duration-200 md:group-hover:scale-[1.03] md:transition-transform ${
                     mainImageLoaded ? 'opacity-100' : 'opacity-0'
                   }`}
                   referrerPolicy="no-referrer"
                 />
+                {mainImageLoaded && <ImageWatermarkOverlay imageUrl={activeMainSrc} size="md" />}
                 {discountPercent > 0 && (
-                  <div className="absolute top-3 left-3 bg-red-600 text-white text-xs font-black px-2.5 py-1 rounded-lg md:shadow-md md:shadow-red-600/30">
+                  <div className="absolute top-3 left-3 bg-red-600 text-white text-xs font-black px-2.5 py-1 rounded-lg md:shadow-md md:shadow-red-600/30 pointer-events-none">
                     {discountPercent}% OFF
                   </div>
                 )}
                 <button
-                  onClick={() => toggleWishlist(product.id)}
-                  className={`absolute top-3 right-3 p-2 rounded-full md:backdrop-blur transition-colors ${
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsZoomOpen(true);
+                  }}
+                  aria-label="Open full-screen photo zoom"
+                  title="Tap to zoom photo"
+                  className="absolute bottom-2 left-2.5 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900/75 hover:bg-slate-900 text-white text-[10px] font-bold transition-colors cursor-pointer"
+                >
+                  <ZoomIn className="w-3 h-3" />
+                  <span>Zoom</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleWishlist(product.id);
+                  }}
+                  className={`absolute top-3 right-3 z-10 p-2 rounded-full md:backdrop-blur transition-colors ${
                     isWishlisted
                       ? 'bg-red-600 text-white md:shadow-md'
                       : 'bg-white/95 text-slate-500 hover:text-red-600 border border-slate-200'
@@ -228,7 +266,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       }`}
                     >
                       <img
-                        src={getOptimizedProductImageUrl(img, 200)}
+                        src={getWatermarkedImageUrl(getOptimizedProductImageUrl(img, 200))}
                         alt={`Thumbnail ${idx + 1}`}
                         width={96}
                         height={96}
@@ -580,6 +618,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
         </div>
       </div>
+
+      <ProductImageZoomModal
+        isOpen={isZoomOpen}
+        images={productImages}
+        activeIndex={safeIndex}
+        productName={product.name}
+        onSelectIndex={(idx) => {
+          if (idx !== safeIndex) {
+            setActiveImageIndex(idx);
+            setMainFallbackStage(0);
+            setMainImageLoaded(false);
+          }
+        }}
+        onClose={() => setIsZoomOpen(false)}
+      />
     </div>
   );
 };

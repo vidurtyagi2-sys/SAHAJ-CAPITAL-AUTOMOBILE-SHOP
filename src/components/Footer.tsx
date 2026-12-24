@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { useLiveVisitors } from '../context/LiveVisitorsContext';
 import { BrandLogo } from './BrandLogo';
@@ -117,6 +117,62 @@ const PAYMENT_MINI_BADGES: Array<{ id: string; label: string; render: () => Reac
   },
 ];
 
+// Paste your official Facebook, Instagram & YouTube links here when ready.
+const SOCIAL_LINKS: Array<{
+  id: 'facebook' | 'instagram' | 'youtube';
+  label: string;
+  url: string;
+  defaultColorClass: string;
+  hoverClass: string;
+}> = [
+  {
+    id: 'facebook',
+    label: 'Facebook',
+    url: '',
+    defaultColorClass: 'text-[#1877F2]',
+    hoverClass: 'hover:bg-[#1877F2] hover:border-[#1877F2] hover:text-white',
+  },
+  {
+    id: 'instagram',
+    label: 'Instagram',
+    url: '',
+    defaultColorClass: 'text-[#E1306C]',
+    hoverClass:
+      'hover:bg-gradient-to-tr hover:from-[#F58529] hover:via-[#DD2A7B] hover:to-[#8134AF] hover:border-[#DD2A7B] hover:text-white',
+  },
+  {
+    id: 'youtube',
+    label: 'YouTube',
+    url: '',
+    defaultColorClass: 'text-[#FF0000]',
+    hoverClass: 'hover:bg-[#FF0000] hover:border-[#FF0000] hover:text-white',
+  },
+];
+
+function renderSocialIcon(id: 'facebook' | 'instagram' | 'youtube') {
+  if (id === 'facebook') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current" aria-hidden="true">
+        <path d="M13.5 22v-8h2.7l.4-3.1h-3.1V8.9c0-.9.25-1.5 1.55-1.5h1.65V4.6c-.3-.04-1.3-.12-2.45-.12-2.42 0-4.08 1.48-4.08 4.2v2.22H7.5V14h2.67v8h3.33Z" />
+      </svg>
+    );
+  }
+  if (id === 'instagram') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="5" />
+        <circle cx="12" cy="12" r="4" />
+        <circle cx="17.5" cy="6.5" r="0.8" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current" aria-hidden="true">
+      <path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C1.9 8.9 1.9 12 1.9 12s0 3.1.5 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.5-1.7.5-4.8.5-4.8s0-3.1-.5-4.8ZM10 15.2V8.8l5.2 3.2L10 15.2Z" />
+    </svg>
+  );
+}
+
 export const Footer: React.FC<FooterProps> = ({
   onOpenAdminLogin,
   onOpenPolicies,
@@ -125,6 +181,27 @@ export const Footer: React.FC<FooterProps> = ({
 }) => {
   const { settings } = useStore();
   const { liveCount, activeRegions } = useLiveVisitors();
+  const [socialNotice, setSocialNotice] = useState<string | null>(null);
+  const socialNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (socialNoticeTimerRef.current !== null) {
+        window.clearTimeout(socialNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handlePendingSocialClick = (label: string) => {
+    setSocialNotice(`${label} link coming soon`);
+    if (socialNoticeTimerRef.current !== null) {
+      window.clearTimeout(socialNoticeTimerRef.current);
+    }
+    socialNoticeTimerRef.current = window.setTimeout(() => {
+      setSocialNotice(null);
+      socialNoticeTimerRef.current = null;
+    }, 2400);
+  };
 
   const supportPhone = settings.phone?.trim() || BUSINESS_DETAILS.supportPhone;
   const telDigits = supportPhone.replace(/\D/g, '').slice(-10) || BUSINESS_DETAILS.phoneDigits;
@@ -405,6 +482,43 @@ export const Footer: React.FC<FooterProps> = ({
             © 2019 - 2026 {BUSINESS_DETAILS.businessName} (GSTIN: {gstin}). All rights reserved. Ghaziabad, UP.
           </p>
           <div className="flex flex-wrap items-center justify-center lg:justify-end gap-3 max-w-full">
+            {/* Compact Social Media Connect Buttons */}
+            <div className="flex items-center gap-1.5 shrink-0" aria-label="Connect on social media">
+              {SOCIAL_LINKS.map((social) =>
+                social.url ? (
+                  <a
+                    key={social.id}
+                    href={social.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Follow us on ${social.label}`}
+                    title={social.label}
+                    className={`w-7 h-7 rounded-lg bg-slate-900 border border-slate-700/80 flex items-center justify-center transition-colors ${social.defaultColorClass} ${social.hoverClass}`}
+                  >
+                    {renderSocialIcon(social.id)}
+                  </a>
+                ) : (
+                  <button
+                    key={social.id}
+                    type="button"
+                    onClick={() => handlePendingSocialClick(social.label)}
+                    aria-label={`${social.label} (link coming soon)`}
+                    title={`${social.label} — link coming soon`}
+                    className={`w-7 h-7 rounded-lg bg-slate-900 border border-slate-700/80 flex items-center justify-center transition-colors cursor-pointer ${social.defaultColorClass} ${social.hoverClass}`}
+                  >
+                    {renderSocialIcon(social.id)}
+                  </button>
+                )
+              )}
+              {socialNotice && (
+                <span className="ml-1 text-[10px] font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-1.5 py-0.5 whitespace-nowrap">
+                  {socialNotice}
+                </span>
+              )}
+            </div>
+
+            <span className="hidden sm:inline text-slate-700">·</span>
+
             <button
               type="button"
               onClick={onOpenAdminLogin}

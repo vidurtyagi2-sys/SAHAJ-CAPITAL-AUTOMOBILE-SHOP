@@ -197,6 +197,37 @@ export function normalizeImageUrl(rawUrl: string | undefined | null): string {
   return url;
 }
 
+export const CLOUDINARY_WATERMARK_TRANSFORM =
+  'l_text:Arial_28_bold:%C2%A9%20SAHAJ%20CAPITAL%20AUTOMOBILE,co_rgb:ffffff,o_55,g_south_east,x_15,y_15/';
+
+const CLOUDINARY_WATERMARK_MARKER = 'l_text:Arial_28_bold:%C2%A9%20SAHAJ%20CAPITAL%20AUTOMOBILE';
+
+/**
+ * Returns true when the given URL is a Cloudinary delivery URL containing `/upload/`.
+ */
+export function isCloudinaryImageUrl(url: string | undefined | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  return url.includes('res.cloudinary.com') && url.includes('/upload/');
+}
+
+/**
+ * Inserts a bottom-right copyright text watermark transformation into Cloudinary
+ * delivery URLs at render time (never mutates Firestore records).
+ * - Only transforms URLs containing both `res.cloudinary.com` and `/upload/`.
+ * - Never duplicates the watermark transformation if already present.
+ * - Returns local `/assets/*.webp` paths and all non-Cloudinary URLs unchanged.
+ */
+export function getWatermarkedImageUrl(url: string | undefined | null): string {
+  if (!url || typeof url !== 'string') return '';
+  if (!isCloudinaryImageUrl(url)) {
+    return url;
+  }
+  if (url.includes(CLOUDINARY_WATERMARK_MARKER)) {
+    return url;
+  }
+  return url.replace('/upload/', `/upload/${CLOUDINARY_WATERMARK_TRANSFORM}`);
+}
+
 /**
  * Routes any external http/https product image URL through the backend image optimizer
  * (`${API_BASE}/api/optimize-image?url=<encoded>&w=<width>`) so mobile browsers receive
@@ -254,16 +285,19 @@ export function handleImageErrorFallback(
 ): void {
   const img = e.currentTarget;
   const normalizedOriginal = normalizeImageUrl(originalRawUrl);
+  const watermarkedOriginal = normalizedOriginal
+    ? getWatermarkedImageUrl(normalizedOriginal)
+    : '';
   const currentStage = img.dataset.fallbackStage || '0';
 
   if (
     currentStage === '0' &&
-    normalizedOriginal &&
-    img.src !== normalizedOriginal &&
+    watermarkedOriginal &&
+    img.src !== watermarkedOriginal &&
     img.src.includes('/api/optimize-image')
   ) {
     img.dataset.fallbackStage = '1';
-    img.src = normalizedOriginal;
+    img.src = watermarkedOriginal;
     return;
   }
 
