@@ -125,7 +125,7 @@ function escapeXml(str: string): string {
 function isProductActiveForSitemap(d: Record<string, unknown>): boolean {
   if (!d) return false;
   if (d.isTestProduct === true) return false;
-  if (d.deleted === true) return false;
+  if (d.deleted === true || d.isDeleted === true) return false;
   if (d.isDraft === true || d.draft === true) return false;
   if (d.isActive === false || d.active === false) return false;
   const status = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
@@ -139,7 +139,13 @@ function isProductActiveForSitemap(d: Record<string, unknown>): boolean {
 
 function isBlogActiveForSitemap(d: Record<string, unknown>): boolean {
   if (!d) return false;
-  if (d.deleted === true || d.isDraft === true || d.draft === true || d.isActive === false) {
+  if (
+    d.deleted === true ||
+    d.isDeleted === true ||
+    d.isDraft === true ||
+    d.draft === true ||
+    d.isActive === false
+  ) {
     return false;
   }
   const status = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
@@ -152,36 +158,11 @@ function isBlogActiveForSitemap(d: Record<string, unknown>): boolean {
   return Boolean(id || slug || title);
 }
 
-function resolveRequestOrigin(req: Request): string {
-  const forwardedHostRaw = req.headers['x-forwarded-host'];
-  const rawHost = String(
-    Array.isArray(forwardedHostRaw) ? forwardedHostRaw[0] : forwardedHostRaw || req.headers.host || ''
-  )
-    .split(',')[0]
-    .trim();
-
-  const sanitizedHost = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost) ? rawHost : '';
-  if (sanitizedHost) {
-    const isLocal =
-      sanitizedHost.startsWith('localhost') || sanitizedHost.startsWith('127.0.0.1');
-    const forwardedProtoRaw = req.headers['x-forwarded-proto'];
-    const rawProto = String(
-      Array.isArray(forwardedProtoRaw)
-        ? forwardedProtoRaw[0]
-        : forwardedProtoRaw || req.protocol || (isLocal ? 'http' : 'https')
-    )
-      .split(',')[0]
-      .trim()
-      .toLowerCase();
-    const proto = isLocal ? (rawProto === 'https' ? 'https' : 'http') : 'https';
-    return `${proto}://${sanitizedHost}`;
+function resolveCanonicalSiteOrigin(): string {
+  const configured = (process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+  if (/^https:\/\/sahajcapitalautomobile\.com$/i.test(configured)) {
+    return DEFAULT_PUBLIC_ORIGIN;
   }
-
-  const envUrl = (process.env.APP_URL || process.env.SITE_URL || '').trim().replace(/\/+$/, '');
-  if (/^https?:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?$/i.test(envUrl)) {
-    return envUrl;
-  }
-
   return DEFAULT_PUBLIC_ORIGIN;
 }
 
@@ -670,8 +651,8 @@ export function registerSeoSitemapRoutes(
   app: Express,
   firebaseConfig: FirebaseSitemapConfig | null
 ): void {
-  app.get('/robots.txt', (req: Request, res: Response) => {
-    const origin = resolveRequestOrigin(req);
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    const origin = resolveCanonicalSiteOrigin();
     const lines = [
       'User-agent: *',
       'Allow: /',
@@ -685,9 +666,9 @@ export function registerSeoSitemapRoutes(
     res.send(lines.join('\n'));
   });
 
-  app.get('/sitemap.xml', async (req: Request, res: Response) => {
+  app.get('/sitemap.xml', async (_req: Request, res: Response) => {
+    const origin = resolveCanonicalSiteOrigin();
     try {
-      const origin = resolveRequestOrigin(req);
       const catalog = await collectLiveSitemapCatalog(firebaseConfig);
       const xml = buildDynamicSitemapXml(origin, catalog);
       res.setHeader('Content-Type', 'application/xml; charset=utf-8');
@@ -695,7 +676,6 @@ export function registerSeoSitemapRoutes(
       res.send(xml);
     } catch (err) {
       console.error('[sitemap] Failed to generate dynamic sitemap:', err);
-      const origin = resolveRequestOrigin(req);
       const today = new Date().toISOString().slice(0, 10);
       const fallbackXml = [
         '<?xml version="1.0" encoding="UTF-8"?>',

@@ -333,6 +333,7 @@ async function collectCatalogData() {
         if (
           d.isTestProduct === true ||
           d.deleted === true ||
+          d.isDeleted === true ||
           d.isDraft === true ||
           d.draft === true ||
           d.isActive === false ||
@@ -365,6 +366,17 @@ async function collectCatalogData() {
     if (blogDocsRes.status === 'fulfilled') {
       for (const doc of blogDocsRes.value) {
         const d = doc.data || {};
+        const blogStatus = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+        if (
+          d.deleted === true ||
+          d.isDeleted === true ||
+          d.isDraft === true ||
+          d.draft === true ||
+          d.isActive === false ||
+          ['draft', 'inactive', 'archived', 'disabled', 'hidden'].includes(blogStatus)
+        ) {
+          continue;
+        }
         const id = String(doc.id || doc.docId || '').trim();
         const slug = String(d.slug || '').trim();
         const title = String(d.title || '').trim();
