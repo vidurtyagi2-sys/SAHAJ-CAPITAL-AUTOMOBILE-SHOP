@@ -473,6 +473,9 @@ export function sanitizeSettingsForFirestore(
     storeName: clampStr(settings.storeName, 150, 'Sahaj Capital Automobile'),
     tagline: clampStr(settings.tagline, 200),
     ...(settings.logoUrl ? { logoUrl: clampStr(settings.logoUrl, 45000) } : {}),
+    ...(settings.signatoryStampUrl
+      ? { signatoryStampUrl: clampStr(settings.signatoryStampUrl, 45000) }
+      : {}),
     phone: clampStr(settings.phone, 40),
     whatsapp: clampStr(settings.whatsapp, 40),
     email: clampStr(settings.email, 120),

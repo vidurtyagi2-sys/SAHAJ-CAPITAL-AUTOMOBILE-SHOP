@@ -175,7 +175,7 @@ service cloud.firestore {
           'announcement', 'categories', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'storeName', 'tagline', 'logoUrl', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
+          'storeName', 'tagline', 'logoUrl', 'signatoryStampUrl', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
           'address', 'warehouseAddress', 'rtoAddress',
           'upiId', 'merchantName', 'freeShippingAbove', 'standardShippingFee',
           'prepaidDiscountEnabled', 'prepaidDiscountPercent',
@@ -187,6 +187,7 @@ service cloud.firestore {
         && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 150
         && data.tagline is string && data.tagline.size() <= 200
         && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 45000))
+        && (!('signatoryStampUrl' in data) || (data.signatoryStampUrl is string && data.signatoryStampUrl.size() <= 45000))
         && data.phone is string && data.phone.size() <= 40
         && (!('secondaryPhone' in data) || (data.secondaryPhone is string && data.secondaryPhone.size() <= 40))
         && data.whatsapp is string && data.whatsapp.size() <= 40
@@ -626,7 +627,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin()
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'storeName', 'tagline', 'logoUrl', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
+          'storeName', 'tagline', 'logoUrl', 'signatoryStampUrl', 'phone', 'secondaryPhone', 'whatsapp', 'gstin', 'email',
           'address', 'warehouseAddress', 'rtoAddress',
           'upiId', 'merchantName', 'freeShippingAbove', 'standardShippingFee',
           'prepaidDiscountEnabled', 'prepaidDiscountPercent',

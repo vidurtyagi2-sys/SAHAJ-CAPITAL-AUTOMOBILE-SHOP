@@ -30,6 +30,7 @@ const IMAGE_STORAGE_KEYS = new Set<string>([
   'images',
   'image',
   'logoUrl',
+  'signatoryStampUrl',
   'photoUrl',
   'coverImageUrl',
 ]);

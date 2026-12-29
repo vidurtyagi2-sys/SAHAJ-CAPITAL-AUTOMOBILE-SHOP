@@ -152,6 +152,7 @@ export interface StoreSettings {
   storeName: string;
   tagline: string;
   logoUrl?: string;
+  signatoryStampUrl?: string;
   phone: string;
   secondaryPhone?: string;
   whatsapp: string;

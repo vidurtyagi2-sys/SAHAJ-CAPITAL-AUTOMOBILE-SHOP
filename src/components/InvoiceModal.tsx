@@ -1,9 +1,91 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Order, StoreSettings } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { BUSINESS_DETAILS } from '../data/policiesData';
 import { formatCurrency2, resolveOrderGstDetails } from '../utils/gstCalculator';
-import { X, Printer } from 'lucide-react';
+import { normalizeImageUrl } from '../utils/imageUrl';
+import { DEFAULT_SIGNATORY_STAMP_URL, prepareTransparentStampUrl } from '../utils/stampAsset';
+import { X, Printer, Download, Loader2, AlertCircle } from 'lucide-react';
+
+/**
+ * Waits for all images inside a container to finish loading (with a short safety timeout)
+ * so logos and Authorized Signatory stamps are never blank inside generated PDFs.
+ */
+async function waitForImagesReady(container: HTMLElement, timeoutMs = 4500): Promise<void> {
+  const imgs = Array.from(container.querySelectorAll('img'));
+  await Promise.all(
+    imgs.map((img) => {
+      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+      if (img.complete && img.naturalWidth === 0) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, timeoutMs);
+        const done = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      });
+    })
+  );
+}
+
+/**
+ * Converts modern CSS color functions (oklch, oklab, color-mix) to standard rgba()
+ * inside html2canvas's cloned DOM so html2canvas 1.4.x never throws parsing errors
+ * on Tailwind v4 styles.
+ */
+function normalizeColorsForCanvas(sourceRoot: HTMLElement, clonedRoot: HTMLElement): void {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 1;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const toRgba = (cssColor: string): string => {
+    if (!cssColor || cssColor === 'transparent' || cssColor === 'none') return cssColor;
+    if (!/(oklch|oklab|color-mix|lch|lab)\(/i.test(cssColor)) return cssColor;
+    try {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = '#000000';
+      ctx.fillStyle = cssColor;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
+    } catch {
+      return '#0f172a';
+    }
+  };
+
+  const colorProps: Array<keyof CSSStyleDeclaration> = [
+    'color',
+    'backgroundColor',
+    'borderTopColor',
+    'borderRightColor',
+    'borderBottomColor',
+    'borderLeftColor',
+    'outlineColor',
+    'textDecorationColor',
+  ];
+
+  const sourceNodes = [sourceRoot, ...Array.from(sourceRoot.querySelectorAll<HTMLElement>('*'))];
+  const clonedNodes = [clonedRoot, ...Array.from(clonedRoot.querySelectorAll<HTMLElement>('*'))];
+  const count = Math.min(sourceNodes.length, clonedNodes.length);
+
+  for (let i = 0; i < count; i += 1) {
+    const computed = window.getComputedStyle(sourceNodes[i]);
+    const targetStyle = clonedNodes[i].style;
+    for (const prop of colorProps) {
+      const val = computed[prop];
+      if (typeof val === 'string' && /(oklch|oklab|color-mix|lch|lab)\(/i.test(val)) {
+        (targetStyle as unknown as Record<string, string>)[prop as string] = toRgba(val);
+      }
+    }
+    if (computed.boxShadow && /(oklch|oklab|color-mix)\(/i.test(computed.boxShadow)) {
+      targetStyle.boxShadow = 'none';
+    }
+  }
+}
 
 interface InvoiceModalProps {
   order: Order | null;
@@ -12,6 +94,48 @@ interface InvoiceModalProps {
 }
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onClose }) => {
+  const invoiceAreaRef = useRef<HTMLDivElement | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [stampError, setStampError] = useState(false);
+
+  const rawStampUrl = (settings.signatoryStampUrl || '').trim();
+  const stampSrc = rawStampUrl ? normalizeImageUrl(rawStampUrl) : DEFAULT_SIGNATORY_STAMP_URL;
+  const [resolvedStampSrc, setResolvedStampSrc] = useState<string>(stampSrc);
+  const stampReadyPromiseRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    let active = true;
+    setStampError(false);
+    setResolvedStampSrc(stampSrc);
+
+    if (!stampSrc) {
+      stampReadyPromiseRef.current = Promise.resolve();
+      return;
+    }
+
+    const work = prepareTransparentStampUrl(stampSrc).then((cleanedUrl) => {
+      if (active && cleanedUrl) {
+        setResolvedStampSrc(cleanedUrl);
+      }
+    });
+    stampReadyPromiseRef.current = work;
+
+    return () => {
+      active = false;
+    };
+  }, [stampSrc]);
+
+  useEffect(() => {
+    setPdfError(null);
+  }, [order?.id]);
+
+  useEffect(() => {
+    if (!pdfError) return;
+    const t = window.setTimeout(() => setPdfError(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [pdfError]);
+
   if (!order) return null;
 
   const displayPhone = (settings.phone || '').trim() || BUSINESS_DETAILS.supportPhone;
@@ -61,20 +185,142 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
     invoiceNumber: displayInvoiceNumber,
   } = gstDetails;
   const showHsnColumn = order.items.some((item) => Boolean(item.hsnCode));
+  const safeOrderFileId = String(order.id || displayInvoiceNumber || 'Order')
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  const handlePrintInvoice = () => {
+    setPdfError(null);
+    window.print();
+  };
+
+  const handleDownloadPdf = async () => {
+    const invoiceEl = invoiceAreaRef.current;
+    if (!invoiceEl || isGeneratingPdf) return;
+
+    setIsGeneratingPdf(true);
+    setPdfError(null);
+
+    try {
+      // Wait for fonts and all images (logo + Authorized Signatory stamp) to finish loading
+      if (document.fonts?.ready) {
+        await Promise.race([
+          document.fonts.ready,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+        ]);
+      }
+      await stampReadyPromiseRef.current;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await waitForImagesReady(invoiceEl, 4500);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf'),
+      ]);
+
+      const captureWidth = 794; // A4 portrait reference width in px (96 DPI)
+      const canvas = await html2canvas(invoiceEl, {
+        scale: 2,
+        useCORS: true,
+        allowTaint: false,
+        backgroundColor: '#ffffff',
+        logging: false,
+        windowWidth: Math.max(invoiceEl.scrollWidth, captureWidth),
+        onclone: (clonedDoc) => {
+          const clonedEl = clonedDoc.getElementById('invoice-print-area');
+          if (!clonedEl) return;
+          clonedEl.style.width = `${captureWidth}px`;
+          clonedEl.style.maxWidth = `${captureWidth}px`;
+          clonedEl.style.margin = '0';
+          clonedEl.style.background = '#ffffff';
+          clonedEl.style.boxShadow = 'none';
+          clonedEl.style.overflow = 'visible';
+          normalizeColorsForCanvas(invoiceEl, clonedEl);
+        },
+      });
+
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageWidthMm = pdf.internal.pageSize.getWidth(); // 210mm
+      const pageHeightMm = pdf.internal.pageSize.getHeight(); // 297mm
+      const marginMm = 10;
+      const printableWidthMm = pageWidthMm - marginMm * 2;
+      const printableHeightMm = pageHeightMm - marginMm * 2;
+
+      const renderedHeightMm = (canvas.height * printableWidthMm) / canvas.width;
+
+      if (renderedHeightMm <= printableHeightMm) {
+        pdf.addImage(imgData, 'PNG', marginMm, marginMm, printableWidthMm, renderedHeightMm, undefined, 'FAST');
+      } else {
+        // Multi-page slice so long invoices never get cut off
+        let remainingHeightMm = renderedHeightMm;
+        let positionYmm = marginMm;
+        pdf.addImage(imgData, 'PNG', marginMm, positionYmm, printableWidthMm, renderedHeightMm, undefined, 'FAST');
+        remainingHeightMm -= printableHeightMm;
+
+        while (remainingHeightMm > 0.5) {
+          positionYmm -= printableHeightMm;
+          pdf.addPage('a4', 'portrait');
+          pdf.addImage(imgData, 'PNG', marginMm, positionYmm, printableWidthMm, renderedHeightMm, undefined, 'FAST');
+          // Paint crisp top/bottom margins over bled pixels
+          pdf.setFillColor(255, 255, 255);
+          pdf.rect(0, 0, pageWidthMm, marginMm, 'F');
+          pdf.rect(0, pageHeightMm - marginMm, pageWidthMm, marginMm, 'F');
+          remainingHeightMm -= printableHeightMm;
+        }
+      }
+
+      pdf.save(`Invoice-${safeOrderFileId}.pdf`);
+    } catch (err) {
+      console.error('[InvoiceModal] PDF generation failed:', err);
+      setPdfError(
+        'Direct PDF download failed. Opening Print dialog so you can choose "Save as PDF".'
+      );
+      window.setTimeout(() => {
+        window.print();
+      }, 350);
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:static print:bg-white print:p-0 print:block">
       <div className="relative w-full max-w-2xl max-h-[92dvh] bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col print:max-h-none print:max-w-none print:rounded-none print:shadow-none">
         {/* Sticky Modal Controls (Not printed) */}
-        <div className="print:hidden shrink-0 p-3.5 sm:p-4 bg-slate-900 text-white flex items-center justify-between gap-2">
+        <div className="print:hidden shrink-0 p-3 sm:p-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold truncate">
             {isNonGstInvoice ? 'Retail Bill & Counter Receipt' : 'Tax Invoice & Dispatch Receipt'}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => window.print()}
-              className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors shadow-sm"
+              onClick={handleDownloadPdf}
+              disabled={isGeneratingPdf}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-800 disabled:cursor-wait text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+            >
+              {isGeneratingPdf ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Generating PDF...</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download PDF</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintInvoice}
+              className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print Invoice</span>
@@ -83,21 +329,35 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
               type="button"
               onClick={onClose}
               aria-label="Close invoice"
-              className="p-2 bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors"
+              className="p-2 bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white rounded-lg transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
+        {pdfError && (
+          <div
+            role="alert"
+            className="print:hidden shrink-0 px-4 py-2 bg-rose-50 border-b border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{pdfError}</span>
+          </div>
+        )}
+
         {/* Scrollable Printable Invoice Sheet */}
         <div className="flex-1 overflow-y-auto overscroll-contain print:overflow-visible">
-          <div className="p-5 sm:p-8 space-y-6 text-xs text-slate-800 bg-white">
+          <div
+            id="invoice-print-area"
+            ref={invoiceAreaRef}
+            className="p-5 sm:p-8 space-y-6 text-xs text-slate-800 bg-white"
+          >
             {/* Header */}
             <div className="flex flex-col sm:flex-row justify-between items-start gap-4 border-b border-slate-300 pb-6">
               <div className="space-y-1">
                 <div className="flex items-center gap-2.5 mb-2">
-                  <BrandLogo size="md" />
+                  <BrandLogo size="md" crossOrigin="anonymous" />
                   <div>
                     <h1 className="text-lg font-black tracking-tight text-slate-900">
                       SAHAJ CAPITAL AUTOMOBILE
@@ -384,10 +644,26 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, settings, onC
                 <p>• 7-day hassle-free replacement if part does not fit verified model.</p>
                 <p>• Pickup / Dispatch Hub: Crossings Republik, Ghaziabad, Uttar Pradesh - {pickupPincode}.</p>
               </div>
-              <div className="text-right self-end shrink-0">
-                <div className="h-10 border-b border-slate-400 w-36 mb-1" />
-                <p className="font-bold text-slate-800">Authorized Signatory</p>
-                <p className="text-[10px] text-slate-500">{settings.storeName}</p>
+              <div className="text-right self-end shrink-0 flex flex-col items-end">
+                <p className="text-[11px] font-bold text-slate-800 mb-1">
+                  For {settings.storeName || 'SAHAJ CAPITAL AUTOMOBILE'}
+                </p>
+                {resolvedStampSrc && !stampError ? (
+                  <div className="min-h-[60px] flex items-end justify-end mb-1">
+                    <img
+                      src={resolvedStampSrc}
+                      alt="Authorized Signatory Stamp"
+                      crossOrigin="anonymous"
+                      onError={() => setStampError(true)}
+                      className="max-h-[68px] w-auto max-w-[180px] object-contain select-none"
+                    />
+                  </div>
+                ) : (
+                  <div className="h-12 border-b border-slate-400 w-40 mb-1" />
+                )}
+                <p className="font-bold text-slate-800 border-t border-slate-300 pt-1 px-2">
+                  Authorized Signatory
+                </p>
               </div>
             </div>
           </div>

@@ -6,12 +6,14 @@ interface BrandLogoProps {
   className?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   showText?: boolean;
+  crossOrigin?: '' | 'anonymous' | 'use-credentials';
 }
 
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   className = '',
   size = 'md',
   showText = false,
+  crossOrigin,
 }) => {
   const { settings } = useStore();
   const [imgError, setImgError] = useState(false);
@@ -44,6 +46,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           height={44}
           decoding="async"
           draggable={false}
+          crossOrigin={crossOrigin}
           onError={() => setImgError(true)}
           className={`${currentSize.img} object-contain select-none shrink-0`}
         />

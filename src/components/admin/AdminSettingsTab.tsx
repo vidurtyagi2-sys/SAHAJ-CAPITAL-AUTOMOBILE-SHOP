@@ -4,7 +4,8 @@ import { GooglePayQrCard } from '../GooglePayQrCard';
 import { DelhiveryStatus, DelhiveryServiceabilityResult } from '../../utils/delhiveryApi';
 import { AdminSaveButton, useSaveFeedback } from './AdminSaveButton';
 import { compressImageFileToDataUrl, LOGO_COMPRESS_OPTIONS } from '../../utils/photoCompress';
-import { resolvePublicAssetUrl } from '../../utils/imageUrl';
+import { resolvePublicAssetUrl, normalizeImageUrl } from '../../utils/imageUrl';
+import { DEFAULT_SIGNATORY_STAMP_URL, prepareTransparentStampUrl } from '../../utils/stampAsset';
 import {
   Truck,
   ShieldCheck,
@@ -55,6 +56,12 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
   const [draft, setDraft] = useState<StoreSettings>(() => ({ ...settings }));
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoStatus, setLogoStatus] = useState<string | null>(null);
+  const [stampUploading, setStampUploading] = useState(false);
+  const [stampStatus, setStampStatus] = useState<string | null>(null);
+  const effectiveStampSrc =
+    (draft.signatoryStampUrl && normalizeImageUrl(draft.signatoryStampUrl)) ||
+    DEFAULT_SIGNATORY_STAMP_URL;
+  const [stampPreviewSrc, setStampPreviewSrc] = useState<string>(effectiveStampSrc);
 
   const paymentSave = useSaveFeedback();
   const storeDetailsSave = useSaveFeedback();
@@ -66,6 +73,17 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
   useEffect(() => {
     setDraft({ ...settings });
   }, [settings]);
+
+  useEffect(() => {
+    let active = true;
+    setStampPreviewSrc(effectiveStampSrc);
+    prepareTransparentStampUrl(effectiveStampSrc).then((cleanedUrl) => {
+      if (active && cleanedUrl) setStampPreviewSrc(cleanedUrl);
+    });
+    return () => {
+      active = false;
+    };
+  }, [effectiveStampSrc]);
 
   const patchDraft = (patch: Partial<StoreSettings>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -88,6 +106,25 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
     }
   };
 
+  const handleStampFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setStampUploading(true);
+    setStampStatus(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, LOGO_COMPRESS_OPTIONS);
+      patchDraft({ signatoryStampUrl: compressed.dataUrl });
+      setStampStatus(
+        `Optimized stamp ready (${compressed.width}x${compressed.height}px · ${compressed.sizeKb} KB). Click Save Store Details to publish.`
+      );
+    } catch (err) {
+      setStampStatus(err instanceof Error ? err.message : 'Could not optimize stamp image.');
+    } finally {
+      setStampUploading(false);
+    }
+  };
+
   const codEnabled = draft.enableCod !== false;
   const upiQrEnabled = draft.enableUpiQr !== false;
 
@@ -102,6 +139,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
     () =>
       draft.storeName !== settings.storeName ||
       (draft.logoUrl || '') !== (settings.logoUrl || '') ||
+      (draft.signatoryStampUrl || '') !== (settings.signatoryStampUrl || '') ||
       draft.upiId !== settings.upiId ||
       draft.phone !== settings.phone ||
       draft.whatsapp !== settings.whatsapp ||
@@ -152,6 +190,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
       updateSettings({
         storeName: draft.storeName.trim() || settings.storeName,
         logoUrl: (draft.logoUrl || '').trim(),
+        signatoryStampUrl: (draft.signatoryStampUrl || '').trim(),
         upiId: draft.upiId.trim(),
         phone: draft.phone.trim(),
         whatsapp: draft.whatsapp.trim(),
@@ -159,9 +198,10 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
         gstin: (draft.gstin || '09BJDPT6746B1Z0').trim().toUpperCase(),
       });
       setLogoStatus(null);
+      setStampStatus(null);
       onNotify?.(
         'Saved successfully! Store & Contact Details updated',
-        'Store Name, Logo, UPI ID, Phone, WhatsApp, Email & GSTIN saved to Store & Firestore.'
+        'Store Name, Logo, Stamp, UPI ID, Phone, WhatsApp, Email & GSTIN saved to Store & Firestore.'
       );
     });
   };
@@ -203,6 +243,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
       updateSettings({
         ...draft,
         storeName: draft.storeName.trim() || settings.storeName,
+        signatoryStampUrl: (draft.signatoryStampUrl || '').trim(),
         upiId: draft.upiId.trim(),
         phone: draft.phone.trim(),
         whatsapp: draft.whatsapp.trim(),
@@ -537,6 +578,82 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
               </div>
               <span className="text-[11px] text-slate-400">
                 {logoStatus || (draft.logoUrl ? 'Using custom compressed logo.' : 'Using default brand logo asset.')}
+              </span>
+            </div>
+          </div>
+
+          {/* Authorized Signatory Stamp / Signature for Invoices */}
+          <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-slate-200 font-bold text-xs block">
+                  Authorized Signatory Stamp / Signature (Printed on Invoices &amp; PDFs)
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Upload a transparent PNG/WebP stamp (auto-compressed ≤ 300px) or paste a Cloudinary/HTTPS URL.
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 rounded-lg text-[11px] font-bold transition-colors">
+                  {stampUploading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>{stampUploading ? 'Compressing...' : 'Upload Stamp'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={stampUploading}
+                    onChange={handleStampFileUpload}
+                    className="hidden"
+                  />
+                </label>
+                {draft.signatoryStampUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      patchDraft({ signatoryStampUrl: '' });
+                      setStampStatus('Reverted to default Authorized Signatory stamp. Click Save Store Details to apply.');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Default Stamp</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <input
+              type="url"
+              value={
+                draft.signatoryStampUrl && draft.signatoryStampUrl.startsWith('data:')
+                  ? ''
+                  : draft.signatoryStampUrl || ''
+              }
+              onChange={(e) => {
+                patchDraft({ signatoryStampUrl: e.target.value });
+                setStampStatus(null);
+              }}
+              placeholder="Optional: Paste Cloudinary / HTTPS stamp image URL..."
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white text-[11px] placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+
+            <div className="flex items-center gap-3 pt-0.5">
+              <div className="h-[68px] min-w-[140px] px-3 rounded-lg bg-white border border-slate-700 flex flex-col items-center justify-center shrink-0">
+                <img
+                  src={stampPreviewSrc}
+                  alt="Authorized Signatory Stamp Preview"
+                  crossOrigin="anonymous"
+                  className="max-h-[58px] w-auto max-w-[160px] object-contain"
+                />
+              </div>
+              <span className="text-[11px] text-slate-400">
+                {stampStatus ||
+                  (draft.signatoryStampUrl
+                    ? 'Using custom uploaded Authorized Signatory stamp.'
+                    : 'Using default Authorized Signatory stamp & signature asset.')}
               </span>
             </div>
           </div>
