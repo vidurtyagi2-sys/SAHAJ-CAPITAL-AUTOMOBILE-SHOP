@@ -3,9 +3,9 @@ import { PolicyTab } from '../data/policiesData';
 
 export const SITE_ORIGIN = 'https://sahajcapitalautomobile.com';
 export const DEFAULT_SEO_TITLE =
-  'SAHAJ CAPITAL AUTOMOBILE | Genuine Bike & Scooter Spare Parts Online';
+  'SAHAJ CAPITAL AUTOMOBILE | Two-Wheeler Spare Parts Online';
 export const DEFAULT_SEO_DESCRIPTION =
-  'Buy 100% genuine OEM/OES two-wheeler spare parts online at SAHAJ CAPITAL AUTOMOBILE—Clutch Cables, Brake Pads, Chain Sprockets, Filters & Engine Parts for Hero, Honda, Bajaj, TVS, Royal Enfield & Yamaha with Pan-India shipping.';
+  'Buy genuine two-wheeler spare parts online at SAHAJ CAPITAL AUTOMOBILE. Fast delivery across India, trusted by mechanic workshops and riders in Ghaziabad & Noida.';
 export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/assets/aistudio/banner_engine_parts.webp`;
 
 /**
@@ -228,6 +228,7 @@ export function updateDocumentSeo(meta: {
 
   document.title = meta.title;
   upsertCanonicalLink(canonicalUrl);
+  upsertMetaTag('name', 'title', meta.title);
   upsertMetaTag('name', 'description', meta.description);
 
   upsertMetaTag('property', 'og:type', meta.ogType || 'website');
