@@ -651,11 +651,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [effectiveCategories]);
   useEffect(() => {
     try {
-      safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(orders)));
-    } catch { /* ignore */ }
-  }, [orders]);
-  useEffect(() => {
-    try {
       safeLocalSet('sahaj_moto_settings', JSON.stringify(stripLargeBase64ForStorage(settings)));
     } catch { /* ignore */ }
   }, [settings]);
@@ -684,8 +679,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
   useEffect(() => {
+    if (!adminMode && customerAccounts.length > 50) return;
     try { safeLocalSet('sahaj_customer_accounts', JSON.stringify(stripLargeBase64ForStorage(customerAccounts))); } catch { /* ignore */ }
-  }, [customerAccounts]);
+  }, [customerAccounts, adminMode]);
   useEffect(() => {
     try {
       safeLocalSet('sahaj_moto_cart', JSON.stringify(sanitizeCartForStorage(cart)));
@@ -767,7 +763,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const path = 'products';
     const PRODUCTS_QUERY_LIMIT = 3000;
     const productsQuery = query(collection(db, path), limit(PRODUCTS_QUERY_LIMIT));
-    const useRealtimeAdminListener = isSuperAdmin || (adminMode && !isExecutive);
+    const useRealtimeAdminListener = adminMode && (isSuperAdmin || !isExecutive);
     let cancelled = false;
     let unsub: (() => void) | null = null;
 
@@ -945,7 +941,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // 3b. Admin-Only Real-Time Listener: Fship API Signature (/settings/fshipSecrets)
   useEffect(() => {
-    if (!firebaseAuthReady || !isFirebaseAdmin) return;
+    if (!firebaseAuthReady || !isFirebaseAdmin || !adminMode) return;
     const unsub = onSnapshot(
       doc(db, 'settings', 'fshipSecrets'),
       (snap) => {
@@ -960,7 +956,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     );
     return () => unsub();
-  }, [firebaseAuthReady, isFirebaseAdmin]);
+  }, [firebaseAuthReady, isFirebaseAdmin, adminMode]);
 
   // 4. Authenticated Real-Time Listener: Orders (/orders)
   useEffect(() => {
@@ -1049,9 +1045,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     const path = 'orders';
-    const ordersQuery = isBootstrapped
+    const ordersQuery = isBootstrapped && adminMode
       ? query(collection(db, path), limit(500))
-      : query(collection(db, path), where('customerUid', '==', firebaseUser.uid), limit(200));
+      : query(collection(db, path), where('customerUid', '==', firebaseUser.uid), limit(100));
 
     const unsub = onSnapshot(
       ordersQuery,
@@ -1144,7 +1140,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unsub();
       if (unsubDeletedTombstones) unsubDeletedTombstones();
     };
-  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin, adminMode]);
 
   // 4b. Public Real-Time Listener: Team Members (/teamMembers)
   useEffect(() => {
@@ -1209,6 +1205,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // 4d. Admin-Only Real-Time Listener: Walk-In Shop Counter Sales (/walkInSales)
   useEffect(() => {
     if (
+      !adminMode ||
       !firebaseAuthReady ||
       !isFirebaseAdmin ||
       !firebaseUser ||
@@ -1245,11 +1242,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     );
     return () => unsub();
-  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin, adminMode]);
 
   // 4e. Admin-Only Real-Time Listener: Customers Directory (/customers)
   useEffect(() => {
     if (
+      !adminMode ||
       !firebaseAuthReady ||
       !isFirebaseAdmin ||
       !firebaseUser ||
@@ -1306,7 +1304,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     );
     return () => unsub();
-  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin, adminMode]);
 
   // 4f. Real-Time Listener: Return & Exchange Requests (/returnRequests)
   useEffect(() => {
@@ -1316,9 +1314,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const path = 'returnRequests';
     const isBootstrapped = isAuthorizedAdminEmail(firebaseUser.email);
-    const returnsQuery = isBootstrapped
+    const returnsQuery = isBootstrapped && adminMode
       ? query(collection(db, path), limit(500))
-      : query(collection(db, path), where('customerUid', '==', firebaseUser.uid), limit(100));
+      : query(collection(db, path), where('customerUid', '==', firebaseUser.uid), limit(50));
 
     const unsub = onSnapshot(
       returnsQuery,
@@ -1350,7 +1348,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     );
     return () => unsub();
-  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin]);
+  }, [firebaseAuthReady, firebaseUser, isFirebaseAdmin, adminMode]);
 
   // Firestore Write Wrappers (delegated to storeHelpers)
   const persistProductToFirestore = async (part: SparePart) => {

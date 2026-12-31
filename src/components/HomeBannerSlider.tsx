@@ -97,14 +97,24 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
   }, [banners]);
 
   const totalSlides = optimizedBanners.length;
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (isPaused || paused) return;
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setCurrentIndex((prev) => (prev + 1) % totalSlides);
-    }, 3800);
+    }, isMobile ? 4800 : 3800);
     return () => clearInterval(timer);
-  }, [isPaused, paused, totalSlides]);
+  }, [isPaused, paused, totalSlides, isMobile]);
 
   const handlePrev = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -141,6 +151,8 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
     setIsPaused(false);
   };
 
+  const activeMobileBanner = optimizedBanners[currentIndex] || optimizedBanners[0];
+
   return (
     <section
       aria-label="Featured Spare Parts Banners"
@@ -155,39 +167,60 @@ export const HomeBannerSlider: React.FC<HomeBannerSliderProps> = ({
           onTouchEnd={handleTouchEnd}
           onClick={handleBannerClick}
         >
-          {/* Horizontal Sliding Track (unmounts off-screen banners while checkout is open to free mobile RAM) */}
-          <div
-            className={`flex h-full ${paused ? '' : 'transition-transform duration-700 ease-in-out'}`}
-            style={{ transform: `translateX(-${currentIndex * 100}%)` }}
-          >
-            {optimizedBanners.map((banner, idx) => {
-              const isActive = idx === currentIndex;
-              const shouldRenderImage = !paused || isActive;
-              return (
-                <div
-                  key={banner.id}
-                  className="relative w-full h-full shrink-0 overflow-hidden bg-[#080b10]"
-                >
-                  {shouldRenderImage && (
-                    <img
-                      src={banner.imageUrl}
-                      alt={banner.alt}
-                      width={1200}
-                      height={515}
-                      loading={isActive ? 'eager' : 'lazy'}
-                      decoding="async"
-                      draggable={false}
-                      fetchPriority={isActive ? 'high' : 'low'}
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                      className="w-full h-full object-cover object-center select-none"
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {isMobile ? (
+            <div className="w-full h-full overflow-hidden bg-[#080b10]">
+              {activeMobileBanner && (
+                <img
+                  key={activeMobileBanner.id}
+                  src={activeMobileBanner.imageUrl}
+                  alt={activeMobileBanner.alt}
+                  width={1200}
+                  height={515}
+                  loading="eager"
+                  decoding="async"
+                  draggable={false}
+                  fetchPriority="high"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                  className="w-full h-full object-cover object-center select-none"
+                />
+              )}
+            </div>
+          ) : (
+            <div
+              className={`flex h-full ${paused ? '' : 'transition-transform duration-700 ease-in-out'}`}
+              style={{ transform: `translateX(-${currentIndex * 100}%)` }}
+            >
+              {optimizedBanners.map((banner, idx) => {
+                const isActive = idx === currentIndex;
+                const shouldRenderImage = !paused || isActive;
+                return (
+                  <div
+                    key={banner.id}
+                    className="relative w-full h-full shrink-0 overflow-hidden bg-[#080b10]"
+                  >
+                    {shouldRenderImage && (
+                      <img
+                        src={banner.imageUrl}
+                        alt={banner.alt}
+                        width={1200}
+                        height={515}
+                        loading={isActive ? 'eager' : 'lazy'}
+                        decoding="async"
+                        draggable={false}
+                        fetchPriority={isActive ? 'high' : 'low'}
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="w-full h-full object-cover object-center select-none"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Left Navigation Arrow (Desktop hover only; hidden on mobile) */}
           <button

@@ -315,28 +315,28 @@ export const BikeBrandMarquee: React.FC<BikeBrandMarqueeProps> = ({ paused = fal
         </span>
       </div>
 
-      {/* Infinite Scrolling Marquee Wrapper with Soft Edge Fades */}
-      <div className="relative w-full overflow-hidden">
+      {/* Infinite Scrolling Marquee on Desktop; Swipeable Single Track on Mobile */}
+      <div className="relative w-full overflow-x-auto no-scrollbar md:overflow-hidden">
         <div
-          className="pointer-events-none absolute inset-y-0 left-0 w-10 sm:w-20 bg-gradient-to-r from-white to-transparent z-10"
+          className="hidden md:block pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-white to-transparent z-10"
           aria-hidden="true"
         />
         <div
-          className="pointer-events-none absolute inset-y-0 right-0 w-10 sm:w-20 bg-gradient-to-l from-white to-transparent z-10"
+          className="hidden md:block pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-white to-transparent z-10"
           aria-hidden="true"
         />
 
         <div
           className={
             paused
-              ? 'flex items-center py-1'
-              : 'animate-bike-brand-marquee items-center py-1'
+              ? 'flex items-center py-1 px-4 md:px-0'
+              : 'animate-bike-brand-marquee items-center py-1 px-4 md:px-0'
           }
         >
           {(paused ? [0] : [0, 1]).map((trackCopy) => (
             <div
               key={trackCopy}
-              className="flex items-center gap-3.5 sm:gap-4 pr-3.5 sm:pr-4 shrink-0"
+              className={`${trackCopy === 1 ? 'hidden md:flex' : 'flex'} items-center gap-3.5 sm:gap-4 pr-3.5 sm:pr-4 shrink-0`}
               aria-hidden={trackCopy === 1}
             >
               {trackItems.map(({ brand, repeatIdx }) => (
@@ -346,7 +346,7 @@ export const BikeBrandMarquee: React.FC<BikeBrandMarqueeProps> = ({ paused = fal
                   onClick={() => handleSelectBrand(brand)}
                   title={`Shop ${brand.name} Genuine Spare Parts`}
                   tabIndex={trackCopy === 1 || repeatIdx > 0 ? -1 : 0}
-                  className="h-13 sm:h-14 min-w-[146px] sm:min-w-[164px] px-4 rounded-xl bg-slate-50/70 hover:bg-white border border-slate-200/90 hover:border-red-300 shadow-2xs hover:shadow-md flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 cursor-pointer shrink-0"
+                  className="h-13 sm:h-14 min-w-[146px] sm:min-w-[164px] px-4 rounded-xl bg-slate-50/70 hover:bg-white border border-slate-200/90 hover:border-red-300 shadow-2xs hover:shadow-md flex items-center justify-center md:transition-all md:duration-200 md:hover:-translate-y-0.5 cursor-pointer shrink-0"
                 >
                   {brand.renderLogo()}
                 </button>

@@ -116,15 +116,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-xs">
-      {/* Top running announcement marquee bar */}
-      <div className="bg-gradient-to-r from-red-700 via-red-600 to-red-700 text-white py-1.5 text-xs font-semibold shadow-xs overflow-hidden">
-        <div className="animate-announcement-marquee items-center">
+      {/* Top running announcement marquee bar (single swipeable row on mobile) */}
+      <div className="bg-gradient-to-r from-red-700 via-red-600 to-red-700 text-white py-1.5 text-xs font-semibold shadow-xs overflow-x-auto no-scrollbar md:overflow-hidden">
+        <div className="animate-announcement-marquee items-center px-3 md:px-0">
           {[0, 1].map((halfIdx) => (
-            <div key={halfIdx} className="flex items-center shrink-0">
+            <div
+              key={halfIdx}
+              className={`${halfIdx === 1 ? 'hidden md:flex' : 'flex'} items-center shrink-0`}
+              aria-hidden={halfIdx === 1}
+            >
               {[0, 1].map((repIdx) => (
                 <div
                   key={`${halfIdx}-${repIdx}`}
-                  className="flex items-center gap-5 pr-8 whitespace-nowrap shrink-0"
+                  className={`${repIdx === 1 ? 'hidden md:flex' : 'flex'} items-center gap-4 md:gap-5 pr-4 md:pr-8 whitespace-nowrap shrink-0`}
                 >
                   <span>{settings.announcement}</span>
                   <span className="opacity-60">·</span>
@@ -139,7 +143,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span className="bg-white/20 px-2.5 py-0.5 rounded font-bold">
                     Free Delivery Above ₹{settings.freeShippingAbove}
                   </span>
-                  <span className="opacity-50 pl-3">•</span>
+                  <span className="hidden md:inline opacity-50 pl-3">•</span>
                 </div>
               ))}
             </div>

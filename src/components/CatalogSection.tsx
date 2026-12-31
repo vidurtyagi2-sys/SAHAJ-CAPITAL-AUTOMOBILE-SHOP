@@ -137,30 +137,40 @@ export const CatalogSection: React.FC<CatalogSectionProps> = ({ onSelectProduct 
     setSearchQuery('');
   };
 
-  // Auto-hide sticky bike bar on downward scroll, reveal on upward scroll or above catalog
+  // Auto-hide sticky bike bar on downward scroll (desktop only; bar is static on mobile)
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setIsBikeBarHidden(false);
+      return;
+    }
     lastScrollYRef.current = window.scrollY;
+    let ticking = false;
 
     const handleScroll = () => {
-      const currentY = window.scrollY;
-      const delta = currentY - lastScrollYRef.current;
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        ticking = false;
+        const currentY = window.scrollY;
+        const delta = currentY - lastScrollYRef.current;
 
-      if (Math.abs(delta) < 6) return;
+        if (Math.abs(delta) < 6) return;
 
-      const barEl = bikeBarRef.current;
-      const barTop = barEl ? barEl.getBoundingClientRect().top : 999;
+        const barEl = bikeBarRef.current;
+        const barTop = barEl ? barEl.getBoundingClientRect().top : 999;
 
-      if (currentY < 100 || barTop > 125) {
-        setIsBikeBarHidden(false);
-      } else if (delta > 0 && !isBarFocusedRef.current) {
-        // Scrolling down while bar is stuck -> auto-hide
-        setIsBikeBarHidden(true);
-      } else if (delta < 0) {
-        // Scrolling up -> smoothly show again
-        setIsBikeBarHidden(false);
-      }
+        if (currentY < 100 || barTop > 125) {
+          setIsBikeBarHidden(false);
+        } else if (delta > 0 && !isBarFocusedRef.current) {
+          // Scrolling down while bar is stuck -> auto-hide
+          setIsBikeBarHidden(true);
+        } else if (delta < 0) {
+          // Scrolling up -> smoothly show again
+          setIsBikeBarHidden(false);
+        }
 
-      lastScrollYRef.current = currentY;
+        lastScrollYRef.current = currentY;
+      });
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });

@@ -240,14 +240,14 @@ export const CourierPartnersMarquee: React.FC<CourierPartnersMarqueeProps> = ({
         </span>
       </div>
 
-      {/* Seamless GPU-composited infinite marquee with edge fades */}
-      <div className="relative w-full overflow-hidden">
+      {/* Infinite marquee on Desktop; Swipeable Single Track on Mobile */}
+      <div className="relative w-full overflow-x-auto no-scrollbar md:overflow-hidden">
         <div
-          className="pointer-events-none absolute inset-y-0 left-0 w-8 sm:w-14 bg-gradient-to-r from-[#111726] to-transparent z-10"
+          className="hidden md:block pointer-events-none absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-[#111726] to-transparent z-10"
           aria-hidden="true"
         />
         <div
-          className="pointer-events-none absolute inset-y-0 right-0 w-8 sm:w-14 bg-gradient-to-l from-[#111726] to-transparent z-10"
+          className="hidden md:block pointer-events-none absolute inset-y-0 right-0 w-14 bg-gradient-to-l from-[#111726] to-transparent z-10"
           aria-hidden="true"
         />
 
@@ -261,7 +261,7 @@ export const CourierPartnersMarquee: React.FC<CourierPartnersMarqueeProps> = ({
           {(paused ? [0] : [0, 1]).map((copyIdx) => (
             <div
               key={copyIdx}
-              className="flex items-center gap-2.5 sm:gap-3 pr-2.5 sm:pr-3 shrink-0"
+              className={`${copyIdx === 1 ? 'hidden md:flex' : 'flex'} items-center gap-2.5 sm:gap-3 pr-2.5 sm:pr-3 shrink-0`}
               aria-hidden={copyIdx === 1}
             >
               {COURIER_PARTNERS.map((partner) => (

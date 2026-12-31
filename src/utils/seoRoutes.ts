@@ -153,7 +153,9 @@ export function pushCleanPath(pathname: string): void {
   if (
     window.location.search.includes('razorpay_payment_id') ||
     window.location.search.includes('order_confirmed') ||
-    window.location.search.includes('payment_failed')
+    window.location.search.includes('payment_failed') ||
+    window.location.search.includes('orderSuccess') ||
+    window.location.search.includes('payment_success')
   ) {
     return;
   }

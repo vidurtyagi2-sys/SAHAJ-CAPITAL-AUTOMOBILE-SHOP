@@ -67,6 +67,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ paused = false }) => {
 
   useEffect(() => {
     if (paused) return;
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return;
     const node = metricsRef.current;
     if (!node) return;
 
@@ -142,7 +143,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ paused = false }) => {
           loading="lazy"
           decoding="async"
           draggable={false}
-          className="w-full h-full object-cover object-center opacity-15 contrast-125 select-none"
+          className="w-full h-full object-cover object-center opacity-15 md:contrast-125 select-none"
           referrerPolicy="no-referrer"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-white via-white/80 to-transparent" />

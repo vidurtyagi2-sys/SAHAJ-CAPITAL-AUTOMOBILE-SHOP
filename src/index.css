@@ -209,9 +209,27 @@
 
   .animate-pulse,
   .animate-ping,
-  .animate-bounce {
+  .animate-bounce,
+  .animate-bike-brand-marquee,
+  .animate-oem-brand-marquee,
+  .animate-announcement-marquee,
+  .animate-courier-partners-marquee,
+  .animate-payment-badges-marquee {
     animation: none !important;
     will-change: auto !important;
+    transform: none !important;
+  }
+
+  .animate-bike-brand-marquee,
+  .animate-oem-brand-marquee,
+  .animate-courier-partners-marquee,
+  .animate-payment-badges-marquee {
+    width: auto !important;
+  }
+
+  .catalog-card-contain {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 380px;
   }
 }
 

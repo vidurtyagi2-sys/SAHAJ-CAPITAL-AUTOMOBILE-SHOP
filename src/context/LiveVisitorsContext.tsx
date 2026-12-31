@@ -158,6 +158,7 @@ export const LiveVisitorsProvider: React.FC<LiveVisitorsProviderProps> = ({
     );
 
     const freshnessTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setNowTick(Date.now());
     }, FRESHNESS_TICK_MS);
 

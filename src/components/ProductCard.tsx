@@ -62,7 +62,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
   return (
     <div
       onClick={() => onSelect(product)}
-      className="group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden md:transition-all md:duration-300 flex flex-col h-full md:shadow-sm md:hover:shadow-xl md:hover:shadow-red-950/10 min-w-0 select-none"
+      className="catalog-card-contain group cursor-pointer bg-white border border-slate-200 hover:border-red-500 rounded-xl overflow-hidden md:transition-all md:duration-300 flex flex-col h-full md:shadow-sm md:hover:shadow-xl md:hover:shadow-red-950/10 min-w-0 select-none"
     >
       {/* Product Image Container (fixed height prevents layout shifts) */}
       <div className="relative h-[220px] bg-[#f8fafc] border-b border-slate-100 overflow-hidden flex items-center justify-center px-3 pb-3 pt-9">

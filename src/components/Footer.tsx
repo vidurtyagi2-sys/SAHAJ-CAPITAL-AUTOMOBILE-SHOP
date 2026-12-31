@@ -545,27 +545,27 @@ export const Footer: React.FC<FooterProps> = ({
               {/* Tiny smooth-scrolling UPI / Cards / NetBanking vector badges */}
               <div
                 aria-label="Accepted payment methods: UPI, Cards, NetBanking"
-                className="relative w-36 sm:w-44 h-5 overflow-hidden rounded bg-slate-950/80 border border-slate-800/90 shrink-0 select-none"
+                className="relative w-36 sm:w-44 h-5 overflow-x-auto no-scrollbar md:overflow-hidden rounded bg-slate-950/80 border border-slate-800/90 shrink-0 select-none"
               >
                 <div
-                  className="pointer-events-none absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-slate-950 to-transparent z-10"
+                  className="hidden md:block pointer-events-none absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-slate-950 to-transparent z-10"
                   aria-hidden="true"
                 />
                 <div
-                  className="pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-slate-950 to-transparent z-10"
+                  className="hidden md:block pointer-events-none absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-slate-950 to-transparent z-10"
                   aria-hidden="true"
                 />
                 <div
                   className={
                     paused
-                      ? 'flex items-center h-full'
-                      : 'animate-payment-badges-marquee items-center h-full'
+                      ? 'flex items-center h-full px-1 md:px-0'
+                      : 'animate-payment-badges-marquee items-center h-full px-1 md:px-0'
                   }
                 >
                   {(paused ? [0] : [0, 1]).map((copyIdx) => (
                     <div
                       key={copyIdx}
-                      className="flex items-center gap-1.5 pr-1.5 shrink-0"
+                      className={`${copyIdx === 1 ? 'hidden md:flex' : 'flex'} items-center gap-1.5 pr-1.5 shrink-0`}
                       aria-hidden={copyIdx === 1}
                     >
                       {PAYMENT_MINI_BADGES.map((badge) => (
