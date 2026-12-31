@@ -2,6 +2,7 @@ import type { Express, Request, Response } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { getFirestoreServiceAccessToken } from './serverFirebaseAuth.ts';
 
 export const SUPER_ADMIN_EMAIL = 'vidurtyagi2@gmail.com';
 
@@ -328,23 +329,39 @@ async function listStaffAccountsFromFirestore(
   firebaseCfg: FirebaseRbacConfig | null,
   superAdminIdToken: string
 ): Promise<ServerStaffRecord[] | null> {
-  if (!firebaseCfg?.projectId || !superAdminIdToken) return null;
+  if (!firebaseCfg?.projectId) return null;
+  const serviceToken = await getFirestoreServiceAccessToken();
+  const initialToken = serviceToken || superAdminIdToken;
+  if (!initialToken) return null;
+
   const dbId = firebaseCfg.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     firebaseCfg.projectId
   )}/databases/${encodeURIComponent(dbId)}/documents/staffAccounts?pageSize=200`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
+  const doFetch = async (token: string): Promise<globalThis.Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      return await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   try {
-    const resp = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${superAdminIdToken}`,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
+    let resp = await doFetch(initialToken);
+    if (resp.status === 401 && serviceToken) {
+      const refreshed = await getFirestoreServiceAccessToken(true);
+      if (refreshed) resp = await doFetch(refreshed);
+    }
     if (!resp.ok) {
       if (resp.status !== 404) {
         const body = await resp.text().catch(() => '');
@@ -390,8 +407,6 @@ async function listStaffAccountsFromFirestore(
   } catch (err) {
     console.warn('[RBAC/Firestore] List staffAccounts error:', err);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -401,7 +416,10 @@ async function upsertStaffAccountToFirestore(
   rec: ServerStaffRecord,
   isNew: boolean
 ): Promise<boolean> {
-  if (!firebaseCfg?.projectId || !superAdminIdToken) return false;
+  if (!firebaseCfg?.projectId) return false;
+  const serviceToken = await getFirestoreServiceAccessToken();
+  const initialToken = serviceToken || superAdminIdToken;
+  if (!initialToken) return false;
   const dbId = firebaseCfg.firestoreDatabaseId || '(default)';
   const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     firebaseCfg.projectId
@@ -440,19 +458,31 @@ async function upsertStaffAccountToFirestore(
       writeObj.updateMask = { fieldPaths: Object.keys(fields) };
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
+    const doWrite = async (token: string): Promise<globalThis.Response> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        return await fetch(commitUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ writes: [writeObj] }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
     try {
-      const resp = await fetch(commitUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${superAdminIdToken}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ writes: [writeObj] }),
-        signal: controller.signal,
-      });
+      let resp = await doWrite(initialToken);
+      if (resp.status === 401 && serviceToken) {
+        const refreshed = await getFirestoreServiceAccessToken(true);
+        if (refreshed) resp = await doWrite(refreshed);
+      }
       if (!resp.ok && resp.status !== 404 && resp.status !== 409) {
         const body = await resp.text().catch(() => '');
         console.warn(`[RBAC/Firestore] Upsert staff (${createMode ? 'create' : 'update'}) failed (${resp.status}):`, body.slice(0, 260));
@@ -461,8 +491,6 @@ async function upsertStaffAccountToFirestore(
     } catch (err) {
       console.warn('[RBAC/Firestore] Upsert staff error:', err);
       return 0;
-    } finally {
-      clearTimeout(timer);
     }
   };
 
@@ -480,26 +508,39 @@ async function deleteStaffAccountFromFirestore(
   superAdminIdToken: string,
   staffId: string
 ): Promise<boolean> {
-  if (!firebaseCfg?.projectId || !superAdminIdToken || !staffId) return false;
+  if (!firebaseCfg?.projectId || !staffId) return false;
+  const serviceToken = await getFirestoreServiceAccessToken();
+  const initialToken = serviceToken || superAdminIdToken;
+  if (!initialToken) return false;
   const dbId = firebaseCfg.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     firebaseCfg.projectId
   )}/databases/${encodeURIComponent(dbId)}/documents/staffAccounts/${encodeURIComponent(staffId)}`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
+  const doDelete = async (token: string): Promise<globalThis.Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      return await fetch(url, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   try {
-    const resp = await fetch(url, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${superAdminIdToken}` },
-      signal: controller.signal,
-    });
+    let resp = await doDelete(initialToken);
+    if (resp.status === 401 && serviceToken) {
+      const refreshed = await getFirestoreServiceAccessToken(true);
+      if (refreshed) resp = await doDelete(refreshed);
+    }
     return resp.ok || resp.status === 404;
   } catch (err) {
     console.warn('[RBAC/Firestore] Delete staff error:', err);
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

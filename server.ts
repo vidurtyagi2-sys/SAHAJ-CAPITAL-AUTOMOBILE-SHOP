@@ -17,6 +17,10 @@ import {
   upsertOrderIntoRbacSnapshot,
 } from './serverRbac.ts';
 import { registerSeoSitemapRoutes } from './serverSitemap.ts';
+import {
+  getFirestoreServiceAccessToken,
+  logFirebaseServiceAccountStartup,
+} from './serverFirebaseAuth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -326,31 +330,74 @@ async function persistConfirmedOrderToFirestoreRest(
     },
   ];
 
+  const dbBaseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
+
+  const isOrderTombstonedRest = async (docId: string): Promise<boolean> => {
+    const token = await getFirestoreServiceAccessToken();
+    if (!token) return false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(`${dbBaseUrl}/deletedOrders/${encodeURIComponent(docId)}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const runCommit = async (
     writes: unknown[],
     stepLabel: string
   ): Promise<{ ok: boolean; status: number }> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const resp = await fetch(commitUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ writes }),
-        redirect: 'error',
-        signal: controller.signal,
-      });
-      if (!resp.ok && resp.status !== 404 && resp.status !== 409) {
-        const errBody = await resp.text().catch(() => '');
-        console.error(`[FirestoreREST] ${stepLabel} failed (${resp.status}) for ${safeOrderId}:`, errBody.slice(0, 500));
+    const attemptCommit = async (forceRefreshToken: boolean): Promise<{ ok: boolean; status: number }> => {
+      const accessToken = await getFirestoreServiceAccessToken(forceRefreshToken);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
       }
-      return { ok: resp.ok, status: resp.status };
-    } catch (err) {
-      console.error(`[FirestoreREST] ${stepLabel} network error for ${safeOrderId}:`, err);
-      return { ok: false, status: 0 };
-    } finally {
-      clearTimeout(timer);
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      try {
+        const resp = await fetch(commitUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ writes }),
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        if (!resp.ok && resp.status !== 404 && resp.status !== 409) {
+          const errBody = await resp.text().catch(() => '');
+          console.error(`[FirestoreREST] ${stepLabel} failed (${resp.status}) for ${safeOrderId}:`, errBody.slice(0, 500));
+        }
+        return { ok: resp.ok, status: resp.status };
+      } catch (err) {
+        console.error(`[FirestoreREST] ${stepLabel} network error for ${safeOrderId}:`, err);
+        return { ok: false, status: 0 };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let result = await attemptCommit(false);
+    if (result.status === 401) {
+      result = await attemptCommit(true);
     }
+    return result;
   };
 
   const { gstAmount } = computeServerInclusiveGst(input.subtotal, input.discount, 18);
@@ -497,7 +544,12 @@ async function persistConfirmedOrderToFirestoreRest(
   };
 
   // Step 2: If draft doc did not exist (404), create the confirmed order directly
+  // (never recreate if permanently deleted in /deletedOrders)
   if (updateRes.status === 404) {
+    if (await isOrderTombstonedRest(safeOrderId)) {
+      console.log(`[FirestoreREST] Skipped Step2-CreateOrder for tombstoned order ${safeOrderId}.`);
+      return { synced: false, docId: safeOrderId, mode: 'skipped' };
+    }
     const createRes = await runCommit(
       [buildCreateWrite(safeOrderId, `${input.sourceNote} | Razorpay Order: ${input.razorpayOrderId}`)],
       'Step2-CreateOrder'
@@ -510,6 +562,10 @@ async function persistConfirmedOrderToFirestoreRest(
   // Step 3: If original doc could not be patched without user auth (e.g. Google-signed-in draft),
   // create an idempotent confirmed webhook backup doc so admin never loses a paid order
   const fallbackDocId = `${safeOrderId.slice(0, 110)}-RZP`;
+  if ((await isOrderTombstonedRest(safeOrderId)) || (await isOrderTombstonedRest(fallbackDocId))) {
+    console.log(`[FirestoreREST] Skipped Step3-FallbackCreate for tombstoned order ${safeOrderId}.`);
+    return { synced: false, docId: safeOrderId, mode: 'skipped' };
+  }
   const fallbackRes = await runCommit(
     [
       buildCreateWrite(
@@ -2648,12 +2704,13 @@ ${deliveryMetaHtml}
         }
       }
 
-      // Also check Firestore tombstones (/deletedOrders) & soft-deleted /orders via caller's verified Super Admin token
+      // Also check Firestore tombstones (/deletedOrders) & soft-deleted /orders via Service Account (or Super Admin token fallback)
       const adminBearer =
         typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')
           ? req.headers.authorization.slice(7).trim()
           : '';
-      if (FIREBASE_SERVER_CONFIG?.projectId && adminBearer) {
+      const firestoreBearer = (await getFirestoreServiceAccessToken()) || adminBearer;
+      if (FIREBASE_SERVER_CONFIG?.projectId && firestoreBearer) {
         const { projectId, firestoreDatabaseId } = FIREBASE_SERVER_CONFIG;
         const dbBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
           projectId
@@ -2663,7 +2720,7 @@ ${deliveryMetaHtml}
           const tmr = setTimeout(() => ctl.abort(), 6000);
           try {
             const r = await fetch(`${dbBase}/${colPath}?pageSize=300`, {
-              headers: { Authorization: `Bearer ${adminBearer}`, Accept: 'application/json' },
+              headers: { Authorization: `Bearer ${firestoreBearer}`, Accept: 'application/json' },
               signal: ctl.signal,
             });
             if (!r.ok) return;
@@ -4867,6 +4924,7 @@ ${deliveryMetaHtml}
     const emailPrivateKeySet = Boolean(cleanSecret(process.env.EMAILJS_PRIVATE_KEY));
     const ownerEmail = (process.env.SHOP_OWNER_EMAIL || DEFAULT_SHOP_OWNER_EMAIL).trim();
     console.log(`Sahaj Capital Automobile server running on http://0.0.0.0:${PORT}`);
+    logFirebaseServiceAccountStartup();
     console.log(
       `[NotifyConfig] webhook=${webhookConfigured ? 'ENV' : 'DEFAULT'} host=${webhookHost} | emailService=${(process.env.EMAILJS_SERVICE_ID || process.env.VITE_EMAILJS_SERVICE_ID) ? 'ENV' : 'DEFAULT'} emailTemplate=${(process.env.EMAILJS_TEMPLATE_ID || process.env.VITE_EMAILJS_TEMPLATE_ID) ? 'ENV' : 'DEFAULT'} emailPublicKey=${(process.env.EMAILJS_PUBLIC_KEY || process.env.VITE_EMAILJS_PUBLIC_KEY) ? 'ENV' : 'DEFAULT'} emailPrivateKey=${emailPrivateKeySet ? 'SET' : 'MISSING'} ownerEmail=${ownerEmail}`
     );
