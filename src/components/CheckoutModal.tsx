@@ -873,7 +873,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     verified: boolean;
     networkError?: boolean;
     error?: string;
-    notifications?: { smsSent?: boolean; emailSent?: boolean };
+    notifications?: {
+      smsSent?: boolean;
+      emailSent?: boolean;
+      customerEmailSent?: boolean;
+      ownerEmailSent?: boolean;
+    };
   }> => {
     const endpoint = `${API_BASE}/api/razorpay/verify-payment`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -912,7 +917,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const data = (await res.json().catch(() => ({}))) as {
         verified?: boolean;
         error?: string;
-        notifications?: { smsSent?: boolean; emailSent?: boolean };
+        notifications?: {
+          smsSent?: boolean;
+          emailSent?: boolean;
+          customerEmailSent?: boolean;
+          ownerEmailSent?: boolean;
+        };
       };
       if (res.ok && data?.verified === true) {
         return { verified: true, notifications: data.notifications };
@@ -1156,8 +1166,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 },
                 6500
               );
-              if (verification.notifications?.emailSent) {
-                markOrderEmailSent(finalOrderId);
+              if (
+                verification.notifications?.emailSent ||
+                verification.notifications?.customerEmailSent ||
+                verification.notifications?.ownerEmailSent
+              ) {
+                markOrderEmailSent(finalOrderId, {
+                  customerSent: verification.notifications?.customerEmailSent,
+                  ownerSent: verification.notifications?.ownerEmailSent,
+                });
               }
               if (!verification.verified && !verification.networkError) {
                 clearLastPaidOrderFromSession();

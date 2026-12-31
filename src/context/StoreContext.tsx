@@ -109,7 +109,7 @@ import {
   restoreProductsBackupToFirestore,
 } from '../utils/storeHelpers';
 import { triggerOrderSmsWebhook } from '../utils/orderWebhook';
-import { sendOrderConfirmationEmail } from '../utils/orderEmail';
+import { hasOrderEmailBeenSent, sendOrderConfirmationEmail } from '../utils/orderEmail';
 import {
   clearActiveOrderId,
   clearPendingRazorpayCheckout,
@@ -2944,27 +2944,49 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const scheduleOrderNotifications = (order: Order) => {
     window.setTimeout(() => {
-      // Independent non-blocking try/catch for Make.com SMS + server-side order email
-      try {
-        void Promise.resolve()
-          .then(() => triggerOrderSmsWebhook(order))
-          .catch((err) => {
-            console.error('[OrderWebhook] Background SMS dispatch failed:', err);
-          });
-      } catch (err) {
-        console.error('[OrderWebhook] Background SMS setup error:', err);
-      }
+      void (async () => {
+        // Render backend (/api/notify-order & verify-payment) is the single source of truth
+        // for EmailJS & SMS. Wait for backend response BEFORE deciding on browser EmailJS fallback
+        // so customer and store owner never receive duplicate emails.
+        let notifyResult = null;
+        try {
+          notifyResult = await triggerOrderSmsWebhook(order);
+        } catch (err) {
+          console.error('[OrderWebhook] Background notify dispatch failed:', err);
+        }
 
-      // Independent non-blocking try/catch for EmailJS confirmation email (deduped if server already sent it)
-      try {
-        void Promise.resolve()
-          .then(() => sendOrderConfirmationEmail(order))
-          .catch((err) => {
-            console.error('[OrderEmail] Background EmailJS dispatch failed:', err);
+        const alreadyMarkedInOrder = Boolean(
+          order.notifications?.customerEmailSent && order.notifications?.ownerEmailSent
+        );
+        const handledByServerOrPreviousSend = Boolean(
+          alreadyMarkedInOrder ||
+            hasOrderEmailBeenSent(order.id) ||
+            notifyResult?.emailSent === true ||
+            notifyResult?.emailSkippedDuplicate === true
+        );
+
+        if (handledByServerOrPreviousSend) {
+          if (order.id) {
+            console.log(`[EmailJS] Skipped duplicate for ${order.id}`);
+          }
+          return;
+        }
+
+        // Only fall back to browser-side EmailJS if the server explicitly failed/timed out
+        // and reported that confirmation email was NOT sent.
+        try {
+          await sendOrderConfirmationEmail(order, {
+            skipCustomer: Boolean(
+              order.notifications?.customerEmailSent || notifyResult?.customerEmailSent
+            ),
+            skipOwner: Boolean(
+              order.notifications?.ownerEmailSent || notifyResult?.ownerEmailSent
+            ),
           });
-      } catch (err) {
-        console.error('[OrderEmail] Background EmailJS setup error:', err);
-      }
+        } catch (err) {
+          console.error('[OrderEmail] Background EmailJS fallback failed:', err);
+        }
+      })();
     }, 0);
   };
 
@@ -3062,6 +3084,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         clearActiveOrderId();
         clearPendingRazorpayCheckout();
         clearCart();
+        // Safe to call: Render backend deduplicates via in-flight lock, memory map, and Firestore notifications
+        scheduleOrderNotifications(existingOrder);
         return { order: existingOrder, synced: true };
       }
     }

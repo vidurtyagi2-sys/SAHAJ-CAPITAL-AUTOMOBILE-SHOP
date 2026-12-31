@@ -1,7 +1,7 @@
 import { Order } from '../types';
 import { BUSINESS_DETAILS } from '../data/policiesData';
 import { API_BASE, apiUrl } from './apiBase';
-import { markOrderEmailSent } from './orderEmail';
+import { hasOrderEmailBeenSent, markOrderEmailSent } from './orderEmail';
 
 export const DEFAULT_MAKE_WEBHOOK_URL =
   'https://hook.eu1.make.com/igoo943i0yc629xfi7r67rasefgb24o3';
@@ -28,9 +28,20 @@ export interface OrderWebhookPayload {
   refundDueIfAny: string;
 }
 
+export interface OrderNotifyResult {
+  backendAttempted: boolean;
+  backendOk: boolean;
+  smsSent: boolean;
+  emailSent: boolean;
+  customerEmailSent?: boolean;
+  ownerEmailSent?: boolean;
+  emailSkippedDuplicate?: boolean;
+  error?: string;
+}
+
 const DEFAULT_ADMIN_SMS_PHONE = '+919548984717';
 const dispatchedOrderNumbers = new Set<string>();
-const inFlightOrderNumbers = new Set<string>();
+const inFlightNotifyPromises = new Map<string, Promise<OrderNotifyResult>>();
 
 function getSafeWebhookHost(urlStr: string): string {
   try {
@@ -207,161 +218,274 @@ function shouldTryBackendNotify(): boolean {
  * (with fallback to direct Make.com webhook if backend notify is unconfigured/unreachable),
  * strictly once per confirmed order so slow networks never block checkout.
  */
-export async function triggerOrderSmsWebhook(order: Order): Promise<void> {
+export async function triggerOrderSmsWebhook(order: Order): Promise<OrderNotifyResult> {
   const orderId = String(order?.id || '').trim();
-  let acquiredLock = false;
-  try {
-    const payload = buildOrderWebhookPayload(order);
-    if (!payload) {
-      console.warn('[OrderWebhook] Skipped SMS webhook: one or more required order fields are empty.', {
-        orderNumber: orderId,
-        hasPhone: Boolean(normalizePhoneToE164(order?.customer?.phone || '')),
-        hasName: Boolean(order?.customer?.fullName?.trim()),
-        hasItems: Array.isArray(order?.items) && order.items.length > 0,
-      });
-      return;
-    }
-
-    if (dispatchedOrderNumbers.has(payload.orderNumber) || inFlightOrderNumbers.has(payload.orderNumber)) {
-      return;
-    }
-    inFlightOrderNumbers.add(payload.orderNumber);
-    acquiredLock = true;
-
-    const ownerEmail = String(BUSINESS_DETAILS.primaryEmail || '').trim();
-    const customerEmail = String(order.customer?.email || '').trim();
-    const backendPayload = {
-      ...payload,
-      customerEmail,
-      ownerEmail,
-      adminPhone: DEFAULT_ADMIN_SMS_PHONE,
-      customerStreet: String(order.customer?.street || '').trim(),
-      customerCity: String(order.customer?.city || '').trim(),
-      customerState: String(order.customer?.state || '').trim(),
-      customerPincode: String(order.customer?.pincode || '').trim(),
-      subtotal: Number(order.subtotal) || 0,
-      discount: Number(order.discount) || 0,
-      shippingFee: Number(order.shippingFee) || 0,
-      invoiceNumber: order.invoiceNumber || `INV-${payload.orderNumber}`,
-      transactionRef: order.transactionRef || '',
-      razorpayPaymentId: order.razorpayPaymentId || order.razorpay_payment_id || '',
-      items: (Array.isArray(order.items) ? order.items : []).map((it) => ({
-        id: it.id,
-        name: it.name,
-        partNumber: it.partNumber || '',
-        price: Number(it.price) || 0,
-        quantity: Math.max(1, Number(it.quantity) || 1),
-      })),
+  const payload = buildOrderWebhookPayload(order);
+  if (!payload) {
+    console.warn('[OrderWebhook] Skipped SMS webhook: one or more required order fields are empty.', {
+      orderNumber: orderId,
+      hasPhone: Boolean(normalizePhoneToE164(order?.customer?.phone || '')),
+      hasName: Boolean(order?.customer?.fullName?.trim()),
+      hasItems: Array.isArray(order?.items) && order.items.length > 0,
+    });
+    return {
+      backendAttempted: false,
+      backendOk: false,
+      smsSent: false,
+      emailSent: hasOrderEmailBeenSent(orderId),
+      error: 'One or more required order fields are empty.',
     };
-    const makeFallbackPayload = {
-      ...payload,
-      ownerEmail,
-      adminPhone: DEFAULT_ADMIN_SMS_PHONE,
-    };
+  }
 
-    const postWithTimeout = async (
-      url: string,
-      bodyObj: Record<string, unknown>,
-      timeoutMs: number
-    ): Promise<Response> => {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-      try {
-        return await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json, text/plain, */*',
-          },
-          body: JSON.stringify(bodyObj),
-          keepalive: true,
-          ...(controller ? { signal: controller.signal } : {}),
-        });
-      } finally {
-        if (timeoutId !== null) clearTimeout(timeoutId);
-      }
-    };
+  const activePromise = inFlightNotifyPromises.get(payload.orderNumber);
+  if (activePromise) {
+    return activePromise;
+  }
 
-    if (shouldTryBackendNotify()) {
-      try {
-        const backendRes = await postWithTimeout(apiUrl('/api/notify-order'), backendPayload, 15000);
-        const backendText = await backendRes.text().catch(() => '');
-        let backendData: { ok?: boolean; smsSent?: boolean; emailSent?: boolean; smsError?: string; error?: string } = {};
+  if (dispatchedOrderNumbers.has(payload.orderNumber)) {
+    return {
+      backendAttempted: true,
+      backendOk: true,
+      smsSent: true,
+      emailSent: hasOrderEmailBeenSent(payload.orderNumber),
+      emailSkippedDuplicate: true,
+    };
+  }
+
+  const runNotify = async (): Promise<OrderNotifyResult> => {
+    let backendAttempted = false;
+    let backendOk = false;
+    let smsSent = false;
+    let emailSent = hasOrderEmailBeenSent(payload.orderNumber);
+    let customerEmailSent: boolean | undefined;
+    let ownerEmailSent: boolean | undefined;
+    let emailSkippedDuplicate: boolean | undefined;
+    let lastError: string | undefined;
+
+    try {
+      const ownerEmail = String(BUSINESS_DETAILS.primaryEmail || '').trim();
+      const customerEmail = String(order.customer?.email || '').trim();
+      const backendPayload = {
+        ...payload,
+        customerEmail,
+        ownerEmail,
+        adminPhone: DEFAULT_ADMIN_SMS_PHONE,
+        customerStreet: String(order.customer?.street || '').trim(),
+        customerCity: String(order.customer?.city || '').trim(),
+        customerState: String(order.customer?.state || '').trim(),
+        customerPincode: String(order.customer?.pincode || '').trim(),
+        subtotal: Number(order.subtotal) || 0,
+        discount: Number(order.discount) || 0,
+        shippingFee: Number(order.shippingFee) || 0,
+        invoiceNumber: order.invoiceNumber || `INV-${payload.orderNumber}`,
+        transactionRef: order.transactionRef || '',
+        razorpayPaymentId: order.razorpayPaymentId || order.razorpay_payment_id || '',
+        items: (Array.isArray(order.items) ? order.items : []).map((it) => ({
+          id: it.id,
+          name: it.name,
+          partNumber: it.partNumber || '',
+          price: Number(it.price) || 0,
+          quantity: Math.max(1, Number(it.quantity) || 1),
+        })),
+      };
+      const makeFallbackPayload = {
+        ...payload,
+        ownerEmail,
+        adminPhone: DEFAULT_ADMIN_SMS_PHONE,
+      };
+
+      const postWithTimeout = async (
+        url: string,
+        bodyObj: Record<string, unknown>,
+        timeoutMs: number
+      ): Promise<Response> => {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
         try {
-          backendData = backendText ? JSON.parse(backendText) : {};
-        } catch {
-          backendData = {};
-        }
-
-        if (backendData.emailSent === true) {
-          markOrderEmailSent(payload.orderNumber);
-        }
-
-        if (backendRes.ok) {
-          console.log('[OrderWebhook] Backend /api/notify-order response:', {
-            status: backendRes.status,
-            orderNumber: payload.orderNumber,
-            smsSent: backendData.smsSent,
-            emailSent: backendData.emailSent,
-            ...(backendData.smsError ? { smsError: backendData.smsError } : {}),
+          return await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/plain, */*',
+            },
+            body: JSON.stringify(bodyObj),
+            keepalive: true,
+            ...(controller ? { signal: controller.signal } : {}),
           });
-          if (backendData.smsSent !== false) {
-            dispatchedOrderNumbers.add(payload.orderNumber);
-            return;
+        } finally {
+          if (timeoutId !== null) clearTimeout(timeoutId);
+        }
+      };
+
+      if (shouldTryBackendNotify()) {
+        backendAttempted = true;
+        try {
+          const backendRes = await postWithTimeout(apiUrl('/api/notify-order'), backendPayload, 15000);
+          const backendText = await backendRes.text().catch(() => '');
+          let backendData: {
+            ok?: boolean;
+            smsSent?: boolean;
+            emailSent?: boolean;
+            customerEmailSent?: boolean;
+            ownerEmailSent?: boolean;
+            emailSkippedDuplicate?: boolean;
+            smsError?: string;
+            error?: string;
+          } = {};
+          try {
+            backendData = backendText ? JSON.parse(backendText) : {};
+          } catch {
+            backendData = {};
           }
-          console.warn('[OrderWebhook] Backend reported SMS not sent; attempting direct Make.com fallback:', {
+
+          if (typeof backendData.customerEmailSent === 'boolean') {
+            customerEmailSent = backendData.customerEmailSent;
+          }
+          if (typeof backendData.ownerEmailSent === 'boolean') {
+            ownerEmailSent = backendData.ownerEmailSent;
+          }
+          if (backendData.emailSkippedDuplicate) {
+            emailSkippedDuplicate = true;
+          }
+
+          if (backendData.emailSent === true || backendData.emailSkippedDuplicate === true) {
+            emailSent = true;
+            markOrderEmailSent(payload.orderNumber, {
+              ...(typeof backendData.customerEmailSent === 'boolean'
+                ? { customerSent: backendData.customerEmailSent }
+                : {}),
+              ...(typeof backendData.ownerEmailSent === 'boolean'
+                ? { ownerSent: backendData.ownerEmailSent }
+                : {}),
+            });
+          } else if (backendData.customerEmailSent === true || backendData.ownerEmailSent === true) {
+            markOrderEmailSent(payload.orderNumber, {
+              customerSent: Boolean(backendData.customerEmailSent),
+              ownerSent: Boolean(backendData.ownerEmailSent),
+            });
+          }
+
+          if (backendRes.ok) {
+            backendOk = true;
+            smsSent = backendData.smsSent !== false;
+            console.log('[OrderWebhook] Backend /api/notify-order response:', {
+              status: backendRes.status,
+              orderNumber: payload.orderNumber,
+              smsSent: backendData.smsSent,
+              emailSent: backendData.emailSent,
+              emailSkippedDuplicate: backendData.emailSkippedDuplicate,
+              ...(backendData.smsError ? { smsError: backendData.smsError } : {}),
+            });
+            if (smsSent) {
+              dispatchedOrderNumbers.add(payload.orderNumber);
+              return {
+                backendAttempted,
+                backendOk,
+                smsSent,
+                emailSent,
+                customerEmailSent,
+                ownerEmailSent,
+                emailSkippedDuplicate,
+              };
+            }
+            lastError = backendData.smsError || backendData.error || backendText.slice(0, 200);
+            console.warn('[OrderWebhook] Backend reported SMS not sent; attempting direct Make.com fallback:', {
+              orderNumber: payload.orderNumber,
+              smsError: lastError,
+            });
+          } else {
+            lastError = backendData.error || backendText.slice(0, 300);
+            console.warn('[OrderWebhook] Backend /api/notify-order returned non-OK, attempting fallback:', {
+              status: backendRes.status,
+              orderNumber: payload.orderNumber,
+              detail: backendText.slice(0, 300),
+            });
+          }
+        } catch (backendErr) {
+          lastError = backendErr instanceof Error ? backendErr.message : String(backendErr);
+          console.warn('[OrderWebhook] Backend /api/notify-order unreachable, attempting fallback:', {
             orderNumber: payload.orderNumber,
-            smsError: backendData.smsError || backendData.error || backendText.slice(0, 200),
-          });
-        } else {
-          console.warn('[OrderWebhook] Backend /api/notify-order returned non-OK, attempting fallback:', {
-            status: backendRes.status,
-            orderNumber: payload.orderNumber,
-            detail: backendText.slice(0, 300),
+            error: lastError,
           });
         }
-      } catch (backendErr) {
-        console.warn('[OrderWebhook] Backend /api/notify-order unreachable, attempting fallback:', {
-          orderNumber: payload.orderNumber,
-          error: backendErr instanceof Error ? backendErr.message : String(backendErr),
-        });
       }
-    }
 
-    const webhookUrl = MAKE_WEBHOOK_URL;
-    if (!webhookUrl) {
-      console.error('[OrderWebhook] Skipped SMS webhook: Make.com webhook URL is not configured.');
-      return;
-    }
+      const webhookUrl = MAKE_WEBHOOK_URL;
+      if (!webhookUrl) {
+        console.error('[OrderWebhook] Skipped SMS webhook: Make.com webhook URL is not configured.');
+        return {
+          backendAttempted,
+          backendOk,
+          smsSent,
+          emailSent,
+          customerEmailSent,
+          ownerEmailSent,
+          emailSkippedDuplicate,
+          error: lastError || 'Make.com webhook URL is not configured.',
+        };
+      }
 
-    const res = await postWithTimeout(webhookUrl, makeFallbackPayload, 10000);
-    const detail = await res.text().catch(() => res.statusText);
-    if (!res.ok) {
-      console.error('[OrderWebhook] Make.com SMS webhook returned non-OK status:', {
+      const res = await postWithTimeout(webhookUrl, makeFallbackPayload, 10000);
+      const detail = await res.text().catch(() => res.statusText);
+      if (!res.ok) {
+        console.error('[OrderWebhook] Make.com SMS webhook returned non-OK status:', {
+          status: res.status,
+          host: getSafeWebhookHost(webhookUrl),
+          orderNumber: payload.orderNumber,
+          detail: detail.slice(0, 300),
+        });
+        return {
+          backendAttempted,
+          backendOk,
+          smsSent: false,
+          emailSent,
+          customerEmailSent,
+          ownerEmailSent,
+          emailSkippedDuplicate,
+          error: lastError || detail.slice(0, 200),
+        };
+      }
+      dispatchedOrderNumbers.add(payload.orderNumber);
+      smsSent = true;
+      console.log('[OrderWebhook] Make.com SMS webhook delivered:', {
         status: res.status,
         host: getSafeWebhookHost(webhookUrl),
         orderNumber: payload.orderNumber,
-        detail: detail.slice(0, 300),
+        response: detail.slice(0, 200),
       });
-      return;
+      return {
+        backendAttempted,
+        backendOk,
+        smsSent,
+        emailSent,
+        customerEmailSent,
+        ownerEmailSent,
+        emailSkippedDuplicate,
+      };
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      console.error('[OrderWebhook] Order notification webhook failed (non-blocking):', {
+        orderNumber: orderId,
+        error: errMsg,
+      });
+      return {
+        backendAttempted,
+        backendOk,
+        smsSent,
+        emailSent,
+        customerEmailSent,
+        ownerEmailSent,
+        emailSkippedDuplicate,
+        error: errMsg,
+      };
     }
-    dispatchedOrderNumbers.add(payload.orderNumber);
-    console.log('[OrderWebhook] Make.com SMS webhook delivered:', {
-      status: res.status,
-      host: getSafeWebhookHost(webhookUrl),
-      orderNumber: payload.orderNumber,
-      response: detail.slice(0, 200),
-    });
-  } catch (error) {
-    console.error('[OrderWebhook] Order notification webhook failed (non-blocking):', {
-      orderNumber: orderId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  } finally {
-    if (acquiredLock && orderId) {
-      inFlightOrderNumbers.delete(orderId);
-    }
-  }
+  };
+
+  const promise = runNotify().finally(() => {
+    inFlightNotifyPromises.delete(payload.orderNumber);
+  });
+  inFlightNotifyPromises.set(payload.orderNumber, promise);
+  return promise;
 }
 
 /**

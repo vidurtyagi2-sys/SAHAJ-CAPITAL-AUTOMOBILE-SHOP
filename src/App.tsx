@@ -347,7 +347,12 @@ function StorefrontApp() {
         try {
 
         let serverOrder: Order | null = null;
-        let serverNotifications: { smsSent?: boolean; emailSent?: boolean } = {};
+        let serverNotifications: {
+          smsSent?: boolean;
+          emailSent?: boolean;
+          customerEmailSent?: boolean;
+          ownerEmailSent?: boolean;
+        } = {};
 
         // 0a. Fetch authoritative confirmed order receipt from backend `GET /api/orders/:orderId`
         try {
@@ -369,7 +374,12 @@ function StorefrontApp() {
               const apiData = (await apiRes.json().catch(() => ({}))) as {
                 found?: boolean;
                 order?: Order;
-                notifications?: { smsSent?: boolean; emailSent?: boolean };
+                notifications?: {
+                  smsSent?: boolean;
+                  emailSent?: boolean;
+                  customerEmailSent?: boolean;
+                  ownerEmailSent?: boolean;
+                };
               };
               if (apiData?.found && apiData.order) {
                 serverOrder = apiData.order;
@@ -403,8 +413,15 @@ function StorefrontApp() {
 
         let finalConfirmedOrder: Order | null = fetchedFromDb;
 
-        if (serverNotifications.emailSent) {
-          markOrderEmailSent(confirmedId);
+        if (
+          serverNotifications.emailSent ||
+          serverNotifications.customerEmailSent ||
+          serverNotifications.ownerEmailSent
+        ) {
+          markOrderEmailSent(confirmedId, {
+            customerSent: serverNotifications.customerEmailSent,
+            ownerSent: serverNotifications.ownerEmailSent,
+          });
         }
 
         // Sync into local order history and (if signed-in) update the user's Firestore draft order cleanly
@@ -510,13 +527,29 @@ function StorefrontApp() {
           };
         }
 
-        // Guarantee Email (customer + shop owner) and SMS delivery if server didn't already confirm delivery
-        if (!serverNotifications.emailSent) {
-          void sendOrderConfirmationEmail(finalConfirmedOrder);
-        }
-        if (!serverNotifications.smsSent) {
-          void triggerOrderSmsWebhook(finalConfirmedOrder);
-        }
+        // Render backend is the single source of truth for EmailJS & SMS.
+        // Only fall back to browser-side EmailJS if backend explicitly failed/timed out without sending.
+        void (async () => {
+          let notifyRes = null;
+          if (!serverNotifications.smsSent || !serverNotifications.emailSent) {
+            notifyRes = await triggerOrderSmsWebhook(finalConfirmedOrder);
+          }
+          const emailHandledByServer = Boolean(
+            serverNotifications.emailSent ||
+              notifyRes?.emailSent ||
+              notifyRes?.emailSkippedDuplicate
+          );
+          if (!emailHandledByServer) {
+            void sendOrderConfirmationEmail(finalConfirmedOrder, {
+              skipCustomer: Boolean(
+                serverNotifications.customerEmailSent || notifyRes?.customerEmailSent
+              ),
+              skipOwner: Boolean(
+                serverNotifications.ownerEmailSent || notifyRes?.ownerEmailSent
+              ),
+            });
+          }
+        })();
 
         clearActiveOrderId();
         clearPendingRazorpayCheckout();

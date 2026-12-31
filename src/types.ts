@@ -136,6 +136,11 @@ export interface Order {
   createdByEmail?: string;
   isDeleted?: boolean;
   deletedAt?: string;
+  notifications?: {
+    customerEmailSent?: boolean;
+    ownerEmailSent?: boolean;
+    emailSentAt?: string;
+  };
   statusHistory?: Array<{
     status: string;
     title: string;

@@ -13,44 +13,91 @@ const EMAILJS_PUBLIC_KEY =
   (import.meta.env.VITE_EMAILJS_PUBLIC_KEY as string | undefined)?.trim() || 'VQJkhVaerIXMbcsiD';
 
 const sentEmailOrderIds = new Set<string>();
+const sentCustomerEmailOrderIds = new Set<string>();
+const sentOwnerEmailOrderIds = new Set<string>();
 const inFlightEmailOrderIds = new Set<string>();
 
-export function markOrderEmailSent(orderId: string): void {
+export interface EmailSentDetail {
+  customerSent?: boolean;
+  ownerSent?: boolean;
+}
+
+export function hasOrderEmailBeenSent(orderId: string): boolean {
   const clean = String(orderId || '').trim();
-  if (clean) {
-    sentEmailOrderIds.add(clean);
-    inFlightEmailOrderIds.delete(clean);
+  return Boolean(clean && sentEmailOrderIds.has(clean));
+}
+
+export function markOrderEmailSent(orderId: string, detail?: EmailSentDetail): void {
+  const clean = String(orderId || '').trim();
+  if (!clean) return;
+  if (!detail || detail.customerSent !== false) {
+    sentCustomerEmailOrderIds.add(clean);
   }
+  if (!detail || detail.ownerSent !== false) {
+    sentOwnerEmailOrderIds.add(clean);
+  }
+  if (!detail || (detail.customerSent && detail.ownerSent) || (detail.customerSent === undefined && detail.ownerSent === undefined)) {
+    sentEmailOrderIds.add(clean);
+  } else if (detail.customerSent || detail.ownerSent) {
+    // At least one email succeeded on the server; track overall sent state when both are done
+    if (sentCustomerEmailOrderIds.has(clean) && sentOwnerEmailOrderIds.has(clean)) {
+      sentEmailOrderIds.add(clean);
+    }
+  }
+  inFlightEmailOrderIds.delete(clean);
 }
 
 /**
- * Sends automatic, non-blocking order confirmation emails via EmailJS (`service_7e4m0on`)
- * to both the customer and shop owner whenever an order is confirmed on Sahaj Capital Automobile.
- * Deduplicated per order ID so desktop & mobile redirect flows never double-send.
+ * Fallback browser-side order confirmation email sender via EmailJS (`service_7e4m0on`).
+ * Render backend (`server.ts`) is the primary single source of truth; this helper only runs
+ * if the backend explicitly failed/timed out without sending email.
+ * Deduplicated per order ID and per recipient role so emails are never sent twice.
  */
-export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
+export async function sendOrderConfirmationEmail(
+  order: Order,
+  options?: { skipCustomer?: boolean; skipOwner?: boolean }
+): Promise<void> {
   if (!order?.id) return;
-  if (sentEmailOrderIds.has(order.id) || inFlightEmailOrderIds.has(order.id)) {
+  const orderId = String(order.id).trim();
+  if (sentEmailOrderIds.has(orderId) || inFlightEmailOrderIds.has(orderId)) {
+    console.log(`[EmailJS] Skipped duplicate for ${orderId}`);
     return;
   }
+
+  const customerAlreadySent = Boolean(
+    options?.skipCustomer ||
+      sentCustomerEmailOrderIds.has(orderId) ||
+      order.notifications?.customerEmailSent
+  );
+  const ownerAlreadySent = Boolean(
+    options?.skipOwner ||
+      sentOwnerEmailOrderIds.has(orderId) ||
+      order.notifications?.ownerEmailSent
+  );
 
   const customerEmail = String(order.customer?.email || '').trim();
   const ownerEmail = String(BUSINESS_DETAILS.primaryEmail || '').trim();
   const recipients: string[] = [];
-  if (customerEmail && customerEmail.includes('@')) {
+  if (customerEmail && customerEmail.includes('@') && !customerAlreadySent) {
     recipients.push(customerEmail);
   }
   if (
     ownerEmail &&
     ownerEmail.includes('@') &&
-    ownerEmail.toLowerCase() !== customerEmail.toLowerCase()
+    ownerEmail.toLowerCase() !== customerEmail.toLowerCase() &&
+    !ownerAlreadySent
   ) {
     recipients.push(ownerEmail);
   }
 
   if (recipients.length === 0) {
+    if (customerAlreadySent || ownerAlreadySent) {
+      console.log(`[EmailJS] Skipped duplicate for ${orderId}`);
+      sentEmailOrderIds.add(orderId);
+      return;
+    }
     console.warn('[EmailJS] Skipped order confirmation email: no valid recipient email.', {
-      orderId: order.id,
+      orderId,
     });
     return;
   }
@@ -64,7 +111,7 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     return;
   }
 
-  inFlightEmailOrderIds.add(order.id);
+  inFlightEmailOrderIds.add(orderId);
 
   const orderedItemsText = order.items
     .map(
@@ -242,21 +289,36 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
 
   try {
     const results = await Promise.allSettled(
-      recipients.map((recipient) =>
-        sendToRecipient(recipient, recipient.toLowerCase() === ownerEmail.toLowerCase())
-      )
+      recipients.map(async (recipient) => {
+        const isOwner = recipient.toLowerCase() === ownerEmail.toLowerCase();
+        const ok = await sendToRecipient(recipient, isOwner);
+        if (ok) {
+          if (isOwner) sentOwnerEmailOrderIds.add(orderId);
+          else sentCustomerEmailOrderIds.add(orderId);
+        }
+        return ok;
+      })
     );
     const anySucceeded = results.some(
       (result) => result.status === 'fulfilled' && result.value === true
     );
     if (anySucceeded) {
-      sentEmailOrderIds.add(order.id);
+      const custDone = !customerEmail || !customerEmail.includes('@') || sentCustomerEmailOrderIds.has(orderId) || customerAlreadySent;
+      const ownerDone =
+        !ownerEmail ||
+        !ownerEmail.includes('@') ||
+        ownerEmail.toLowerCase() === customerEmail.toLowerCase() ||
+        sentOwnerEmailOrderIds.has(orderId) ||
+        ownerAlreadySent;
+      if (custDone && ownerDone) {
+        sentEmailOrderIds.add(orderId);
+      }
     } else {
       console.warn('[EmailJS] All confirmation email attempts failed; leaving order eligible for retry:', {
-        orderId: order.id,
+        orderId,
       });
     }
   } finally {
-    inFlightEmailOrderIds.delete(order.id);
+    inFlightEmailOrderIds.delete(orderId);
   }
 }

@@ -974,6 +974,21 @@ const ALLOWED_WEBHOOK_HOSTS = new Set([
 ]);
 const dispatchedWebhookOrders = new Map<string, number>();
 const dispatchedEmailOrders = new Map<string, number>();
+interface OrderEmailDispatchState {
+  customerEmailSent: boolean;
+  ownerEmailSent: boolean;
+  emailSentAt?: string;
+  updatedAt: number;
+}
+interface OrderEmailDispatchResult {
+  sent: boolean;
+  customerSent: boolean;
+  ownerSent: boolean;
+  emailSentAt?: string;
+  skippedDuplicate?: boolean;
+}
+const dispatchedEmailState = new Map<string, OrderEmailDispatchState>();
+const inFlightEmailOrders = new Map<string, Promise<OrderEmailDispatchResult>>();
 
 interface PendingServerOrderRecord {
   razorpayOrderId: string;
@@ -1005,6 +1020,9 @@ interface ConfirmedServerOrderRecord {
   firestoreDocId: string;
   smsSent: boolean;
   emailSent: boolean;
+  customerEmailSent?: boolean;
+  ownerEmailSent?: boolean;
+  emailSentAt?: string;
 }
 
 const pendingRazorpayOrders = new Map<string, PendingServerOrderRecord>();
@@ -1213,175 +1231,393 @@ async function dispatchServerOrderSms(params: {
   }
 }
 
+function getSafeFirestoreOrderDocId(orderId: string): string {
+  return String(orderId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
+}
+
+async function readOrderEmailNotificationStateFromFirestore(
+  orderId: string
+): Promise<Partial<OrderEmailDispatchState> | null> {
+  if (!FIREBASE_SERVER_CONFIG) return null;
+  const safeDocId = getSafeFirestoreOrderDocId(orderId);
+  if (!safeDocId) return null;
+
+  const { projectId, firestoreDatabaseId } = FIREBASE_SERVER_CONFIG;
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/orders/${encodeURIComponent(
+    safeDocId
+  )}`;
+
+  const fetchDoc = async (forceRefresh: boolean): Promise<globalThis.Response | null> => {
+    const token = await getFirestoreServiceAccessToken(forceRefresh);
+    if (!token) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      return await fetch(docUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let resp = await fetchDoc(false);
+  if (resp && resp.status === 401) {
+    resp = await fetchDoc(true);
+  }
+  if (!resp || !resp.ok) return null;
+
+  const data = (await resp.json().catch(() => null)) as {
+    fields?: {
+      notifications?: {
+        mapValue?: {
+          fields?: {
+            customerEmailSent?: { booleanValue?: boolean };
+            ownerEmailSent?: { booleanValue?: boolean };
+            emailSentAt?: { stringValue?: string };
+          };
+        };
+      };
+    };
+  } | null;
+
+  const notifFields = data?.fields?.notifications?.mapValue?.fields;
+  if (!notifFields) return null;
+  return {
+    customerEmailSent: Boolean(notifFields.customerEmailSent?.booleanValue),
+    ownerEmailSent: Boolean(notifFields.ownerEmailSent?.booleanValue),
+    ...(typeof notifFields.emailSentAt?.stringValue === 'string' && notifFields.emailSentAt.stringValue
+      ? { emailSentAt: notifFields.emailSentAt.stringValue }
+      : {}),
+  };
+}
+
+async function saveOrderEmailNotificationStateToFirestore(
+  orderId: string,
+  state: OrderEmailDispatchState
+): Promise<boolean> {
+  if (!FIREBASE_SERVER_CONFIG) return false;
+  const safeDocId = getSafeFirestoreOrderDocId(orderId);
+  if (!safeDocId) return false;
+
+  const { projectId, firestoreDatabaseId } = FIREBASE_SERVER_CONFIG;
+  const patchUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/orders/${encodeURIComponent(
+    safeDocId
+  )}?updateMask.fieldPaths=notifications&currentDocument.exists=true`;
+
+  const body = JSON.stringify({
+    fields: {
+      notifications: {
+        mapValue: {
+          fields: {
+            customerEmailSent: { booleanValue: Boolean(state.customerEmailSent) },
+            ownerEmailSent: { booleanValue: Boolean(state.ownerEmailSent) },
+            ...(state.emailSentAt ? { emailSentAt: { stringValue: state.emailSentAt.slice(0, 64) } } : {}),
+          },
+        },
+      },
+    },
+  });
+
+  const patchDoc = async (forceRefresh: boolean): Promise<globalThis.Response | null> => {
+    const token = await getFirestoreServiceAccessToken(forceRefresh);
+    if (!token) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      return await fetch(patchUrl, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body,
+        signal: controller.signal,
+      });
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let resp = await patchDoc(false);
+  if (resp && resp.status === 401) {
+    resp = await patchDoc(true);
+  }
+  return Boolean(resp && resp.ok);
+}
+
 async function dispatchServerOrderEmails(
   order: ServerOrderRecord
-): Promise<{ sent: boolean; customerSent: boolean; ownerSent: boolean }> {
-  const now = Date.now();
-  const existing = dispatchedEmailOrders.get(order.id);
-  if (existing && now - existing < 24 * 60 * 60 * 1000) {
-    return { sent: true, customerSent: true, ownerSent: true };
-  }
-
-  const serviceId = (process.env.EMAILJS_SERVICE_ID || process.env.VITE_EMAILJS_SERVICE_ID || 'service_7e4m0on').trim();
-  const templateId = (process.env.EMAILJS_TEMPLATE_ID || process.env.VITE_EMAILJS_TEMPLATE_ID || 'template_tlmj7qq').trim();
-  const publicKey = (process.env.EMAILJS_PUBLIC_KEY || process.env.VITE_EMAILJS_PUBLIC_KEY || 'VQJkhVaerIXMbcsiD').trim();
-  const privateKey = cleanSecret(process.env.EMAILJS_PRIVATE_KEY);
-  const ownerEmail = (process.env.SHOP_OWNER_EMAIL || DEFAULT_SHOP_OWNER_EMAIL).trim();
-  const customerEmail = (order.customer.email || '').trim();
-
-  const recipients: Array<{ email: string; isOwner: boolean }> = [];
-  if (customerEmail && customerEmail.includes('@')) {
-    recipients.push({ email: customerEmail, isOwner: false });
-  }
-  if (ownerEmail && ownerEmail.includes('@') && ownerEmail.toLowerCase() !== customerEmail.toLowerCase()) {
-    recipients.push({ email: ownerEmail, isOwner: true });
-  }
-
-  if (recipients.length === 0 || !serviceId || !templateId || !publicKey) {
-    console.warn(
-      `[EmailJS] Skipped order=${order.id}: recipients=${recipients.length} serviceId=${serviceId ? 'SET' : 'MISSING'} templateId=${templateId ? 'SET' : 'MISSING'} publicKey=${publicKey ? 'SET' : 'MISSING'}`
-    );
+): Promise<OrderEmailDispatchResult> {
+  const orderId = String(order?.id || '').trim();
+  if (!orderId) {
     return { sent: false, customerSent: false, ownerSent: false };
   }
 
-  console.log(
-    `[EmailJS] Dispatching order=${order.id} service=${serviceId} template=${templateId} privateKey=${privateKey ? 'SET' : 'MISSING'} recipients=${recipients.map((r) => `${r.isOwner ? 'admin' : 'customer'}:${r.email}`).join(', ')}`
-  );
+  // Synchronous in-flight guard prevents concurrent verify-payment + /api/notify-order calls
+  // from dispatching duplicate EmailJS requests for the same order ID.
+  const activePromise = inFlightEmailOrders.get(orderId);
+  if (activePromise) {
+    console.log(`[EmailJS] Skipped duplicate for ${orderId}`);
+    const settled = await activePromise;
+    return { ...settled, skippedDuplicate: true };
+  }
 
-  const orderedItemsText = order.items
-    .map(
-      (item) =>
-        `${item.name}${item.partNumber ? ` (${item.partNumber})` : ''} x ${item.quantity} - Rs.${(
-          item.price * item.quantity
-        ).toLocaleString('en-IN')}`
-    )
-    .join('\n');
+  const runDispatch = async (): Promise<OrderEmailDispatchResult> => {
+    const now = Date.now();
+    const cachedState = dispatchedEmailState.get(orderId);
+    const firestoreState = await readOrderEmailNotificationStateFromFirestore(orderId);
 
-  const deliveryAddress = [
-    order.customer.street,
-    order.customer.city,
-    order.customer.state,
-    order.customer.pincode ? `PIN - ${order.customer.pincode}` : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
+    const prevState: OrderEmailDispatchState = {
+      customerEmailSent: Boolean(
+        (cachedState && now - cachedState.updatedAt < 24 * 60 * 60 * 1000 && cachedState.customerEmailSent) ||
+          firestoreState?.customerEmailSent
+      ),
+      ownerEmailSent: Boolean(
+        (cachedState && now - cachedState.updatedAt < 24 * 60 * 60 * 1000 && cachedState.ownerEmailSent) ||
+          firestoreState?.ownerEmailSent
+      ),
+      emailSentAt: cachedState?.emailSentAt || firestoreState?.emailSentAt,
+      updatedAt: now,
+    };
 
-  const customerName = order.customer.fullName || 'Customer';
-  const emailGst = computeServerInclusiveGst(order.subtotal, order.discount, order.gstPercent || 18);
-  const isIntraState =
-    !order.customer.state?.trim() ||
-    order.customer.state.trim().toLowerCase().includes('uttar pradesh');
-  const halfGst = roundServerCurrency2(emailGst.gstAmount / 2);
-  const gstSummaryText = isIntraState
-    ? `CGST (9%): Rs.${halfGst.toFixed(2)} + SGST (9%): Rs.${roundServerCurrency2(emailGst.gstAmount - halfGst).toFixed(2)} (Incl.)`
-    : `IGST (18%): Rs.${emailGst.gstAmount.toFixed(2)} (Incl.)`;
+    const serviceId = (process.env.EMAILJS_SERVICE_ID || process.env.VITE_EMAILJS_SERVICE_ID || 'service_7e4m0on').trim();
+    const templateId = (process.env.EMAILJS_TEMPLATE_ID || process.env.VITE_EMAILJS_TEMPLATE_ID || 'template_tlmj7qq').trim();
+    const publicKey = (process.env.EMAILJS_PUBLIC_KEY || process.env.VITE_EMAILJS_PUBLIC_KEY || 'VQJkhVaerIXMbcsiD').trim();
+    const privateKey = cleanSecret(process.env.EMAILJS_PRIVATE_KEY);
+    const ownerEmail = (process.env.SHOP_OWNER_EMAIL || DEFAULT_SHOP_OWNER_EMAIL).trim();
+    const customerEmail = (order.customer.email || '').trim();
 
-  const baseTemplateParams = {
-    to_name: customerName,
-    customer_name: customerName,
-    name: customerName,
-    customer_phone: order.customer.phone || '',
-    phone: order.customer.phone || '',
-    customer_email: customerEmail,
-    owner_email: ownerEmail,
-    reply_to: ownerEmail,
-    from_email: 'sahajcapitalautomobileindia@gmail.com',
-    order_id: order.id,
-    invoice_number: order.invoiceNumber || `INV-${order.id}`,
-    taxable_value: `Rs.${emailGst.taxableValue.toLocaleString('en-IN')}`,
-    gst_percent: `${emailGst.gstPercent}%`,
-    gst_amount: `Rs.${emailGst.gstAmount.toLocaleString('en-IN')}`,
-    gst_summary: gstSummaryText,
-    items: orderedItemsText,
-    order_items: orderedItemsText,
-    subtotal: `Rs.${order.subtotal.toLocaleString('en-IN')}`,
-    discount: `Rs.${order.discount.toLocaleString('en-IN')}`,
-    shipping_charge: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
-    shipping_fee: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
-    shipping: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
-    total_amount: `Rs.${order.total.toLocaleString('en-IN')}`,
-    total: `Rs.${order.total.toLocaleString('en-IN')}`,
-    payment_method: order.paymentMethod.toUpperCase(),
-    payment_mode: order.paymentMode,
-    advance_paid: `Rs.${order.advancePaid.toLocaleString('en-IN')}`,
-    cod_balance_due: `Rs.${order.codBalanceDue.toLocaleString('en-IN')}`,
-    refund_due_if_any: `Rs.${order.refundDueIfAny.toLocaleString('en-IN')}`,
-    delivery_address: deliveryAddress,
-    address: deliveryAddress,
-    store_name: 'Sahaj Capital Automobile',
-    store_phone: '+91 95489 84717 (0120 4214877)',
-    gstin: '09BJDPT6746B1Z0',
-    gst_billing_address: order.gstBillingAddress,
-    gstBillingAddress: order.gstBillingAddress,
-    pickup_address: order.pickupAddress,
-    pickupAddress: order.pickupAddress,
-    rto_address: order.rtoAddress,
-    rtoAddress: order.rtoAddress,
-    pickup_pincode: '201016',
-  };
+    const hasValidCustomerEmail = Boolean(customerEmail && customerEmail.includes('@'));
+    const hasDistinctOwnerEmail = Boolean(
+      ownerEmail &&
+        ownerEmail.includes('@') &&
+        ownerEmail.toLowerCase() !== customerEmail.toLowerCase()
+    );
 
-  let customerSent = false;
-  let ownerSent = false;
+    const recipients: Array<{ email: string; isOwner: boolean }> = [];
+    if (hasValidCustomerEmail && !prevState.customerEmailSent) {
+      recipients.push({ email: customerEmail, isOwner: false });
+    }
+    if (hasDistinctOwnerEmail && !prevState.ownerEmailSent) {
+      recipients.push({ email: ownerEmail, isOwner: true });
+    }
 
-  await Promise.all(
-    recipients.map(async ({ email, isOwner }) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
-      try {
-        const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Origin: 'https://sahajcapitalautomobile.com',
-          },
-          body: JSON.stringify({
-            service_id: serviceId,
-            template_id: templateId,
-            user_id: publicKey,
-            ...(privateKey ? { accessToken: privateKey } : {}),
-            template_params: {
-              ...baseTemplateParams,
-              to_email: email,
-              email,
-              user_email: email,
-              ...(isOwner ? { to_name: `Sahaj Capital Automobile (New Order · ${customerName})` } : {}),
-            },
-          }),
-          redirect: 'error',
-          signal: controller.signal,
-        });
-        const responseBody = await res.text().catch(() => '');
-        console.log(
-          `[EmailJS] Response order=${order.id} role=${isOwner ? 'admin' : 'customer'} to=${email} status=${res.status} ok=${res.ok} body=${responseBody.slice(0, 300) || '(empty)'}`
-        );
-        if (res.ok) {
-          if (isOwner) ownerSent = true;
-          else customerSent = true;
-        } else if (res.status === 403 && /non-browser|private/i.test(responseBody)) {
-          console.error(
-            '[EmailJS] ACTION REQUIRED: Enable "Allow EmailJS API for non-browser applications" in EmailJS Dashboard -> Account -> Security, and verify EMAILJS_PRIVATE_KEY is set on Render.'
-          );
-        }
-      } catch (err) {
-        console.error(
-          `[EmailJS] ERROR order=${order.id} role=${isOwner ? 'admin' : 'customer'} to=${email}: ${err instanceof Error ? err.message : String(err)}`
-        );
-      } finally {
-        clearTimeout(timer);
+    if (recipients.length === 0) {
+      if (prevState.customerEmailSent || prevState.ownerEmailSent) {
+        console.log(`[EmailJS] Skipped duplicate for ${orderId}`);
+        dispatchedEmailState.set(orderId, prevState);
+        dispatchedEmailOrders.set(orderId, now);
+        return {
+          sent: true,
+          customerSent: prevState.customerEmailSent,
+          ownerSent: prevState.ownerEmailSent,
+          emailSentAt: prevState.emailSentAt,
+          skippedDuplicate: true,
+        };
       }
-    })
-  );
+      console.warn(
+        `[EmailJS] Skipped order=${orderId}: no valid unsent recipients.`
+      );
+      return { sent: false, customerSent: false, ownerSent: false };
+    }
 
-  const anySent = customerSent || ownerSent;
-  if (anySent) {
-    if (dispatchedEmailOrders.size > 1000) {
-      for (const [k, ts] of dispatchedEmailOrders.entries()) {
-        if (now - ts >= 24 * 60 * 60 * 1000) dispatchedEmailOrders.delete(k);
+    if (!serviceId || !templateId || !publicKey) {
+      console.warn(
+        `[EmailJS] Skipped order=${orderId}: serviceId=${serviceId ? 'SET' : 'MISSING'} templateId=${templateId ? 'SET' : 'MISSING'} publicKey=${publicKey ? 'SET' : 'MISSING'}`
+      );
+      return {
+        sent: prevState.customerEmailSent || prevState.ownerEmailSent,
+        customerSent: prevState.customerEmailSent,
+        ownerSent: prevState.ownerEmailSent,
+        emailSentAt: prevState.emailSentAt,
+      };
+    }
+
+    console.log(
+      `[EmailJS] Dispatching order=${orderId} service=${serviceId} template=${templateId} privateKey=${privateKey ? 'SET' : 'MISSING'} recipients=${recipients.map((r) => `${r.isOwner ? 'admin' : 'customer'}:${r.email}`).join(', ')}`
+    );
+
+    const orderedItemsText = order.items
+      .map(
+        (item) =>
+          `${item.name}${item.partNumber ? ` (${item.partNumber})` : ''} x ${item.quantity} - Rs.${(
+            item.price * item.quantity
+          ).toLocaleString('en-IN')}`
+      )
+      .join('\n');
+
+    const deliveryAddress = [
+      order.customer.street,
+      order.customer.city,
+      order.customer.state,
+      order.customer.pincode ? `PIN - ${order.customer.pincode}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    const customerName = order.customer.fullName || 'Customer';
+    const emailGst = computeServerInclusiveGst(order.subtotal, order.discount, order.gstPercent || 18);
+    const isIntraState =
+      !order.customer.state?.trim() ||
+      order.customer.state.trim().toLowerCase().includes('uttar pradesh');
+    const halfGst = roundServerCurrency2(emailGst.gstAmount / 2);
+    const gstSummaryText = isIntraState
+      ? `CGST (9%): Rs.${halfGst.toFixed(2)} + SGST (9%): Rs.${roundServerCurrency2(emailGst.gstAmount - halfGst).toFixed(2)} (Incl.)`
+      : `IGST (18%): Rs.${emailGst.gstAmount.toFixed(2)} (Incl.)`;
+
+    const baseTemplateParams = {
+      to_name: customerName,
+      customer_name: customerName,
+      name: customerName,
+      customer_phone: order.customer.phone || '',
+      phone: order.customer.phone || '',
+      customer_email: customerEmail,
+      owner_email: ownerEmail,
+      reply_to: ownerEmail,
+      from_email: 'sahajcapitalautomobileindia@gmail.com',
+      order_id: orderId,
+      invoice_number: order.invoiceNumber || `INV-${orderId}`,
+      taxable_value: `Rs.${emailGst.taxableValue.toLocaleString('en-IN')}`,
+      gst_percent: `${emailGst.gstPercent}%`,
+      gst_amount: `Rs.${emailGst.gstAmount.toLocaleString('en-IN')}`,
+      gst_summary: gstSummaryText,
+      items: orderedItemsText,
+      order_items: orderedItemsText,
+      subtotal: `Rs.${order.subtotal.toLocaleString('en-IN')}`,
+      discount: `Rs.${order.discount.toLocaleString('en-IN')}`,
+      shipping_charge: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
+      shipping_fee: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
+      shipping: `Rs.${order.shippingFee.toLocaleString('en-IN')}`,
+      total_amount: `Rs.${order.total.toLocaleString('en-IN')}`,
+      total: `Rs.${order.total.toLocaleString('en-IN')}`,
+      payment_method: order.paymentMethod.toUpperCase(),
+      payment_mode: order.paymentMode,
+      advance_paid: `Rs.${order.advancePaid.toLocaleString('en-IN')}`,
+      cod_balance_due: `Rs.${order.codBalanceDue.toLocaleString('en-IN')}`,
+      refund_due_if_any: `Rs.${order.refundDueIfAny.toLocaleString('en-IN')}`,
+      delivery_address: deliveryAddress,
+      address: deliveryAddress,
+      store_name: 'Sahaj Capital Automobile',
+      store_phone: '+91 95489 84717 (0120 4214877)',
+      gstin: '09BJDPT6746B1Z0',
+      gst_billing_address: order.gstBillingAddress,
+      gstBillingAddress: order.gstBillingAddress,
+      pickup_address: order.pickupAddress,
+      pickupAddress: order.pickupAddress,
+      rto_address: order.rtoAddress,
+      rtoAddress: order.rtoAddress,
+      pickup_pincode: '201016',
+    };
+
+    let customerSent = prevState.customerEmailSent;
+    let ownerSent = prevState.ownerEmailSent;
+    let newlySentAny = false;
+
+    await Promise.all(
+      recipients.map(async ({ email, isOwner }) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Origin: 'https://sahajcapitalautomobile.com',
+            },
+            body: JSON.stringify({
+              service_id: serviceId,
+              template_id: templateId,
+              user_id: publicKey,
+              ...(privateKey ? { accessToken: privateKey } : {}),
+              template_params: {
+                ...baseTemplateParams,
+                to_email: email,
+                email,
+                user_email: email,
+                ...(isOwner ? { to_name: `Sahaj Capital Automobile (New Order · ${customerName})` } : {}),
+              },
+            }),
+            redirect: 'error',
+            signal: controller.signal,
+          });
+          const responseBody = await res.text().catch(() => '');
+          console.log(
+            `[EmailJS] Response order=${orderId} role=${isOwner ? 'admin' : 'customer'} to=${email} status=${res.status} ok=${res.ok} body=${responseBody.slice(0, 300) || '(empty)'}`
+          );
+          if (res.ok) {
+            newlySentAny = true;
+            if (isOwner) ownerSent = true;
+            else customerSent = true;
+          } else if (res.status === 403 && /non-browser|private/i.test(responseBody)) {
+            console.error(
+              '[EmailJS] ACTION REQUIRED: Enable "Allow EmailJS API for non-browser applications" in EmailJS Dashboard -> Account -> Security, and verify EMAILJS_PRIVATE_KEY is set on Render.'
+            );
+          }
+        } catch (err) {
+          console.error(
+            `[EmailJS] ERROR order=${orderId} role=${isOwner ? 'admin' : 'customer'} to=${email}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+    );
+
+    const anySent = customerSent || ownerSent;
+    const emailSentAt = prevState.emailSentAt || (anySent ? new Date().toISOString() : undefined);
+    if (anySent) {
+      const nextState: OrderEmailDispatchState = {
+        customerEmailSent: customerSent,
+        ownerEmailSent: ownerSent,
+        emailSentAt,
+        updatedAt: Date.now(),
+      };
+      if (dispatchedEmailState.size > 1000) {
+        for (const [k, st] of dispatchedEmailState.entries()) {
+          if (now - st.updatedAt >= 24 * 60 * 60 * 1000) dispatchedEmailState.delete(k);
+        }
+      }
+      dispatchedEmailState.set(orderId, nextState);
+      if (dispatchedEmailOrders.size > 1000) {
+        for (const [k, ts] of dispatchedEmailOrders.entries()) {
+          if (now - ts >= 24 * 60 * 60 * 1000) dispatchedEmailOrders.delete(k);
+        }
+      }
+      dispatchedEmailOrders.set(orderId, now);
+      if (newlySentAny) {
+        await saveOrderEmailNotificationStateToFirestore(orderId, nextState).catch(() => false);
       }
     }
-    dispatchedEmailOrders.set(order.id, now);
-  }
-  return { sent: anySent, customerSent, ownerSent };
+
+    return {
+      sent: anySent,
+      customerSent,
+      ownerSent,
+      emailSentAt,
+      skippedDuplicate: false,
+    };
+  };
+
+  const dispatchPromise = runDispatch().finally(() => {
+    inFlightEmailOrders.delete(orderId);
+  });
+  inFlightEmailOrders.set(orderId, dispatchPromise);
+  return dispatchPromise;
 }
 
 async function fetchRazorpayPaymentById(paymentId: string): Promise<RazorpayPaymentEntity | null> {
@@ -1473,10 +1709,21 @@ async function finalizeServerConfirmedOrder(params: {
           : Promise.resolve({ ok: alreadyCached.smsSent }),
         !alreadyCached.emailSent
           ? dispatchServerOrderEmails(alreadyCached.order)
-          : Promise.resolve({ sent: true, customerSent: true, ownerSent: true }),
+          : Promise.resolve({
+              sent: true,
+              customerSent: Boolean(alreadyCached.customerEmailSent),
+              ownerSent: Boolean(alreadyCached.ownerEmailSent),
+              emailSentAt: alreadyCached.emailSentAt,
+              skippedDuplicate: true,
+            }),
       ]);
       alreadyCached.smsSent = alreadyCached.smsSent || Boolean(retrySms.ok);
       alreadyCached.emailSent = alreadyCached.emailSent || Boolean(retryEmail.sent);
+      alreadyCached.customerEmailSent = Boolean(alreadyCached.customerEmailSent || retryEmail.customerSent);
+      alreadyCached.ownerEmailSent = Boolean(alreadyCached.ownerEmailSent || retryEmail.ownerSent);
+      if (!alreadyCached.emailSentAt && retryEmail.emailSentAt) {
+        alreadyCached.emailSentAt = retryEmail.emailSentAt;
+      }
       cacheConfirmedServerOrder(alreadyCached);
     }
     return alreadyCached;
@@ -1697,10 +1944,21 @@ async function finalizeServerConfirmedOrder(params: {
       : Promise.resolve({ ok: false }),
     !skipNotifications
       ? dispatchServerOrderEmails(order)
-      : Promise.resolve({ sent: false, customerSent: false, ownerSent: false }),
+      : Promise.resolve<OrderEmailDispatchResult>({ sent: false, customerSent: false, ownerSent: false }),
   ]);
 
   pendingRazorpayOrders.delete(razorpayOrderId);
+
+  // Guarantee notifications state is persisted onto the newly created Firestore order doc
+  // if the parallel PATCH ran before Step2-CreateOrder/Step3-FallbackCreate completed.
+  if (syncRes.synced && (emailRes.customerSent || emailRes.ownerSent)) {
+    void saveOrderEmailNotificationStateToFirestore(syncRes.docId, {
+      customerEmailSent: Boolean(emailRes.customerSent),
+      ownerEmailSent: Boolean(emailRes.ownerSent),
+      emailSentAt: emailRes.emailSentAt || new Date().toISOString(),
+      updatedAt: Date.now(),
+    }).catch(() => false);
+  }
 
   const confirmedRecord: ConfirmedServerOrderRecord = {
     order,
@@ -1710,6 +1968,9 @@ async function finalizeServerConfirmedOrder(params: {
     firestoreDocId: syncRes.docId,
     smsSent: Boolean(smsRes.ok),
     emailSent: Boolean(emailRes.sent),
+    customerEmailSent: Boolean(emailRes.customerSent),
+    ownerEmailSent: Boolean(emailRes.ownerSent),
+    emailSentAt: emailRes.emailSentAt,
   };
   cacheConfirmedServerOrder(confirmedRecord);
   return confirmedRecord;
@@ -2131,6 +2392,9 @@ ${deliveryMetaHtml}
           notifications: {
             smsSent: cached.smsSent,
             emailSent: cached.emailSent,
+            customerEmailSent: Boolean(cached.customerEmailSent),
+            ownerEmailSent: Boolean(cached.ownerEmailSent),
+            ...(cached.emailSentAt ? { emailSentAt: cached.emailSentAt } : {}),
           },
         });
         return;
@@ -2174,6 +2438,9 @@ ${deliveryMetaHtml}
             notifications: {
               smsSent: finalized.smsSent,
               emailSent: finalized.emailSent,
+              customerEmailSent: Boolean(finalized.customerEmailSent),
+              ownerEmailSent: Boolean(finalized.ownerEmailSent),
+              ...(finalized.emailSentAt ? { emailSentAt: finalized.emailSentAt } : {}),
             },
           });
           return;
@@ -2494,6 +2761,9 @@ ${deliveryMetaHtml}
             notifications: {
               smsSent: finalized.smsSent,
               emailSent: finalized.emailSent,
+              customerEmailSent: Boolean(finalized.customerEmailSent),
+              ownerEmailSent: Boolean(finalized.ownerEmailSent),
+              ...(finalized.emailSentAt ? { emailSentAt: finalized.emailSentAt } : {}),
             },
           }
         : {}),
@@ -2613,6 +2883,9 @@ ${deliveryMetaHtml}
       notifications: {
         smsSent: finalized.smsSent,
         emailSent: finalized.emailSent,
+        customerEmailSent: Boolean(finalized.customerEmailSent),
+        ownerEmailSent: Boolean(finalized.ownerEmailSent),
+        ...(finalized.emailSentAt ? { emailSentAt: finalized.emailSentAt } : {}),
       },
     });
   });
@@ -4152,9 +4425,9 @@ ${deliveryMetaHtml}
       rtoAddress: rtoAddress || `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
       statusHistory: [],
     };
-    const emailResult = await dispatchServerOrderEmails(emailOrderRecord).catch((err) => {
+    const emailResult: OrderEmailDispatchResult = await dispatchServerOrderEmails(emailOrderRecord).catch((err) => {
       console.error(`[NotifyOrder] Email dispatch error order=${orderNumber}:`, err);
-      return { sent: false, customerSent: false, ownerSent: false };
+      return { sent: false, customerSent: false, ownerSent: false } as OrderEmailDispatchResult;
     });
 
     if (!smsResult.ok && !emailResult.sent) {
@@ -4162,6 +4435,8 @@ ${deliveryMetaHtml}
         ok: false,
         smsSent: false,
         emailSent: false,
+        customerEmailSent: Boolean(emailResult.customerSent),
+        ownerEmailSent: Boolean(emailResult.ownerSent),
         error: smsResult.error || 'Unable to deliver order notifications.',
       });
       return;
@@ -4171,6 +4446,10 @@ ${deliveryMetaHtml}
       ok: true,
       smsSent: smsResult.ok,
       emailSent: emailResult.sent,
+      customerEmailSent: Boolean(emailResult.customerSent),
+      ownerEmailSent: Boolean(emailResult.ownerSent),
+      ...(emailResult.emailSentAt ? { emailSentAt: emailResult.emailSentAt } : {}),
+      ...(emailResult.skippedDuplicate ? { emailSkippedDuplicate: true } : {}),
       ...(smsResult.duplicate ? { duplicate: true } : {}),
       ...(smsResult.error ? { smsError: smsResult.error } : {}),
     });

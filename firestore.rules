@@ -119,7 +119,7 @@ service cloud.firestore {
           'gstBillingAddress', 'pickupAddress', 'rtoAddress',
           'invoiceNumber', 'customerGstin', 'gstMode', 'gstPercent', 'gstAmount', 'isWalkInBill',
           'notes', 'statusHistory', 'createdBy', 'createdByEmail',
-          'isDeleted', 'deletedAt',
+          'isDeleted', 'deletedAt', 'notifications',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -164,6 +164,13 @@ service cloud.firestore {
         && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
         && (!('isDeleted' in data) || data.isDeleted is bool)
         && (!('deletedAt' in data) || data.deletedAt is timestamp)
+        && (!('notifications' in data) || (
+          data.notifications is map
+          && data.notifications.keys().hasOnly(['customerEmailSent', 'ownerEmailSent', 'emailSentAt'])
+          && (!('customerEmailSent' in data.notifications) || data.notifications.customerEmailSent is bool)
+          && (!('ownerEmailSent' in data.notifications) || data.notifications.ownerEmailSent is bool)
+          && (!('emailSentAt' in data.notifications) || (data.notifications.emailSentAt is string && data.notifications.emailSentAt.size() <= 64))
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
