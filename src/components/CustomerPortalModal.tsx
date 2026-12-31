@@ -40,13 +40,21 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
 
   if (!isOpen || !currentUser) return null;
 
-  // Filter orders belonging to this customer (by phone, customerId, or email)
-  const myOrders = orders.filter(
-    o =>
-      o.customerId === currentUser.id ||
-      (currentUser.phone && o.customer.phone === currentUser.phone) ||
-      (currentUser.email && o.customer.email.toLowerCase() === currentUser.email.toLowerCase())
+  // Filter active orders belonging to this customer (by phone, customerId, or email)
+  const matchingOrders = orders.filter(
+    (o) =>
+      o.isDeleted !== true &&
+      (o.customerId === currentUser.id ||
+        (currentUser.phone && o.customer.phone === currentUser.phone) ||
+        (currentUser.email && o.customer.email.toLowerCase() === currentUser.email.toLowerCase()))
   );
+  const nonRzpIds = new Set(
+    matchingOrders.filter((o) => !o.id.endsWith('-RZP')).map((o) => o.id)
+  );
+  const myOrders = matchingOrders.filter((o) => {
+    if (o.id.endsWith('-RZP') && nonRzpIds.has(o.id.replace(/-RZP$/, ''))) return false;
+    return true;
+  });
 
   const handleCopyTracking = (tracking: string) => {
     navigator.clipboard.writeText(tracking);

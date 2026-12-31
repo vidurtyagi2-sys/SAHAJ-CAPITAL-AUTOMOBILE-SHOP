@@ -486,7 +486,8 @@ service cloud.firestore {
         && (
           (isVerifiedSignedIn() && isAdmin())
           || (
-            (
+            !exists(/databases/$(database)/documents/deletedOrders/$(orderId))
+            && (
               (isVerifiedSignedIn() && incoming().customerUid == request.auth.uid)
               || incoming().customerUid.matches('^guest-[a-zA-Z0-9_\\-]+$')
             )

@@ -1047,6 +1047,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         setCloudOrdersCount(orderMap.size);
 
+        const currentEmail = (firebaseUser.email || '').trim().toLowerCase();
         const pendingOrders = readPendingLocalOrders();
         Object.values(pendingOrders).forEach((localOrd) => {
           const localPid = (localOrd.razorpayPaymentId || localOrd.razorpay_payment_id || '').trim();
@@ -1057,22 +1058,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ) {
             return;
           }
+          if (!isBootstrapped) {
+            const localEmail = (localOrd.customer?.email || '').trim().toLowerCase();
+            const belongsToUser =
+              localOrd.customerId === firebaseUser.uid ||
+              (currentEmail.length > 0 && localEmail === currentEmail);
+            if (!belongsToUser) return;
+          }
           if (!orderMap.has(localOrd.id)) orderMap.set(localOrd.id, localOrd);
         });
 
-        if (orderMap.size > 0 || isBootstrapped) {
-          orderMetaRef.current = nextMeta;
-          const nextOrders = Array.from(orderMap.values()).sort(
-            (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-          );
-          setOrders(nextOrders);
-          try {
-            safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(nextOrders)));
-          } catch {
-            // ignore
-          }
-          markSyncedNow();
+        // Always update orders (even when Firestore returns 0 orders after admin permanent delete)
+        // so stale cached bookings in localStorage never reappear in the Customer Portal.
+        orderMetaRef.current = nextMeta;
+        const nextOrders = Array.from(orderMap.values()).sort(
+          (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+        );
+        setOrders(nextOrders);
+        try {
+          safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(nextOrders)));
+        } catch {
+          // ignore
         }
+        markSyncedNow();
         ordersSnapLoaded = true;
         markOrdersCloudReadyIfDone();
       },
@@ -1469,6 +1477,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         delete pendingMap[ord.id];
         dirtyPending = true;
         return false;
+      }
+      const isAdminSession = isAuthorizedAdminEmail(firebaseUser?.email);
+      if (firebaseUser && !isAdminSession) {
+        const userEmail = (firebaseUser.email || '').trim().toLowerCase();
+        const ordEmail = (ord.customer?.email || '').trim().toLowerCase();
+        const belongsToSignedInUser =
+          ord.customerId === firebaseUser.uid ||
+          (userEmail.length > 0 && ordEmail === userEmail);
+        if (!belongsToSignedInUser) return false;
       }
       const hasPid = pid.length >= 4;
       const isRzp = ord.paymentMethod === 'Online (Razorpay)' || ord.paymentMethod === 'Partial COD';
@@ -2383,6 +2400,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const logoutCustomer = () => {
     setCurrentUser(null);
+    if (!adminMode && !isAuthorizedAdminEmail(firebaseUser?.email)) {
+      orderMetaRef.current.clear();
+      setOrders([]);
+      safeLocalRemove('sahaj_moto_orders');
+    }
     if (firebaseUser && !adminMode) {
       void signOut(auth).catch(() => {
         // ignore sign-out error
@@ -3467,8 +3489,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     const previousOrders = ordersRef.current;
     const siblings = findMatchingOrderSiblings(previousOrders, orderId);
+    const primaryOrder = previousOrders.find((o) => o.id === orderId);
     const targetMap = new Map<string, string | undefined>();
-    targetMap.set(orderId, undefined);
+    targetMap.set(orderId, primaryOrder?.razorpayPaymentId || primaryOrder?.razorpay_payment_id);
     siblings.forEach((o) => {
       targetMap.set(o.id, o.razorpayPaymentId || o.razorpay_payment_id);
     });
@@ -3491,8 +3514,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       entries.map(({ id, pid }) => ({ id, razorpayPaymentId: pid }))
     );
     const removedSet = new Set(entries.map((e) => e.id));
+    const removedBaseSet = new Set(entries.map((e) => e.id.trim().replace(/-RZP$/, '')));
+    const removedPidSet = new Set(
+      entries.map((e) => (e.pid || '').trim()).filter((pid) => pid.length >= 4)
+    );
     setOrders((prev) => {
-      const next = prev.filter((o) => !removedSet.has(o.id));
+      const next = prev.filter((o) => {
+        const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
+        return (
+          !removedSet.has(o.id) &&
+          !removedBaseSet.has(o.id.trim().replace(/-RZP$/, '')) &&
+          !(pid.length >= 4 && removedPidSet.has(pid))
+        );
+      });
       try {
         safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
       } catch {
@@ -3502,9 +3536,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     const pendingOrders = readPendingLocalOrders();
     let changedPending = false;
-    removedSet.forEach((id) => {
-      if (pendingOrders[id]) {
-        delete pendingOrders[id];
+    Object.entries(pendingOrders).forEach(([key, ord]) => {
+      const pid = (ord.razorpayPaymentId || ord.razorpay_payment_id || '').trim();
+      const baseId = ord.id.trim().replace(/-RZP$/, '');
+      if (
+        removedSet.has(key) ||
+        removedSet.has(ord.id) ||
+        removedBaseSet.has(baseId) ||
+        (pid.length >= 4 && removedPidSet.has(pid))
+      ) {
+        delete pendingOrders[key];
         changedPending = true;
       }
     });
@@ -4320,7 +4361,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isExecutive && adminMode && executiveWorkspace && executiveWorkspace.products.length > 0
       ? executiveWorkspace.products
       : products;
-  const activeOrders = orders.filter((o) => o.isDeleted !== true);
+  const activeOrders = orders.filter((o) => {
+    if (o.isDeleted === true) return false;
+    const cleanId = o.id.trim();
+    const baseId = cleanId.replace(/-RZP$/, '');
+    const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
+    const tombIds = deletedOrderTombstonesRef.current.ids;
+    const tombPids = deletedOrderTombstonesRef.current.paymentIds;
+    if (tombIds.has(cleanId) || tombIds.has(baseId)) return false;
+    if (pid.length >= 4 && tombPids.has(pid)) return false;
+    return true;
+  });
   const deletedOrdersList = orders
     .filter((o) => o.isDeleted === true)
     .sort((a, b) => (Date.parse(b.deletedAt || b.date) || 0) - (Date.parse(a.deletedAt || a.date) || 0));
