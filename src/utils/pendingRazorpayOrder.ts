@@ -8,12 +8,12 @@ import {
   safeDualSet,
   safeSessionGet,
   safeSessionRemove,
-  safeSessionSet,
   stripLargeBase64ForStorage,
 } from './safeStorage';
 
 export const PENDING_RAZORPAY_ORDER_KEY = 'pending_razorpay_order';
 export const SAHAJ_LAST_PAID_ORDER_KEY = 'sahaj_last_paid_order';
+export const SCA_PENDING_ORDER_SUMMARY_KEY = 'sca_pending_order_summary';
 const LEGACY_PENDING_RAZORPAY_KEY = 'sahaj_pending_razorpay_checkout_v1';
 const COMPLETED_PAYMENT_MAP_KEY = 'sahaj_completed_rzp_orders_v1';
 const MAX_PENDING_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -120,6 +120,13 @@ export function generateCheckoutOrderId(): string {
 // Active Order ID Tracking (`sca_active_order_id`) for Mobile Tab Reload Recovery
 // ============================================================================
 
+export interface PendingOrderSummary {
+  orderId: string;
+  total: number;
+  date: string;
+  customerName: string;
+}
+
 export function saveActiveOrderId(orderDocId: string, orderSnapshot?: Order): void {
   const clean = orderDocId.trim();
   if (!clean) return;
@@ -127,7 +134,14 @@ export function saveActiveOrderId(orderDocId: string, orderSnapshot?: Order): vo
   safeDualSet(SCA_ACTIVE_ORDER_ID_KEY, clean);
   if (orderSnapshot) {
     inMemoryActiveOrderSnapshot = orderSnapshot;
+    const summary: PendingOrderSummary = {
+      orderId: clean,
+      total: Math.max(0, Number(orderSnapshot.total) || 0),
+      date: orderSnapshot.date || new Date().toISOString(),
+      customerName: (orderSnapshot.customer?.fullName || 'Valued Customer').trim().slice(0, 120),
+    };
     try {
+      safeDualSet(SCA_PENDING_ORDER_SUMMARY_KEY, JSON.stringify(summary));
       safeDualSet(
         SCA_ACTIVE_ORDER_SNAPSHOT_KEY,
         JSON.stringify(stripLargeBase64ForStorage(orderSnapshot))
@@ -135,6 +149,26 @@ export function saveActiveOrderId(orderDocId: string, orderSnapshot?: Order): vo
     } catch {
       // ignore serialization issues
     }
+  }
+}
+
+export function getPendingOrderSummary(): PendingOrderSummary | null {
+  try {
+    const raw = safeDualGet(SCA_PENDING_ORDER_SUMMARY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingOrderSummary>;
+    if (!parsed || typeof parsed.orderId !== 'string' || !parsed.orderId.trim()) return null;
+    return {
+      orderId: parsed.orderId.trim(),
+      total: Math.max(0, Number(parsed.total) || 0),
+      date: typeof parsed.date === 'string' && parsed.date ? parsed.date : new Date().toISOString(),
+      customerName:
+        typeof parsed.customerName === 'string' && parsed.customerName.trim()
+          ? parsed.customerName.trim()
+          : 'Valued Customer',
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -169,6 +203,7 @@ export function clearActiveOrderId(): void {
   inMemoryActiveOrderSnapshot = null;
   safeDualRemove(SCA_ACTIVE_ORDER_ID_KEY);
   safeDualRemove(SCA_ACTIVE_ORDER_SNAPSHOT_KEY);
+  safeDualRemove(SCA_PENDING_ORDER_SUMMARY_KEY);
 }
 
 // ============================================================================
@@ -524,7 +559,7 @@ export function saveLastPaidOrderToSession(snapshot: LastPaidOrderSnapshot): voi
 
   inMemoryLastPaidOrder = lightweight;
   try {
-    safeSessionSet(
+    safeDualSet(
       SAHAJ_LAST_PAID_ORDER_KEY,
       JSON.stringify(stripLargeBase64ForStorage(lightweight))
     );
@@ -542,16 +577,16 @@ export function loadLastPaidOrderFromSession(): LastPaidOrderSnapshot | null {
   }
 
   try {
-    const raw = safeSessionGet(SAHAJ_LAST_PAID_ORDER_KEY);
+    const raw = safeDualGet(SAHAJ_LAST_PAID_ORDER_KEY) || safeSessionGet(SAHAJ_LAST_PAID_ORDER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LastPaidOrderSnapshot>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.orderId !== 'string' || !parsed.orderId.trim()) {
-      safeSessionRemove(SAHAJ_LAST_PAID_ORDER_KEY);
+      safeDualRemove(SAHAJ_LAST_PAID_ORDER_KEY);
       return null;
     }
     const ts = Number(parsed.timestamp) || Date.now();
     if (Date.now() - ts > MAX_LAST_PAID_AGE_MS) {
-      safeSessionRemove(SAHAJ_LAST_PAID_ORDER_KEY);
+      safeDualRemove(SAHAJ_LAST_PAID_ORDER_KEY);
       return null;
     }
     const normalized: LastPaidOrderSnapshot = {
@@ -594,6 +629,7 @@ export function loadLastPaidOrderFromSession(): LastPaidOrderSnapshot | null {
 
 export function clearLastPaidOrderFromSession(): void {
   inMemoryLastPaidOrder = null;
+  safeDualRemove(SAHAJ_LAST_PAID_ORDER_KEY);
   safeSessionRemove(SAHAJ_LAST_PAID_ORDER_KEY);
 }
 
@@ -603,8 +639,9 @@ export function setPaymentSuccessUrlParams(orderId: string): void {
     const cleanOrderId = orderId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
     if (!cleanOrderId) return;
     const url = new URL(window.location.href);
-    url.searchParams.set('payment_success', '1');
-    url.searchParams.set('orderId', cleanOrderId);
+    url.searchParams.set('orderSuccess', cleanOrderId);
+    url.searchParams.delete('payment_success');
+    url.searchParams.delete('orderId');
     window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
   } catch {
     // ignore history errors
@@ -616,7 +653,7 @@ export function clearPaymentSuccessUrlParams(): void {
     if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
     let changed = false;
-    ['payment_success', 'orderId'].forEach((param) => {
+    ['orderSuccess', 'payment_success', 'orderId'].forEach((param) => {
       if (url.searchParams.has(param)) {
         url.searchParams.delete(param);
         changed = true;
@@ -634,6 +671,10 @@ export function extractPaymentSuccessFromUrl(): { isSuccess: boolean; orderId?: 
   try {
     if (typeof window === 'undefined') return { isSuccess: false };
     const params = new URLSearchParams(window.location.search);
+    const rawOrderSuccess = (params.get('orderSuccess') || '').trim();
+    if (rawOrderSuccess && /^[a-zA-Z0-9_-]{3,64}$/.test(rawOrderSuccess)) {
+      return { isSuccess: true, orderId: rawOrderSuccess };
+    }
     const isSuccess = params.get('payment_success') === '1';
     const rawOrderId = (params.get('orderId') || '').trim();
     const safeOrderId =

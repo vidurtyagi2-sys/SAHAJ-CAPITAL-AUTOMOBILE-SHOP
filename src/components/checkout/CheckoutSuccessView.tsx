@@ -39,6 +39,21 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
   const refundDueIfAny = isPartialCod ? order.refundDueIfAny ?? Math.max(0, 150 - order.total) : 0;
 
   const resolvedPaymentId = (order.razorpayPaymentId || order.razorpay_payment_id || '').trim();
+  const formattedOrderDate = (() => {
+    try {
+      const dt = new Date(order.date);
+      if (Number.isNaN(dt.getTime())) return '';
+      return dt.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '';
+    }
+  })();
   const formattedAddress = [
     order.customer.street?.trim(),
     [order.customer.city?.trim(), order.customer.state?.trim()].filter(Boolean).join(', '),
@@ -129,6 +144,14 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
             {gstDetails.invoiceNumber}
           </span>
         </div>
+        {formattedOrderDate && (
+          <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+            <span className="text-slate-500 shrink-0">Order Date:</span>
+            <span className="text-slate-900 font-semibold text-right">
+              {formattedOrderDate}
+            </span>
+          </div>
+        )}
         <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
           <span className="text-slate-500 shrink-0">Customer:</span>
           <span className="text-slate-900 font-bold text-right">
@@ -303,7 +326,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
           className="px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold rounded-xl border border-slate-300 flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           <Printer className="w-4 h-4 text-slate-500" />
-          <span>View / Print Tax Invoice</span>
+          <span>Download Invoice</span>
         </button>
 
         <button
@@ -311,7 +334,7 @@ export const CheckoutSuccessView: React.FC<CheckoutSuccessViewProps> = ({
           onClick={onClose}
           className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
         >
-          Back to Home / Continue Shopping
+          Continue Shopping / Go to Home
         </button>
       </div>
     </div>

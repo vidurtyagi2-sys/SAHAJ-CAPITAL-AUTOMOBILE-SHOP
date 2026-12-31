@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
-import { ShippingAddress, Order } from '../types';
+import { ShippingAddress, Order, CartItem } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { estimateDeliveryByPincode, isTestOrderCart } from '../utils/shippingEstimator';
 import { lookupIndianPincode } from '../utils/pincodeLookup';
@@ -53,16 +53,29 @@ interface RazorpayPaymentFailedResponse {
 interface RazorpayInstance {
   open: () => void;
   on: (event: string, callback: (response: RazorpayPaymentFailedResponse) => void) => void;
+  off?: (event: string, callback?: (response: RazorpayPaymentFailedResponse) => void) => void;
+  close?: () => void;
 }
 
 interface RazorpayWindow extends Window {
   Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
 }
 
+export interface CheckoutConfirmPayload {
+  orderId: string;
+  razorpayPaymentId: string;
+  customer: ShippingAddress;
+  paymentMethod: 'Online (Razorpay)' | 'Partial COD';
+  shippingFeeOverride: number;
+  discountOverride: number;
+  cartOverride: CartItem[];
+  transactionRef: string;
+}
+
 interface CheckoutModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOrderSuccess: (order: Order) => void;
+  onOrderSuccess: (order: Order, confirmPayload?: CheckoutConfirmPayload) => void;
   onOpenCustomerPortal?: () => void;
   onOpenCustomerAuth?: () => void;
   recoveredOrder?: Order | null;
@@ -158,6 +171,30 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const paymentHandledRef = useRef(false);
   const razorpayActiveRef = useRef(false);
+  const rzpInstanceRef = useRef<RazorpayInstance | null>(null);
+  const rzpFailedListenerRef = useRef<((response: RazorpayPaymentFailedResponse) => void) | null>(null);
+
+  const destroyRazorpayInstance = () => {
+    const instance = rzpInstanceRef.current;
+    const failedListener = rzpFailedListenerRef.current;
+    rzpInstanceRef.current = null;
+    rzpFailedListenerRef.current = null;
+    if (!instance) return;
+    try {
+      if (failedListener && typeof instance.off === 'function') {
+        instance.off('payment.failed', failedListener);
+      }
+    } catch {
+      // ignore listener detach errors
+    }
+    try {
+      if (typeof instance.close === 'function') {
+        instance.close();
+      }
+    } catch {
+      // ignore close errors
+    }
+  };
   const wasOpenRef = useRef(false);
   const resumedDraftOrderIdRef = useRef<string | null>(null);
   const createDraftOrderRef = useRef(createDraftOrder);
@@ -192,6 +229,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   useEffect(() => {
     return () => {
+      destroyRazorpayInstance();
       razorpayActiveRef.current = false;
       unlockMobileScrollAfterRazorpay();
       onRazorpayActiveChange?.(false);
@@ -667,20 +705,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       isDraft: false,
     });
 
-    // Guarantee confirmation slip survives reloads or browser tab discards
+    // Guarantee confirmation slip survives reloads or browser tab discards (sessionStorage + localStorage)
     saveLastPaidOrderToSession(snapshotFromConfirmedOrder(instantOrder));
     setPaymentSuccessUrlParams(instantOrder.id);
 
+    // Tear down Razorpay listeners and overlay immediately before handing off to standalone confirmation screen
+    destroyRazorpayInstance();
     activeCheckoutSnapshotRef.current = null;
     resumedDraftOrderIdRef.current = null;
+    setIsRazorpayPopupOpen(false);
+    unlockMobileScrollAfterRazorpay();
     setPaymentBusy(false);
     setPaymentError(null);
     setPaymentFallbackAlert(null);
-    setCreatedOrder(instantOrder);
-    setStep('success');
+    onClearResumedDraftOrder?.();
 
-    // 2. Update Firestore orders/{orderId} via updateDoc, clear sca_active_order_id & cart, and fire EmailJS + SMS asynchronously
-    const { order: finalizedOrder } = await confirmDraftOrderPaymentRef.current({
+    const confirmPayload: CheckoutConfirmPayload = {
       orderId,
       razorpayPaymentId: paymentId,
       customer: customerSnapshot,
@@ -689,16 +729,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       discountOverride: discountSnapshot,
       cartOverride: cartSnapshot,
       transactionRef: txRef,
-    });
+    };
 
-    saveLastPaidOrderToSession(snapshotFromConfirmedOrder(finalizedOrder));
-    setPaymentSuccessUrlParams(finalizedOrder.id);
-    setCreatedOrder(finalizedOrder);
-    onClearResumedDraftOrder?.();
+    // Hand off immediately to App.tsx so CheckoutModal & Razorpay unmount right away,
+    // keeping mobile RAM free while confirmDraftOrderPayment runs cleanly in the background.
     try {
-      onOrderSuccessRef.current(finalizedOrder);
+      onOrderSuccessRef.current(instantOrder, confirmPayload);
     } catch (err) {
       console.warn('[Checkout] onOrderSuccess callback warning:', err);
+      // Fallback: if App.tsx handler ever threw, ensure order persistence still executes here
+      void confirmDraftOrderPaymentRef.current(confirmPayload).then(({ order: finalizedOrder }) => {
+        saveLastPaidOrderToSession(snapshotFromConfirmedOrder(finalizedOrder));
+        setPaymentSuccessUrlParams(finalizedOrder.id);
+        setCreatedOrder(finalizedOrder);
+        setStep('success');
+      });
     }
   };
 
@@ -1218,12 +1263,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         },
       };
 
+      destroyRazorpayInstance();
       const rzp = new RazorpayCtor(baseRazorpayOptions);
+      rzpInstanceRef.current = rzp;
 
       // NOTE: Do NOT mark paymentHandledRef = true or clear the snapshot on payment.failed,
       // because Razorpay keeps the modal open so the customer can retry UPI/Paytm immediately
       // and trigger handler(response) on the retry!
-      rzp.on('payment.failed', (failureResponse: RazorpayPaymentFailedResponse) => {
+      const handlePaymentFailed = (failureResponse: RazorpayPaymentFailedResponse) => {
         if (paymentHandledRef.current) return;
         const reason = failureResponse?.error?.description?.trim();
         setPaymentError(
@@ -1231,7 +1278,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             ? `Payment attempt failed: ${reason}. You can retry inside the payment popup or try another UPI app.`
             : 'Payment attempt was declined. You can retry inside the payment popup or try another UPI app.'
         );
-      });
+      };
+      rzpFailedListenerRef.current = handlePaymentFailed;
+      rzp.on('payment.failed', handlePaymentFailed);
 
       // Immediately clear any active beforeunload handler right before calling rzp.open()
       clearBeforeUnloadHandlers();
@@ -1431,7 +1480,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity ${
         isRazorpayOverlayActive
           ? 'opacity-0 pointer-events-none'
-          : 'bg-black/60 md:backdrop-blur-xs opacity-100'
+          : 'bg-black/60 opacity-100'
       }`}
     >
       <div className="relative w-full max-w-xl h-[100dvh] sm:h-auto sm:max-h-[92dvh] bg-white border-0 sm:border border-slate-200 rounded-none sm:rounded-2xl md:shadow-2xl overflow-hidden flex flex-col">

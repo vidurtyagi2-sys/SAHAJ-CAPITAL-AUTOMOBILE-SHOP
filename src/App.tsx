@@ -28,6 +28,8 @@ const ReturnsExchangesSection = lazy(() =>
 const CheckoutModal = lazy(() =>
   import('./components/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
 );
+import type { CheckoutConfirmPayload } from './components/CheckoutModal';
+import { CheckoutSuccessView } from './components/checkout/CheckoutSuccessView';
 const TrackOrderModal = lazy(() =>
   import('./components/TrackOrderModal').then((m) => ({ default: m.TrackOrderModal }))
 );
@@ -85,6 +87,7 @@ import {
   getActiveOrderId,
   getActiveOrderSnapshot,
   getCompletedOrderIdForPayment,
+  getPendingOrderSummary,
   loadLastPaidOrderFromSession,
   loadPendingRazorpayCheckout,
   saveLastPaidOrderToSession,
@@ -106,13 +109,26 @@ function getInitialPaymentSuccessOrder(): Order | null {
   const urlSuccess = extractPaymentSuccessFromUrl();
   if (urlSuccess.isSuccess) {
     const orderId = urlSuccess.orderId || 'CONFIRMED-ORDER';
+    const activeSnap = getActiveOrderSnapshot();
+    if (activeSnap && (!urlSuccess.orderId || activeSnap.id === urlSuccess.orderId)) {
+      return {
+        ...activeSnap,
+        status: 'Confirmed',
+        orderStatus: 'confirmed',
+        paymentStatus: activeSnap.paymentMethod === 'Partial COD' ? 'Partial Paid' : 'Paid',
+      };
+    }
+    const summary = getPendingOrderSummary();
+    const matchesSummary = summary && (!urlSuccess.orderId || summary.orderId === urlSuccess.orderId);
+    const parsedTs = matchesSummary ? Date.parse(summary.date) : NaN;
     return buildOrderFromLastPaidSnapshot({
       orderId,
       paymentId: extractRazorpayPaymentIdFromUrl() || '',
-      amount: 0,
-      customerName: 'Valued Customer',
+      amount: matchesSummary ? summary.total : 0,
+      total: matchesSummary ? summary.total : 0,
+      customerName: matchesSummary ? summary.customerName : 'Valued Customer',
       items: [],
-      timestamp: Date.now(),
+      timestamp: Number.isFinite(parsedTs) ? parsedTs : Date.now(),
     });
   }
   return null;
@@ -157,9 +173,8 @@ function StorefrontApp() {
   const [recoveredOrder, setRecoveredOrder] = useState<Order | null>(() =>
     getInitialPaymentSuccessOrder()
   );
-  const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(() =>
-    Boolean(getInitialPaymentSuccessOrder())
-  );
+  // Standalone confirmation slip renders directly without mounting CheckoutModal or Razorpay
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
   const [isRazorpayActive, setIsRazorpayActive] = useState(false);
   const [resumedDraftOrder, setResumedDraftOrder] = useState<Order | null>(null);
   const [activeRecoveryBannerOrder, setActiveRecoveryBannerOrder] = useState<Order | null>(null);
@@ -201,6 +216,7 @@ function StorefrontApp() {
     isRazorpayActive ||
     Boolean(recoveredOrder) ||
     extractPaymentSuccessFromUrl().isSuccess;
+  const isConfirmationScreenActive = Boolean(recoveredOrder);
 
   useEffect(() => {
     const updateViewport = () => {
@@ -264,14 +280,14 @@ function StorefrontApp() {
     };
   }, []);
 
-  // Clean up URL query params ONLY AFTER recoveredOrder & isCheckoutOpen have been committed to React state
+  // Clean up legacy Razorpay redirect query params ONLY AFTER recoveredOrder has been committed to React state
   useEffect(() => {
-    if (isCheckoutOpen && recoveredOrder) {
+    if (recoveredOrder) {
       if (extractOrderConfirmedFromUrl() || extractRazorpayPaymentIdFromUrl()) {
         stripRazorpayParamsFromUrl();
       }
     }
-  }, [isCheckoutOpen, recoveredOrder]);
+  }, [recoveredOrder]);
 
   useEffect(() => {
     if (paymentFailedNotice && extractPaymentFailedFromUrl()) {
@@ -289,19 +305,20 @@ function StorefrontApp() {
         setRazorpayCheckoutPaused(false);
       }
 
-      // If ?payment_success=1 or sahaj_last_paid_order is active, guarantee CheckoutSuccessView stays mounted
-      // and hydrate full order details if we only have a minimal URL placeholder.
+      // If ?orderSuccess=<orderId> (or legacy ?payment_success=1) or sahaj_last_paid_order is active,
+      // immediately mount standalone ultra-lightweight CheckoutSuccessView (never CheckoutModal)
+      // and hydrate full order details only if we have a minimal placeholder.
       const urlPaymentSuccess = extractPaymentSuccessFromUrl();
       const sessionLastPaid = loadLastPaidOrderFromSession();
       if (urlPaymentSuccess.isSuccess || sessionLastPaid) {
         const targetId = sessionLastPaid?.orderId || urlPaymentSuccess.orderId;
-        if (!recoveredOrderRef.current || !isCheckoutOpenRef.current) {
+        if (!recoveredOrderRef.current) {
           const restored = sessionLastPaid
             ? buildOrderFromLastPaidSnapshot(sessionLastPaid)
             : getInitialPaymentSuccessOrder();
           if (restored && isMountedRef.current) {
             setRecoveredOrder(restored);
-            setIsCheckoutOpen(true);
+            setIsCheckoutOpen(false);
             setIsRazorpayActive(false);
           }
         }
@@ -318,7 +335,7 @@ function StorefrontApp() {
                 setRecoveredOrder(fromDb);
               }
             } catch {
-              // Keep displaying current CheckoutSuccessView slip cleanly
+              // Keep displaying current standalone CheckoutSuccessView slip cleanly
             }
           }
         }
@@ -326,7 +343,7 @@ function StorefrontApp() {
       }
 
       // Never interfere with an already-open Payment Confirmation Slip
-      if (isCheckoutOpenRef.current && recoveredOrderRef.current) {
+      if (recoveredOrderRef.current) {
         return;
       }
 
@@ -563,7 +580,7 @@ function StorefrontApp() {
           setIsRazorpayActive(false);
           setRazorpayCheckoutPaused(false);
           setRecoveredOrder(finalConfirmedOrder);
-          setIsCheckoutOpen(true);
+          setIsCheckoutOpen(false);
         }
         } finally {
           if (inFlightConfirmedOrderIdRef.current === confirmedId) {
@@ -607,7 +624,7 @@ function StorefrontApp() {
             setIsRazorpayActive(false);
             setRazorpayCheckoutPaused(false);
             setRecoveredOrder(alreadySaved);
-            setIsCheckoutOpen(true);
+            setIsCheckoutOpen(false);
           }
           return;
         }
@@ -630,7 +647,7 @@ function StorefrontApp() {
               setIsRazorpayActive(false);
               setRazorpayCheckoutPaused(false);
               setRecoveredOrder(savedOrder);
-              setIsCheckoutOpen(true);
+              setIsCheckoutOpen(false);
             }
           } catch (confirmErr) {
             console.warn('[CapturedPaymentRecovery] Confirmation error:', confirmErr);
@@ -702,7 +719,7 @@ function StorefrontApp() {
                 setIsRazorpayActive(false);
                 setRazorpayCheckoutPaused(false);
                 setRecoveredOrder(savedOrder);
-                setIsCheckoutOpen(true);
+                setIsCheckoutOpen(false);
               }
               return;
             }
@@ -738,7 +755,7 @@ function StorefrontApp() {
             setPaymentSuccessUrlParams(fetched.id);
             setActiveRecoveryBannerOrder(null);
             setRecoveredOrder(fetched);
-            setIsCheckoutOpen(true);
+            setIsCheckoutOpen(false);
             return;
           }
 
@@ -1016,6 +1033,18 @@ function StorefrontApp() {
   const canAccessAdminPanel = Boolean(firebaseState.isAdmin || staffSession);
   const visitorPage = adminMode && canAccessAdminPanel ? 'admin' : activePage;
 
+  const handleCloseConfirmationSlip = () => {
+    clearLastPaidOrderFromSession();
+    clearPaymentSuccessUrlParams();
+    setIsCheckoutOpen(false);
+    setRecoveredOrder(null);
+    setResumedDraftOrder(null);
+    setIsRazorpayActive(false);
+    setInvoiceOrder(null);
+    setActivePage('home');
+    pushCleanPath('/');
+  };
+
   return (
     <LiveVisitorsProvider activePage={visitorPage} paused={isCheckoutMediaPaused}>
       {adminMode && canAccessAdminPanel ? (
@@ -1045,6 +1074,31 @@ function StorefrontApp() {
             </Suspense>
           )}
         </>
+      ) : isConfirmationScreenActive && recoveredOrder ? (
+        // Ultra-lightweight standalone confirmation shell: zero Navbar, catalog, CheckoutModal, Razorpay, blur, or confetti in RAM.
+        <div className="min-h-[100dvh] w-full bg-slate-100 text-slate-900 flex items-start sm:items-center justify-center p-0 sm:p-4 font-sans">
+          <div className="w-full max-w-xl bg-white sm:border border-slate-200 sm:rounded-2xl">
+            <CheckoutSuccessView
+              order={recoveredOrder}
+              settings={settings}
+              onClose={handleCloseConfirmationSlip}
+              onOpenCustomerPortal={() => {
+                handleCloseConfirmationSlip();
+                setIsCustomerPortalOpen(true);
+              }}
+              onViewInvoice={(order) => setInvoiceOrder(order)}
+            />
+          </div>
+          {invoiceOrder && (
+            <Suspense fallback={null}>
+              <InvoiceModal
+                order={invoiceOrder}
+                settings={settings}
+                onClose={() => setInvoiceOrder(null)}
+              />
+            </Suspense>
+          )}
+        </div>
       ) : (
     <div
       className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#fafbfc] text-slate-900 flex flex-col font-sans storefront-protected"
@@ -1312,12 +1366,12 @@ function StorefrontApp() {
         }}
       />
 
-      {/* Multi-step Checkout & Online UPI / COD Modal */}
-      {(isCheckoutOpen || Boolean(recoveredOrder)) && (
+      {/* Multi-step Checkout & Online UPI / COD Modal (immediately unmounted when confirmation slip shows) */}
+      {isCheckoutOpen && !recoveredOrder && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="bg-white text-slate-800 rounded-xl px-5 py-3.5 shadow-xl flex items-center gap-2.5 text-sm font-semibold">
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+              <div className="bg-white text-slate-800 rounded-xl px-5 py-3.5 flex items-center gap-2.5 text-sm font-semibold">
                 <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-red-600 animate-spin" />
                 <span>Loading Checkout...</span>
               </div>
@@ -1327,33 +1381,38 @@ function StorefrontApp() {
           <CheckoutModal
             isOpen={isCheckoutOpen}
             onClose={() => {
-              const wasShowingConfirmedReceipt = Boolean(
-                recoveredOrder ||
-                  extractPaymentSuccessFromUrl().isSuccess ||
-                  loadLastPaidOrderFromSession()
-              );
-              if (wasShowingConfirmedReceipt) {
-                clearLastPaidOrderFromSession();
-                clearPaymentSuccessUrlParams();
-              }
               setIsCheckoutOpen(false);
-              setRecoveredOrder(null);
               setResumedDraftOrder(null);
               setIsRazorpayActive(false);
-              if (wasShowingConfirmedReceipt) {
-                setActivePage('home');
-                pushCleanPath('/');
-              }
             }}
-            onOrderSuccess={(confirmedOrd) => {
+            onOrderSuccess={(confirmedOrd, confirmPayload?: CheckoutConfirmPayload) => {
+              // Persist lightweight slip immediately & set ?orderSuccess=<orderId>
               saveLastPaidOrderToSession(snapshotFromConfirmedOrder(confirmedOrd));
               setPaymentSuccessUrlParams(confirmedOrd.id);
-              setRecoveredOrder(confirmedOrd);
+              // Immediately unmount CheckoutModal + Razorpay and show standalone confirmation slip
+              setIsCheckoutOpen(false);
+              setIsRazorpayActive(false);
+              setResumedDraftOrder(null);
               setActiveRecoveryBannerOrder(null);
+              setRecoveredOrder(confirmedOrd);
+              // Safely clear cart immediately on success
+              clearCartRef.current();
+              // Persist confirmed order to Firestore + dispatch server notifications cleanly in background
+              if (confirmPayload) {
+                void confirmDraftOrderPaymentRef.current(confirmPayload).then(({ order: finalizedOrder }) => {
+                  saveLastPaidOrderToSession(snapshotFromConfirmedOrder(finalizedOrder));
+                  setPaymentSuccessUrlParams(finalizedOrder.id);
+                  if (isMountedRef.current) {
+                    setRecoveredOrder(finalizedOrder);
+                  }
+                }).catch((err) => {
+                  console.warn('[OrderSuccess] Background confirmation sync warning:', err);
+                });
+              }
             }}
             onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
             onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
-            recoveredOrder={recoveredOrder}
+            recoveredOrder={null}
             onClearRecoveredOrder={() => {
               clearLastPaidOrderFromSession();
               clearPaymentSuccessUrlParams();
