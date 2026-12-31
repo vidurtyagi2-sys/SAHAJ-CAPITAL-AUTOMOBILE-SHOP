@@ -22,6 +22,7 @@ const MAX_LOCAL_STORAGE_VALUE_CHARS = 120_000;
 const BLOCKED_PERSISTENT_STORAGE_KEYS = new Set<string>([
   'sahaj_moto_products',
   'sahaj_pending_local_products_v1',
+  'sahaj_moto_orders',
 ]);
 
 // Object keys whose values hold image URLs or Base64 data and must never be serialized to storage

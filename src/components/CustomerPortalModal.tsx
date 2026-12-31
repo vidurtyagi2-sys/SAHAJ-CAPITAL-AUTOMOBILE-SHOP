@@ -21,7 +21,8 @@ import {
   Bike,
   LogOut,
   ShoppingBag,
-  ExternalLink
+  ExternalLink,
+  Loader2
 } from 'lucide-react';
 
 interface CustomerPortalModalProps {
@@ -35,10 +36,11 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
   onClose,
   onViewInvoice,
 }) => {
-  const { currentUser, logoutCustomer, orders, settings } = useStore();
+  const { currentUser, logoutCustomer, orders, settings, ordersCloudReady, firebaseState } = useStore();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   if (!isOpen || !currentUser) return null;
+  const isSyncingOrders = Boolean(firebaseState.user) && !ordersCloudReady;
 
   // Filter active orders belonging to this customer (by phone, customerId, or email)
   const matchingOrders = orders.filter(
@@ -139,12 +141,21 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
               <Package className="w-4 h-4 text-red-600 shrink-0" />
-              <span>Your Bookings &amp; Shipment Status ({myOrders.length})</span>
+              <span>
+                Your Bookings &amp; Shipment Status ({isSyncingOrders ? '...' : myOrders.length})
+              </span>
             </h3>
             <span className="text-[11px] sm:text-xs text-slate-500 font-medium">All milestones update in real-time</span>
           </div>
 
-          {myOrders.length === 0 ? (
+          {isSyncingOrders ? (
+            <div className="py-12 text-center bg-slate-50 rounded-xl border border-slate-200 p-6 space-y-2">
+              <Loader2 className="w-7 h-7 text-red-600 mx-auto animate-spin" />
+              <p className="text-xs font-semibold text-slate-600">
+                Syncing your latest bookings from cloud...
+              </p>
+            </div>
+          ) : myOrders.length === 0 ? (
             <div className="py-12 text-center bg-slate-50 rounded-xl border border-slate-200 p-6 space-y-3">
               <ShoppingBag className="w-10 h-10 text-slate-400 mx-auto" />
               <h4 className="text-sm font-bold text-slate-900">No Orders Placed Yet</h4>

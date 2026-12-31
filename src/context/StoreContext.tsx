@@ -414,7 +414,7 @@ const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [products, setProducts] = useState<SparePart[]>(loadInitialProducts);
-  const [orders, setOrders] = useState<Order[]>(() => safeReadLocalJson('sahaj_moto_orders', INITIAL_ORDERS));
+  const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
   const [settings, setSettings] = useState<StoreSettings>(loadInitialSettings);
   const [fshipApiSignature, setFshipApiSignature] = useState<string>(loadLocalFshipSignature);
   const [customerAccounts, setCustomerAccounts] = useState<CustomerAccount[]>(() =>
@@ -968,6 +968,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrdersCloudReady(false);
     if (!firebaseAuthReady || !firebaseUser || (!isBootstrapped && !firebaseUser.emailVerified)) {
       setCloudOrdersCount(0);
+      orderMetaRef.current.clear();
+      setOrders([]);
       return;
     }
 
@@ -1047,39 +1049,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         setCloudOrdersCount(orderMap.size);
 
-        const currentEmail = (firebaseUser.email || '').trim().toLowerCase();
-        const pendingOrders = readPendingLocalOrders();
-        Object.values(pendingOrders).forEach((localOrd) => {
-          const localPid = (localOrd.razorpayPaymentId || localOrd.razorpay_payment_id || '').trim();
-          if (isOrderTombstoned(localOrd.id, localPid, tombIds, tombPids)) return;
-          if (
-            localOrd.isDeleted !== true &&
-            (trashedBaseIds.has(getOrderBaseId(localOrd.id)) || (localPid.length >= 4 && trashedPids.has(localPid)))
-          ) {
-            return;
-          }
-          if (!isBootstrapped) {
-            const localEmail = (localOrd.customer?.email || '').trim().toLowerCase();
-            const belongsToUser =
-              localOrd.customerId === firebaseUser.uid ||
-              (currentEmail.length > 0 && localEmail === currentEmail);
-            if (!belongsToUser) return;
-          }
-          if (!orderMap.has(localOrd.id)) orderMap.set(localOrd.id, localOrd);
-        });
-
-        // Always update orders (even when Firestore returns 0 orders after admin permanent delete)
-        // so stale cached bookings in localStorage never reappear in the Customer Portal.
+        // Firestore is the single source of truth across laptop & mobile:
+        // Do NOT merge stale sahaj_pending_local_orders_v1 back into the live order list,
+        // otherwise deleted/old orders queued on one phone reappear even when Firestore is clear.
         orderMetaRef.current = nextMeta;
         const nextOrders = Array.from(orderMap.values()).sort(
           (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
         );
         setOrders(nextOrders);
-        try {
-          safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(nextOrders)));
-        } catch {
-          // ignore
-        }
         markSyncedNow();
         ordersSnapLoaded = true;
         markOrdersCloudReadyIfDone();
@@ -1118,20 +1095,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               const pid = (e.razorpayPaymentId || '').trim();
               if (pid.length >= 4) tombPidSet.add(pid);
             });
-            setOrders((prev) => {
-              const next = prev.filter((o) => {
+            const pendingOrders = readPendingLocalOrders();
+            let pendingDirty = false;
+            Object.entries(pendingOrders).forEach(([key, ord]) => {
+              const pid = (ord.razorpayPaymentId || ord.razorpay_payment_id || '').trim();
+              if (
+                isOrderTombstoned(key, pid, tombIdSet, tombPidSet) ||
+                isOrderTombstoned(ord.id, pid, tombIdSet, tombPidSet)
+              ) {
+                delete pendingOrders[key];
+                pendingDirty = true;
+              }
+            });
+            if (pendingDirty) {
+              writePendingLocalOrders(pendingOrders);
+              refreshPendingCounter();
+            }
+            setOrders((prev) =>
+              prev.filter((o) => {
                 const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
                 return !isOrderTombstoned(o.id, pid, tombIdSet, tombPidSet);
-              });
-              if (next.length !== prev.length) {
-                try {
-                  safeLocalSet('sahaj_moto_orders', JSON.stringify(stripLargeBase64ForStorage(next)));
-                } catch {
-                  // ignore
-                }
-              }
-              return next;
-            });
+              })
+            );
           }
           deletedSnapLoaded = true;
           markOrdersCloudReadyIfDone();
