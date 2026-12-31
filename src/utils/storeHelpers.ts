@@ -1001,7 +1001,7 @@ export async function persistOrderDoc(
     orderMetaMap: Map<string, OrderDocMeta>;
     forceCreate?: boolean;
   }
-): Promise<{ synced: boolean; queuedLocally: boolean }> {
+): Promise<{ synced: boolean; queuedLocally: boolean; errorCode?: string }> {
   const { firebaseUser, isFirebaseAdmin, orderMetaMap, forceCreate = false } = options;
 
   const isVerifiedAuth = Boolean(firebaseUser && firebaseUser.emailVerified);
@@ -1049,12 +1049,23 @@ export async function persistOrderDoc(
     }
     return { synced: true, queuedLocally: false };
   } catch (error) {
+    const errCode = (error as { code?: string } | null)?.code;
+    // Never infinitely re-queue an order permanently rejected by Firestore rules (e.g. deletedOrders tombstone)
+    if (errCode === 'permission-denied' && isVerifiedAuth) {
+      console.warn(`[Firestore] Order ${path} rejected by rules (likely permanently deleted); removing from local retry queue.`, error);
+      const pendingOrders = readPendingLocalOrders();
+      if (pendingOrders[order.id]) {
+        delete pendingOrders[order.id];
+        writePendingLocalOrders(pendingOrders);
+      }
+      return { synced: false, queuedLocally: false, errorCode: errCode };
+    }
     // Never throw inside order persistence so the payment confirmation UI never freezes or crashes
     console.warn(`[Firestore] Unable to sync ${path} immediately; queued locally for retry:`, error);
     const pendingOrders = readPendingLocalOrders();
     pendingOrders[order.id] = order;
     writePendingLocalOrders(pendingOrders);
-    return { synced: false, queuedLocally: true };
+    return { synced: false, queuedLocally: true, errorCode: errCode };
   }
 }
 

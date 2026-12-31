@@ -975,6 +975,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     let ordersSnapLoaded = false;
     let deletedSnapLoaded = !isBootstrapped;
+    let latestRawOrderMap = new Map<string, Order>();
+    let latestRawMeta = new Map<string, OrderDocMeta>();
     const markOrdersCloudReadyIfDone = () => {
       if (ordersSnapLoaded && deletedSnapLoaded) {
         setOrdersCloudReady(true);
@@ -998,6 +1000,54 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
     };
 
+    const commitFilteredOrders = () => {
+      // Wait for BOTH orders and deletedOrders on initial admin load so tombstoned orders never flash on login
+      if (!ordersSnapLoaded || !deletedSnapLoaded) return;
+
+      const tombIds = new Set<string>();
+      deletedOrderTombstonesRef.current.ids.forEach((id) => {
+        const clean = id.trim();
+        if (clean) {
+          tombIds.add(clean);
+          tombIds.add(getOrderBaseId(clean));
+        }
+      });
+      const tombPids = deletedOrderTombstonesRef.current.paymentIds;
+      const orderMap = new Map<string, Order>();
+      const nextMeta = new Map<string, OrderDocMeta>();
+      const trashedBaseIds = new Set<string>();
+      const trashedPids = new Set<string>();
+
+      latestRawOrderMap.forEach((mapped, docId) => {
+        const pid = (mapped.razorpayPaymentId || mapped.razorpay_payment_id || '').trim();
+        if (isOrderTombstoned(docId, pid, tombIds, tombPids)) return;
+        const meta = latestRawMeta.get(docId);
+        if (meta) nextMeta.set(docId, meta);
+        if (mapped.isDeleted === true) {
+          trashedBaseIds.add(getOrderBaseId(mapped.id));
+          if (pid.length >= 4) trashedPids.add(pid);
+        }
+        orderMap.set(docId, mapped);
+      });
+
+      // Suppress any non-trashed duplicate (-RZP fallback) sharing the same baseId or paymentId as a trashed order
+      orderMap.forEach((ord, key) => {
+        if (ord.isDeleted === true) return;
+        const pid = (ord.razorpayPaymentId || ord.razorpay_payment_id || '').trim();
+        if (trashedBaseIds.has(getOrderBaseId(ord.id)) || (pid.length >= 4 && trashedPids.has(pid))) {
+          orderMap.delete(key);
+        }
+      });
+
+      setCloudOrdersCount(orderMap.size);
+      orderMetaRef.current = nextMeta;
+      const nextOrders = Array.from(orderMap.values()).sort(
+        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      );
+      setOrders(nextOrders);
+      markSyncedNow();
+    };
+
     const path = 'orders';
     const ordersQuery = isBootstrapped
       ? query(collection(db, path), limit(500))
@@ -1006,64 +1056,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const unsub = onSnapshot(
       ordersQuery,
       (snapshot) => {
-        const tombIds = new Set<string>();
-        deletedOrderTombstonesRef.current.ids.forEach((id) => {
-          const clean = id.trim();
-          if (clean) {
-            tombIds.add(clean);
-            tombIds.add(getOrderBaseId(clean));
-          }
-        });
-        const tombPids = deletedOrderTombstonesRef.current.paymentIds;
-        const orderMap = new Map<string, Order>();
-        const nextMeta = new Map<string, OrderDocMeta>();
-        const trashedBaseIds = new Set<string>();
-        const trashedPids = new Set<string>();
-
+        const rawMap = new Map<string, Order>();
+        const rawMeta = new Map<string, OrderDocMeta>();
         snapshot.forEach((docSnap) => {
           const d = docSnap.data();
           const mapped = mapFirestoreOrderDoc(docSnap.id, d);
-          const pid = (mapped.razorpayPaymentId || mapped.razorpay_payment_id || '').trim();
-          if (isOrderTombstoned(docSnap.id, pid, tombIds, tombPids)) return;
           if (d.createdAt && typeof d.createdAt.toDate === 'function') {
-            nextMeta.set(docSnap.id, {
+            rawMeta.set(docSnap.id, {
               createdAt: d.createdAt as Timestamp,
               customerUid: String(d.customerUid || firebaseUser.uid),
             });
           }
-          if (mapped.isDeleted === true) {
-            trashedBaseIds.add(getOrderBaseId(mapped.id));
-            if (pid.length >= 4) trashedPids.add(pid);
-          }
-          orderMap.set(docSnap.id, mapped);
+          rawMap.set(docSnap.id, mapped);
         });
-
-        // Suppress any non-trashed duplicate (-RZP fallback) sharing the same baseId or paymentId as a trashed order
-        orderMap.forEach((ord, key) => {
-          if (ord.isDeleted === true) return;
-          const pid = (ord.razorpayPaymentId || ord.razorpay_payment_id || '').trim();
-          if (trashedBaseIds.has(getOrderBaseId(ord.id)) || (pid.length >= 4 && trashedPids.has(pid))) {
-            orderMap.delete(key);
-          }
-        });
-
-        setCloudOrdersCount(orderMap.size);
-
-        // Firestore is the single source of truth across laptop & mobile:
-        // Do NOT merge stale sahaj_pending_local_orders_v1 back into the live order list,
-        // otherwise deleted/old orders queued on one phone reappear even when Firestore is clear.
-        orderMetaRef.current = nextMeta;
-        const nextOrders = Array.from(orderMap.values()).sort(
-          (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-        );
-        setOrders(nextOrders);
-        markSyncedNow();
+        latestRawOrderMap = rawMap;
+        latestRawMeta = rawMeta;
         ordersSnapLoaded = true;
+        commitFilteredOrders();
         markOrdersCloudReadyIfDone();
       },
       (error) => {
         console.warn(`[Firestore] Orders listener notice on ${path}:`, error);
         ordersSnapLoaded = true;
+        commitFilteredOrders();
         markOrdersCloudReadyIfDone();
       }
     );
@@ -1111,19 +1126,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               writePendingLocalOrders(pendingOrders);
               refreshPendingCounter();
             }
-            setOrders((prev) =>
-              prev.filter((o) => {
-                const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
-                return !isOrderTombstoned(o.id, pid, tombIdSet, tombPidSet);
-              })
-            );
           }
           deletedSnapLoaded = true;
+          commitFilteredOrders();
           markOrdersCloudReadyIfDone();
         },
         (error) => {
           console.warn('[Firestore] deletedOrders listener notice:', error);
           deletedSnapLoaded = true;
+          commitFilteredOrders();
           markOrdersCloudReadyIfDone();
         }
       );
@@ -1424,23 +1435,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void restoreAll();
   }, [firebaseAuthReady, isFirebaseAdmin, wipedImagesPendingCount]);
 
-  // Auto-flush any locally queued active paid Razorpay orders to Firestore on load / reconnect
+  // Auto-flush any recent locally queued active paid Razorpay orders to Firestore on load / reconnect
   useEffect(() => {
     if (!firebaseAuthReady) return;
-    if (isAuthorizedAdminEmail(firebaseUser?.email) && !ordersCloudReady) return;
+    if (firebaseUser && !ordersCloudReady) return;
     const pendingMap = readPendingLocalOrders();
     const pendingOrders = Object.values(pendingMap);
     if (pendingOrders.length === 0) return;
 
+    const MAX_PENDING_RETRY_AGE_MS = 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
     const tombIds = new Set<string>();
     deletedOrderTombstonesRef.current.ids.forEach((id) => {
       tombIds.add(id.trim());
       tombIds.add(id.trim().replace(/-RZP$/, ''));
     });
     const tombPids = deletedOrderTombstonesRef.current.paymentIds;
+    const existingIds = new Set<string>();
     const trashedBaseIds = new Set<string>();
     const trashedPids = new Set<string>();
     ordersRef.current.forEach((o) => {
+      existingIds.add(o.id.trim());
       if (o.isDeleted === true) {
         trashedBaseIds.add(o.id.trim().replace(/-RZP$/, ''));
         const pid = (o.razorpayPaymentId || o.razorpay_payment_id || '').trim();
@@ -1450,11 +1465,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     let dirtyPending = false;
     const flushable = pendingOrders.filter((ord) => {
-      const baseId = ord.id.trim().replace(/-RZP$/, '');
+      const cleanId = ord.id.trim();
+      const baseId = cleanId.replace(/-RZP$/, '');
       const pid = (ord.razorpayPaymentId || ord.razorpay_payment_id || '').trim();
+      const ordTs = Date.parse(ord.date || '') || 0;
+      const isTooOld = ordTs > 0 && nowMs - ordTs > MAX_PENDING_RETRY_AGE_MS;
       const blocked =
         ord.isDeleted === true ||
-        tombIds.has(ord.id.trim()) ||
+        isTooOld ||
+        existingIds.has(cleanId) ||
+        tombIds.has(cleanId) ||
         tombIds.has(baseId) ||
         trashedBaseIds.has(baseId) ||
         (pid.length >= 4 && (tombPids.has(pid) || trashedPids.has(pid)));
@@ -2054,14 +2074,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       });
 
-      // First flush any pending active local orders cached in this browser to Firestore
+      // First flush only recent non-deleted, non-tombstoned pending local orders to Firestore
       const pendingOrders = readPendingLocalOrders();
+      const existingOrderIds = new Set<string>(ordersRef.current.map((o) => o.id.trim()));
+      const maxRetryAgeMs = 24 * 60 * 60 * 1000;
+      const nowMs = Date.now();
       for (const pendingOrd of Object.values(pendingOrders)) {
-        const pBase = pendingOrd.id.trim().replace(/-RZP$/, '');
+        const pId = pendingOrd.id.trim();
+        const pBase = pId.replace(/-RZP$/, '');
         const pPid = (pendingOrd.razorpayPaymentId || pendingOrd.razorpay_payment_id || '').trim();
+        const ordTs = Date.parse(pendingOrd.date || '') || 0;
+        const isTooOld = ordTs > 0 && nowMs - ordTs > maxRetryAgeMs;
         if (
           pendingOrd.isDeleted === true ||
-          excludedOrderIds.has(pendingOrd.id) ||
+          isTooOld ||
+          existingOrderIds.has(pId) ||
+          excludedOrderIds.has(pId) ||
           excludedOrderIds.has(pBase) ||
           (pPid.length >= 4 && excludedPaymentIds.has(pPid))
         ) {
