@@ -187,7 +187,7 @@ export const CheckoutPaymentStep: React.FC<CheckoutPaymentStepProps> = ({
           {!hasRazorpayKey && (
             <div className="p-2 rounded-lg bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950 flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-              <span>Razorpay Key ID is not configured yet in Admin Settings.</span>
+              <span>Payment gateway is temporarily unavailable. Please contact support or try again shortly.</span>
             </div>
           )}
           <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-emerald-700 font-semibold">

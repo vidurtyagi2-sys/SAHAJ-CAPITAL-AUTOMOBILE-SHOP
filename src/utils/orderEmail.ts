@@ -13,10 +13,14 @@ const EMAILJS_PUBLIC_KEY =
   (import.meta.env.VITE_EMAILJS_PUBLIC_KEY as string | undefined)?.trim() || 'VQJkhVaerIXMbcsiD';
 
 const sentEmailOrderIds = new Set<string>();
+const inFlightEmailOrderIds = new Set<string>();
 
 export function markOrderEmailSent(orderId: string): void {
   const clean = String(orderId || '').trim();
-  if (clean) sentEmailOrderIds.add(clean);
+  if (clean) {
+    sentEmailOrderIds.add(clean);
+    inFlightEmailOrderIds.delete(clean);
+  }
 }
 
 /**
@@ -26,7 +30,7 @@ export function markOrderEmailSent(orderId: string): void {
  */
 export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
   if (!order?.id) return;
-  if (sentEmailOrderIds.has(order.id)) {
+  if (sentEmailOrderIds.has(order.id) || inFlightEmailOrderIds.has(order.id)) {
     return;
   }
 
@@ -60,7 +64,7 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     return;
   }
 
-  sentEmailOrderIds.add(order.id);
+  inFlightEmailOrderIds.add(order.id);
 
   const orderedItemsText = order.items
     .map(
@@ -124,6 +128,9 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     customer_phone: order.customer.phone || '',
     phone: order.customer.phone || '',
     customer_email: customerEmail,
+    owner_email: ownerEmail,
+    reply_to: ownerEmail,
+    from_email: BUSINESS_DETAILS.supportEmail,
     order_id: order.id,
     invoice_number: gstDetails.invoiceNumber,
     taxable_value: `Rs.${formatCurrency2(gstDetails.taxableValue)}`,
@@ -158,9 +165,10 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     pickup_pincode: BUSINESS_DETAILS.pickupPincode,
   };
 
-  const EMAILJS_TIMEOUT_MS = 6000;
+  const EMAILJS_TIMEOUT_MS = 12000;
 
-  const sendToRecipient = async (toEmail: string, isOwnerCopy: boolean) => {
+  const sendToRecipient = async (toEmail: string, isOwnerCopy: boolean): Promise<boolean> => {
+    const role = isOwnerCopy ? 'admin' : 'customer';
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     try {
       const sendPromise = emailjs.send(
@@ -181,16 +189,26 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
         }, EMAILJS_TIMEOUT_MS);
       });
 
-      await Promise.race([sendPromise, timeoutPromise]);
+      const res = await Promise.race([sendPromise, timeoutPromise]);
+      console.log('[EmailJS] Order confirmation email sent:', {
+        orderId: order.id,
+        role,
+        toEmail,
+        status: res.status,
+        text: res.text,
+      });
+      return true;
     } catch (error) {
       if (error instanceof EmailJSResponseStatus) {
-        const isMissingTemplate = error.text.toLowerCase().includes('template id not found');
-        console.warn('[EmailJS] Order confirmation email could not be delivered:', {
+        const lowerText = String(error.text || '').toLowerCase();
+        const isMissingTemplate = lowerText.includes('template id not found');
+        const isNonBrowserBlocked = error.status === 403 && lowerText.includes('non-browser');
+        console.error('[EmailJS] Order confirmation email failed:', {
           serviceId: EMAILJS_SERVICE_ID,
           templateId: EMAILJS_TEMPLATE_ID,
           orderId: order.id,
+          role,
           toEmail,
-          isOwnerCopy,
           status: error.status,
           text: error.text,
           ...(isMissingTemplate
@@ -198,17 +216,23 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
                 hint: 'Verify the exact Template ID is saved in https://dashboard.emailjs.com/admin/templates under the same EmailJS account as service_7e4m0on (check 0 vs o).',
               }
             : {}),
+          ...(isNonBrowserBlocked
+            ? {
+                hint: 'Enable "Allow EmailJS API for non-browser applications" in EmailJS Dashboard -> Account -> Security.',
+              }
+            : {}),
         });
-        return;
+        return false;
       }
-      console.warn('[EmailJS] Order confirmation email failed unexpectedly:', {
+      console.error('[EmailJS] Order confirmation email failed unexpectedly:', {
         serviceId: EMAILJS_SERVICE_ID,
         templateId: EMAILJS_TEMPLATE_ID,
         orderId: order.id,
+        role,
         toEmail,
-        isOwnerCopy,
-        error: error instanceof Error ? error.message : error,
+        error: error instanceof Error ? error.message : String(error),
       });
+      return false;
     } finally {
       if (timeoutId !== null) {
         clearTimeout(timeoutId);
@@ -216,9 +240,23 @@ export async function sendOrderConfirmationEmail(order: Order): Promise<void> {
     }
   };
 
-  await Promise.allSettled(
-    recipients.map((recipient) =>
-      sendToRecipient(recipient, recipient.toLowerCase() === ownerEmail.toLowerCase())
-    )
-  );
+  try {
+    const results = await Promise.allSettled(
+      recipients.map((recipient) =>
+        sendToRecipient(recipient, recipient.toLowerCase() === ownerEmail.toLowerCase())
+      )
+    );
+    const anySucceeded = results.some(
+      (result) => result.status === 'fulfilled' && result.value === true
+    );
+    if (anySucceeded) {
+      sentEmailOrderIds.add(order.id);
+    } else {
+      console.warn('[EmailJS] All confirmation email attempts failed; leaving order eligible for retry:', {
+        orderId: order.id,
+      });
+    }
+  } finally {
+    inFlightEmailOrderIds.delete(order.id);
+  }
 }

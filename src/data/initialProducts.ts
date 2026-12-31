@@ -25,7 +25,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
   enableCod: true,
   enableUpiQr: true,
   enableRazorpay: true,
-  razorpayKeyId: "rzp_test_UB62kZEaySbopx",
+  razorpayKeyId: String(import.meta.env?.VITE_RAZORPAY_KEY_ID || "").trim(),
   fshipEnabled: false,
   fshipEnv: "staging",
   fshipPickupAddressId: "",

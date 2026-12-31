@@ -219,7 +219,7 @@ export function loadInitialSettings(): StoreSettings {
         razorpayKeyId:
           typeof parsed.razorpayKeyId === 'string' && parsed.razorpayKeyId.trim()
             ? parsed.razorpayKeyId.trim()
-            : INITIAL_SETTINGS.razorpayKeyId || 'rzp_test_UB62kZEaySbopx',
+            : String(import.meta.env?.VITE_RAZORPAY_KEY_ID || INITIAL_SETTINGS.razorpayKeyId || '').trim(),
         fshipEnabled: typeof parsed.fshipEnabled === 'boolean' ? parsed.fshipEnabled : false,
         fshipEnv: parsed.fshipEnv === 'production' ? 'production' : 'staging',
         fshipPickupAddressId: typeof parsed.fshipPickupAddressId === 'string' ? parsed.fshipPickupAddressId : '',
@@ -506,7 +506,7 @@ export function mergeFirestoreSettingsDoc(prev: StoreSettings, d: Record<string,
     razorpayKeyId:
       typeof d.razorpayKeyId === 'string' && d.razorpayKeyId.trim()
         ? d.razorpayKeyId.trim()
-        : prev.razorpayKeyId || INITIAL_SETTINGS.razorpayKeyId || 'rzp_test_UB62kZEaySbopx',
+        : String(prev.razorpayKeyId || import.meta.env?.VITE_RAZORPAY_KEY_ID || INITIAL_SETTINGS.razorpayKeyId || '').trim(),
     fshipEnabled: typeof d.fshipEnabled === 'boolean' ? d.fshipEnabled : prev.fshipEnabled === true,
     fshipEnv: d.fshipEnv === 'production' || d.fshipEnv === 'staging' ? d.fshipEnv : prev.fshipEnv || 'staging',
     fshipPickupAddressId:

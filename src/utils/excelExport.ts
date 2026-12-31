@@ -1,5 +1,8 @@
-import * as XLSX from 'xlsx';
 import { SparePart, Order, WalkInSale } from '../types';
+
+async function loadXlsx() {
+  return import('xlsx');
+}
 
 let executiveExportBlocked = false;
 
@@ -19,13 +22,14 @@ export interface ExcelExportOptions {
 /**
  * Exports spare parts list to a formatted Excel (.xlsx) file
  */
-export function exportPartsToExcel(parts: SparePart[], options?: ExcelExportOptions) {
+export async function exportPartsToExcel(parts: SparePart[], options?: ExcelExportOptions) {
   if (executiveExportBlocked) {
     return;
   }
   if (!parts || parts.length === 0) {
     return;
   }
+  const XLSX = await loadXlsx();
 
   const rows = parts.map((part, index) => {
     const discount = part.mrp > part.price
@@ -104,13 +108,14 @@ export function exportPartsToExcel(parts: SparePart[], options?: ExcelExportOpti
 /**
  * Exports orders list to a formatted Excel (.xlsx) file
  */
-export function exportOrdersToExcel(orders: Order[], options?: ExcelExportOptions) {
+export async function exportOrdersToExcel(orders: Order[], options?: ExcelExportOptions) {
   if (executiveExportBlocked) {
     return;
   }
   if (!orders || orders.length === 0) {
     return;
   }
+  const XLSX = await loadXlsx();
 
   const rows = orders.map((order, index) => {
     const isPartialCod =
@@ -195,7 +200,7 @@ export function exportOrdersToExcel(orders: Order[], options?: ExcelExportOption
 /**
  * Exports Partial COD & Cash on Delivery (COD) orders report with token advance & collectible balance to Excel (.xlsx)
  */
-export function exportCodReportToExcel(orders: Order[], options?: ExcelExportOptions) {
+export async function exportCodReportToExcel(orders: Order[], options?: ExcelExportOptions) {
   if (executiveExportBlocked) {
     return;
   }
@@ -206,6 +211,7 @@ export function exportCodReportToExcel(orders: Order[], options?: ExcelExportOpt
       o.paymentMethod === 'cod'
   );
   if (codOrders.length === 0) return;
+  const XLSX = await loadXlsx();
 
   const rows = codOrders.map((order, index) => {
     const isPartialCod =
@@ -307,12 +313,13 @@ function formatWalkInGstLabel(sale: WalkInSale): string {
 /**
  * Exports Walk-In / Shop Counter Sales to a formatted Excel (.xlsx) sheet with a Grand Total row
  */
-export function exportWalkInSalesToExcel(
+export async function exportWalkInSalesToExcel(
   sales: WalkInSale[],
   options?: ExcelExportOptions
-): boolean {
+): Promise<boolean> {
   if (executiveExportBlocked) return false;
   if (!sales || sales.length === 0) return false;
+  const XLSX = await loadXlsx();
 
   const rows: Record<string, string | number>[] = sales.map((sale, index) => {
     const fullAddress = [sale.address, sale.city, sale.state, sale.pincode]
@@ -442,17 +449,18 @@ export function exportWalkInSalesToExcel(
  * 2. Walk-In Shop Sales
  * 3. Website Online Orders
  */
-export function exportCombinedSalesToExcel(
+export async function exportCombinedSalesToExcel(
   orders: Order[],
   walkInSales: WalkInSale[],
   options?: ExcelExportOptions
-): boolean {
+): Promise<boolean> {
   if (executiveExportBlocked) {
     return false;
   }
   if ((!orders || orders.length === 0) && (!walkInSales || walkInSales.length === 0)) {
     return false;
   }
+  const XLSX = await loadXlsx();
 
   const websiteBilledTotal = orders
     .filter((o) => o.orderStatus !== 'cancelled')

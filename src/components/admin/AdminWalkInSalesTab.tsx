@@ -202,9 +202,9 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
     return savedRecord;
   };
 
-  const handleDownloadWalkInSheet = () => {
+  const handleDownloadWalkInSheet = async () => {
     if (isExecutive) return;
-    const ok = exportWalkInSalesToExcel(walkInSales);
+    const ok = await exportWalkInSalesToExcel(walkInSales);
     if (ok) {
       onNotify(
         'Walk-In Shop Sales Excel Downloaded (.xlsx)',
@@ -218,9 +218,9 @@ export const AdminWalkInSalesTab: React.FC<AdminWalkInSalesTabProps> = ({
     }
   };
 
-  const handleDownloadCombinedSheet = () => {
+  const handleDownloadCombinedSheet = async () => {
     if (isExecutive) return;
-    const ok = exportCombinedSalesToExcel(orders, walkInSales);
+    const ok = await exportCombinedSalesToExcel(orders, walkInSales);
     if (ok) {
       onNotify(
         'Combined Sales Report Downloaded (.xlsx)',

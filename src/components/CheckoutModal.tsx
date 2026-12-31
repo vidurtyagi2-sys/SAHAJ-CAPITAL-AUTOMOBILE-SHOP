@@ -10,6 +10,7 @@ import {
   formatPhoneForCheckoutInput,
 } from '../utils/orderWebhook';
 import { API_BASE } from '../utils/apiBase';
+import { markOrderEmailSent } from '../utils/orderEmail';
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, ShieldCheck, X } from 'lucide-react';
 import { CheckoutAuthStep } from './checkout/CheckoutAuthStep';
 import { CheckoutAddressStep, LocalPincodeCheckResult } from './checkout/CheckoutAddressStep';
@@ -32,7 +33,6 @@ import {
   unlockMobileScrollAfterRazorpay,
 } from '../utils/pendingRazorpayOrder';
 
-const DEFAULT_RAZORPAY_KEY_ID = 'rzp_test_UB62kZEaySbopx';
 const RAZORPAY_CHECKOUT_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 export const PARTIAL_COD_ADVANCE_AMOUNT = 150;
 
@@ -138,7 +138,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   // 100% Free/Zero-Advance COD is strictly disabled.
   const enableRazorpay = settings.enableRazorpay !== false;
   const enablePartialCod = settings.enableCod !== false;
-  const razorpayKeyId = (settings.razorpayKeyId || '').trim() || DEFAULT_RAZORPAY_KEY_ID;
+  const razorpayKeyId = (
+    settings.razorpayKeyId ||
+    String(import.meta.env?.VITE_RAZORPAY_KEY_ID || '')
+  ).trim();
 
   const resolveEnabledMethod = (pref: 'prepaid' | 'cod'): Order['paymentMethod'] => {
     if (pref === 'cod' && enablePartialCod) return 'Partial COD';
@@ -866,7 +869,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     razorpay_order_id: string;
     razorpay_payment_id: string;
     razorpay_signature: string;
-  }, timeoutMs = 6500): Promise<{ verified: boolean; networkError?: boolean; error?: string }> => {
+  }, timeoutMs = 6500): Promise<{
+    verified: boolean;
+    networkError?: boolean;
+    error?: string;
+    notifications?: { smsSent?: boolean; emailSent?: boolean };
+  }> => {
     const endpoint = `${API_BASE}/api/razorpay/verify-payment`;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -901,9 +909,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         };
       }
 
-      const data = (await res.json().catch(() => ({}))) as { verified?: boolean; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        verified?: boolean;
+        error?: string;
+        notifications?: { smsSent?: boolean; emailSent?: boolean };
+      };
       if (res.ok && data?.verified === true) {
-        return { verified: true };
+        return { verified: true, notifications: data.notifications };
       }
 
       console.error('[Checkout] Razorpay verify-payment rejected:', {
@@ -1144,6 +1156,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 },
                 6500
               );
+              if (verification.notifications?.emailSent) {
+                markOrderEmailSent(finalOrderId);
+              }
               if (!verification.verified && !verification.networkError) {
                 clearLastPaidOrderFromSession();
                 clearPaymentSuccessUrlParams();
@@ -1224,7 +1239,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
     const isPartialCod = paymentMethod === 'Partial COD';
     if (!razorpayKeyId) {
-      setPaymentError('Razorpay payment gateway is currently unavailable. Please contact support at 95489 84717.');
+      setPaymentError('Payment gateway is temporarily unavailable. Please contact support or try again shortly.');
       return;
     }
 

@@ -1,27 +1,54 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { Navbar } from './components/Navbar';
 import { HomeBannerSlider } from './components/HomeBannerSlider';
 import { BikeBrandMarquee } from './components/BikeBrandMarquee';
 import { HeroSection } from './components/HeroSection';
 import { CatalogSection } from './components/CatalogSection';
-import { AboutUsSection } from './components/AboutUsSection';
-import { WhyChooseUsSection } from './components/WhyChooseUsSection';
-import { OurTeamSection } from './components/OurTeamSection';
-import { BlogSection } from './components/BlogSection';
-import { ReturnsExchangesSection } from './components/ReturnsExchangesSection';
 import { OemBrandsMarquee } from './components/OemBrandsMarquee';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
-import { CheckoutModal } from './components/CheckoutModal';
-import { TrackOrderModal } from './components/TrackOrderModal';
-import { AdminPanel } from './components/AdminPanel';
-import { AdminLoginModal } from './components/AdminLoginModal';
-import { InvoiceModal } from './components/InvoiceModal';
-import { CustomerAuthModal } from './components/CustomerAuthModal';
-import { CustomerPortalModal } from './components/CustomerPortalModal';
 import { Footer } from './components/Footer';
-import { PoliciesModal } from './components/PoliciesModal';
+
+const AboutUsSection = lazy(() =>
+  import('./components/AboutUsSection').then((m) => ({ default: m.AboutUsSection }))
+);
+const WhyChooseUsSection = lazy(() =>
+  import('./components/WhyChooseUsSection').then((m) => ({ default: m.WhyChooseUsSection }))
+);
+const OurTeamSection = lazy(() =>
+  import('./components/OurTeamSection').then((m) => ({ default: m.OurTeamSection }))
+);
+const BlogSection = lazy(() =>
+  import('./components/BlogSection').then((m) => ({ default: m.BlogSection }))
+);
+const ReturnsExchangesSection = lazy(() =>
+  import('./components/ReturnsExchangesSection').then((m) => ({ default: m.ReturnsExchangesSection }))
+);
+const CheckoutModal = lazy(() =>
+  import('./components/CheckoutModal').then((m) => ({ default: m.CheckoutModal }))
+);
+const TrackOrderModal = lazy(() =>
+  import('./components/TrackOrderModal').then((m) => ({ default: m.TrackOrderModal }))
+);
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const AdminLoginModal = lazy(() =>
+  import('./components/AdminLoginModal').then((m) => ({ default: m.AdminLoginModal }))
+);
+const InvoiceModal = lazy(() =>
+  import('./components/InvoiceModal').then((m) => ({ default: m.InvoiceModal }))
+);
+const CustomerAuthModal = lazy(() =>
+  import('./components/CustomerAuthModal').then((m) => ({ default: m.CustomerAuthModal }))
+);
+const CustomerPortalModal = lazy(() =>
+  import('./components/CustomerPortalModal').then((m) => ({ default: m.CustomerPortalModal }))
+);
+const PoliciesModal = lazy(() =>
+  import('./components/PoliciesModal').then((m) => ({ default: m.PoliciesModal }))
+);
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { LiveVisitorsProvider } from './context/LiveVisitorsContext';
 import { SparePart, Order, BlogPost } from './types';
@@ -960,15 +987,30 @@ function StorefrontApp() {
     <LiveVisitorsProvider activePage={visitorPage} paused={isCheckoutMediaPaused}>
       {adminMode && canAccessAdminPanel ? (
         <>
-          <AdminPanel
-            onClose={() => setAdminMode(false)}
-            onViewInvoice={(order) => setInvoiceOrder(order)}
-          />
-          <InvoiceModal
-            order={invoiceOrder}
-            settings={settings}
-            onClose={() => setInvoiceOrder(null)}
-          />
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-[#0b0e14] text-slate-200 flex items-center justify-center p-6">
+                <div className="flex items-center gap-3 text-sm font-semibold">
+                  <span className="w-5 h-5 rounded-full border-2 border-slate-600 border-t-amber-400 animate-spin" />
+                  <span>Loading Admin Panel...</span>
+                </div>
+              </div>
+            }
+          >
+            <AdminPanel
+              onClose={() => setAdminMode(false)}
+              onViewInvoice={(order) => setInvoiceOrder(order)}
+            />
+          </Suspense>
+          {invoiceOrder && (
+            <Suspense fallback={null}>
+              <InvoiceModal
+                order={invoiceOrder}
+                settings={settings}
+                onClose={() => setInvoiceOrder(null)}
+              />
+            </Suspense>
+          )}
         </>
       ) : (
     <div
@@ -1146,26 +1188,35 @@ function StorefrontApp() {
               </div>
             </div>
 
-            {activePage === 'about' && (
-              <AboutUsSection
-                onBrowseParts={() => handleNavigatePage('home', 'catalog-section')}
-              />
-            )}
-            {activePage === 'why-us' && <WhyChooseUsSection />}
-            {activePage === 'team' && <OurTeamSection />}
-            {activePage === 'returns' && <ReturnsExchangesSection />}
-            {activePage === 'blog' && (
-              <BlogSection
-                initialBlogSlug={activeBlogSlug}
-                onActiveBlogChange={(post) => {
-                  setActiveBlogPost(post);
-                  if (!isApplyingPopStateRef.current && !isCheckoutMediaPaused) {
-                    pushCleanPath(post ? buildBlogPath(post) : '/blog');
-                  }
-                }}
-                onShopRelatedParts={() => handleNavigatePage('home', 'catalog-section')}
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="py-16 flex items-center justify-center text-slate-500 text-sm font-medium">
+                  <span className="w-5 h-5 rounded-full border-2 border-slate-300 border-t-red-600 animate-spin mr-2.5" />
+                  Loading...
+                </div>
+              }
+            >
+              {activePage === 'about' && (
+                <AboutUsSection
+                  onBrowseParts={() => handleNavigatePage('home', 'catalog-section')}
+                />
+              )}
+              {activePage === 'why-us' && <WhyChooseUsSection />}
+              {activePage === 'team' && <OurTeamSection />}
+              {activePage === 'returns' && <ReturnsExchangesSection />}
+              {activePage === 'blog' && (
+                <BlogSection
+                  initialBlogSlug={activeBlogSlug}
+                  onActiveBlogChange={(post) => {
+                    setActiveBlogPost(post);
+                    if (!isApplyingPopStateRef.current && !isCheckoutMediaPaused) {
+                      pushCleanPath(post ? buildBlogPath(post) : '/blog');
+                    }
+                  }}
+                  onShopRelatedParts={() => handleNavigatePage('home', 'catalog-section')}
+                />
+              )}
+            </Suspense>
           </div>
         )}
       </main>
@@ -1184,18 +1235,22 @@ function StorefrontApp() {
       )}
 
       {/* Official Shipping & Return/Refund Policies Modal */}
-      <PoliciesModal
-        isOpen={!!policiesModalTab}
-        initialTab={policiesModalTab || 'shipping'}
-        onTabChange={(tab) => {
-          setPoliciesModalTab(tab);
-          pushCleanPath(policyTabToPath(tab));
-        }}
-        onClose={() => {
-          setPoliciesModalTab(null);
-          pushCleanPath(activePage === 'home' ? '/' : `/${activePage}`);
-        }}
-      />
+      {Boolean(policiesModalTab) && (
+        <Suspense fallback={null}>
+          <PoliciesModal
+            isOpen={!!policiesModalTab}
+            initialTab={policiesModalTab || 'shipping'}
+            onTabChange={(tab) => {
+              setPoliciesModalTab(tab);
+              pushCleanPath(policyTabToPath(tab));
+            }}
+            onClose={() => {
+              setPoliciesModalTab(null);
+              pushCleanPath(activePage === 'home' ? '/' : `/${activePage}`);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Product Detail Modal with 4-Photo Gallery */}
       <ProductDetailModal
@@ -1225,89 +1280,122 @@ function StorefrontApp() {
       />
 
       {/* Multi-step Checkout & Online UPI / COD Modal */}
-      <CheckoutModal
-        isOpen={isCheckoutOpen}
-        onClose={() => {
-          const wasShowingConfirmedReceipt = Boolean(
-            recoveredOrder ||
-              extractPaymentSuccessFromUrl().isSuccess ||
-              loadLastPaidOrderFromSession()
-          );
-          if (wasShowingConfirmedReceipt) {
-            clearLastPaidOrderFromSession();
-            clearPaymentSuccessUrlParams();
+      {(isCheckoutOpen || Boolean(recoveredOrder)) && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white text-slate-800 rounded-xl px-5 py-3.5 shadow-xl flex items-center gap-2.5 text-sm font-semibold">
+                <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-red-600 animate-spin" />
+                <span>Loading Checkout...</span>
+              </div>
+            </div>
           }
-          setIsCheckoutOpen(false);
-          setRecoveredOrder(null);
-          setResumedDraftOrder(null);
-          setIsRazorpayActive(false);
-          if (wasShowingConfirmedReceipt) {
-            setActivePage('home');
-            pushCleanPath('/');
-          }
-        }}
-        onOrderSuccess={(confirmedOrd) => {
-          saveLastPaidOrderToSession(snapshotFromConfirmedOrder(confirmedOrd));
-          setPaymentSuccessUrlParams(confirmedOrd.id);
-          setRecoveredOrder(confirmedOrd);
-          setActiveRecoveryBannerOrder(null);
-        }}
-        onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
-        onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
-        recoveredOrder={recoveredOrder}
-        onClearRecoveredOrder={() => {
-          clearLastPaidOrderFromSession();
-          clearPaymentSuccessUrlParams();
-          setRecoveredOrder(null);
-        }}
-        resumedDraftOrder={resumedDraftOrder}
-        onClearResumedDraftOrder={() => setResumedDraftOrder(null)}
-        onRazorpayActiveChange={setIsRazorpayActive}
-        onViewInvoice={(order) => setInvoiceOrder(order)}
-      />
+        >
+          <CheckoutModal
+            isOpen={isCheckoutOpen}
+            onClose={() => {
+              const wasShowingConfirmedReceipt = Boolean(
+                recoveredOrder ||
+                  extractPaymentSuccessFromUrl().isSuccess ||
+                  loadLastPaidOrderFromSession()
+              );
+              if (wasShowingConfirmedReceipt) {
+                clearLastPaidOrderFromSession();
+                clearPaymentSuccessUrlParams();
+              }
+              setIsCheckoutOpen(false);
+              setRecoveredOrder(null);
+              setResumedDraftOrder(null);
+              setIsRazorpayActive(false);
+              if (wasShowingConfirmedReceipt) {
+                setActivePage('home');
+                pushCleanPath('/');
+              }
+            }}
+            onOrderSuccess={(confirmedOrd) => {
+              saveLastPaidOrderToSession(snapshotFromConfirmedOrder(confirmedOrd));
+              setPaymentSuccessUrlParams(confirmedOrd.id);
+              setRecoveredOrder(confirmedOrd);
+              setActiveRecoveryBannerOrder(null);
+            }}
+            onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
+            onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
+            recoveredOrder={recoveredOrder}
+            onClearRecoveredOrder={() => {
+              clearLastPaidOrderFromSession();
+              clearPaymentSuccessUrlParams();
+              setRecoveredOrder(null);
+            }}
+            resumedDraftOrder={resumedDraftOrder}
+            onClearResumedDraftOrder={() => setResumedDraftOrder(null)}
+            onRazorpayActiveChange={setIsRazorpayActive}
+            onViewInvoice={(order) => setInvoiceOrder(order)}
+          />
+        </Suspense>
+      )}
 
       {/* Track Shipment Modal */}
-      <TrackOrderModal
-        isOpen={isTrackOrderOpen}
-        onClose={() => {
-          setIsTrackOrderOpen(false);
-          pushCleanPath(activePage === 'home' ? '/' : `/${activePage}`);
-        }}
-      />
+      {isTrackOrderOpen && (
+        <Suspense fallback={null}>
+          <TrackOrderModal
+            isOpen={isTrackOrderOpen}
+            onClose={() => {
+              setIsTrackOrderOpen(false);
+              pushCleanPath(activePage === 'home' ? '/' : `/${activePage}`);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Customer Login / Register Modal */}
-      <CustomerAuthModal
-        isOpen={isCustomerAuthOpen}
-        onClose={() => setIsCustomerAuthOpen(false)}
-        onSuccess={() => {
-          if (cart.length > 0) {
-            setIsCheckoutOpen(true);
-          } else {
-            setIsCustomerPortalOpen(true);
-          }
-        }}
-      />
+      {isCustomerAuthOpen && (
+        <Suspense fallback={null}>
+          <CustomerAuthModal
+            isOpen={isCustomerAuthOpen}
+            onClose={() => setIsCustomerAuthOpen(false)}
+            onSuccess={() => {
+              if (cart.length > 0) {
+                setIsCheckoutOpen(true);
+              } else {
+                setIsCustomerPortalOpen(true);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Customer Account & Live Order Status Tracking Portal */}
-      <CustomerPortalModal
-        isOpen={isCustomerPortalOpen}
-        onClose={() => setIsCustomerPortalOpen(false)}
-        onViewInvoice={(order) => setInvoiceOrder(order)}
-      />
+      {isCustomerPortalOpen && (
+        <Suspense fallback={null}>
+          <CustomerPortalModal
+            isOpen={isCustomerPortalOpen}
+            onClose={() => setIsCustomerPortalOpen(false)}
+            onViewInvoice={(order) => setInvoiceOrder(order)}
+          />
+        </Suspense>
+      )}
 
       {/* Admin Login Dialog */}
-      <AdminLoginModal
-        isOpen={isAdminLoginOpen}
-        onClose={() => setIsAdminLoginOpen(false)}
-        onSuccess={() => setAdminMode(true)}
-      />
+      {isAdminLoginOpen && (
+        <Suspense fallback={null}>
+          <AdminLoginModal
+            isOpen={isAdminLoginOpen}
+            onClose={() => setIsAdminLoginOpen(false)}
+            onSuccess={() => setAdminMode(true)}
+          />
+        </Suspense>
+      )}
 
       {/* Tax Invoice Modal */}
-      <InvoiceModal
-        order={invoiceOrder}
-        settings={settings}
-        onClose={() => setInvoiceOrder(null)}
-      />
+      {invoiceOrder && (
+        <Suspense fallback={null}>
+          <InvoiceModal
+            order={invoiceOrder}
+            settings={settings}
+            onClose={() => setInvoiceOrder(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Floating Scroll-to-Top & Action Buttons (Unmounted while Checkout / Razorpay / Success Slip is active) */}
       {!isCheckoutIsolated && (

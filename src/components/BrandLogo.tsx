@@ -20,7 +20,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
 
   const logoSrc =
     (settings.logoUrl && settings.logoUrl.trim()) ||
-    resolvePublicAssetUrl('assets/aistudio/logo-transparent-png_2e6cd935.png');
+    resolvePublicAssetUrl('assets/aistudio/logo-transparent.webp');
 
   useEffect(() => {
     setImgError(false);

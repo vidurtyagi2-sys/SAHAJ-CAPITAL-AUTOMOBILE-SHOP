@@ -2908,37 +2908,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const scheduleOrderNotifications = (order: Order) => {
-    const dispatchAsync = () => {
-      window.setTimeout(() => {
-        // Independent non-blocking try/catch for Make.com SMS webhook
-        try {
-          void Promise.resolve()
-            .then(() => triggerOrderSmsWebhook(order))
-            .catch((err) => {
-              console.warn('[OrderWebhook] Background SMS dispatch failed:', err);
-            });
-        } catch (err) {
-          console.warn('[OrderWebhook] Background SMS setup error:', err);
-        }
+    window.setTimeout(() => {
+      // Independent non-blocking try/catch for Make.com SMS + server-side order email
+      try {
+        void Promise.resolve()
+          .then(() => triggerOrderSmsWebhook(order))
+          .catch((err) => {
+            console.error('[OrderWebhook] Background SMS dispatch failed:', err);
+          });
+      } catch (err) {
+        console.error('[OrderWebhook] Background SMS setup error:', err);
+      }
 
-        // Independent non-blocking try/catch for EmailJS confirmation email
-        try {
-          void Promise.resolve()
-            .then(() => sendOrderConfirmationEmail(order))
-            .catch((err) => {
-              console.warn('[OrderEmail] Background EmailJS dispatch failed:', err);
-            });
-        } catch (err) {
-          console.warn('[OrderEmail] Background EmailJS setup error:', err);
-        }
-      }, 280);
-    };
-
-    if (typeof window.requestAnimationFrame === 'function') {
-      window.requestAnimationFrame(dispatchAsync);
-    } else {
-      dispatchAsync();
-    }
+      // Independent non-blocking try/catch for EmailJS confirmation email (deduped if server already sent it)
+      try {
+        void Promise.resolve()
+          .then(() => sendOrderConfirmationEmail(order))
+          .catch((err) => {
+            console.error('[OrderEmail] Background EmailJS dispatch failed:', err);
+          });
+      } catch (err) {
+        console.error('[OrderEmail] Background EmailJS setup error:', err);
+      }
+    }, 0);
   };
 
   const deductStockForCart = (effectiveCart: CartItem[]) => {

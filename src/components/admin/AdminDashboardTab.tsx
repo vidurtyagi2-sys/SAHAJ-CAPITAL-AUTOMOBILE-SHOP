@@ -126,8 +126,8 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
-                const ok = exportCombinedSalesToExcel(orders, walkInSales);
+              onClick={async () => {
+                const ok = await exportCombinedSalesToExcel(orders, walkInSales);
                 if (ok) {
                   onNotify?.(
                     'Combined Sales Sheet Downloaded (.xlsx)',
@@ -255,8 +255,8 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              const ok = exportWalkInSalesToExcel(walkInSales);
+            onClick={async () => {
+              const ok = await exportWalkInSalesToExcel(walkInSales);
               if (ok) {
                 onNotify?.(
                   'Walk-In Shop Sheet Downloaded (.xlsx)',

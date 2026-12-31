@@ -567,7 +567,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
                 <img
                   src={
                     (draft.logoUrl && draft.logoUrl.trim()) ||
-                    resolvePublicAssetUrl('assets/aistudio/logo-transparent-png_2e6cd935.png')
+                    resolvePublicAssetUrl('assets/aistudio/logo-transparent.webp')
                   }
                   alt="Store Logo Preview"
                   width={140}

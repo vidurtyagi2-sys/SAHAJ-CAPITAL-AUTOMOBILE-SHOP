@@ -1,6 +1,8 @@
 import 'dotenv/config';
-import express, { Request, Response, NextFunction } from 'express';
-import cors, { CorsOptions, CorsOptionsDelegate } from 'cors';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import type { CorsOptions, CorsOptionsDelegate } from 'cors';
 import crypto from 'crypto';
 import dns from 'dns/promises';
 import fs from 'fs';
@@ -231,9 +233,9 @@ interface ServerOrderRecord {
   gstMode: 'inclusive';
   gstPercent: number;
   gstAmount: number;
-  paymentMethod: 'Online (Razorpay)' | 'Partial COD';
-  paymentMode: 'Full Prepaid' | 'Partial COD';
-  paymentStatus: 'Paid' | 'Partial Paid';
+  paymentMethod: 'Online (Razorpay)' | 'Partial COD' | 'cod';
+  paymentMode: 'Full Prepaid' | 'Partial COD' | 'COD';
+  paymentStatus: 'Paid' | 'Partial Paid' | 'Pending';
   advancePaid: number;
   codBalanceDue: number;
   refundDueIfAny: number;
@@ -988,22 +990,43 @@ function cacheConfirmedServerOrder(record: ConfirmedServerOrderRecord): void {
 }
 
 function getValidatedWebhookUrlGlobal(): string | null {
-  const raw = (
-    process.env.MAKE_WEBHOOK_URL ||
-    process.env.ORDER_WEBHOOK_URL ||
-    DEFAULT_MAKE_WEBHOOK_URL
-  )
+  const fromEnv = (process.env.MAKE_WEBHOOK_URL || process.env.ORDER_WEBHOOK_URL || '')
     .trim()
     .replace(/^['"]+|['"]+$/g, '');
-  if (!raw) return null;
+  const raw = (fromEnv || DEFAULT_MAKE_WEBHOOK_URL).trim().replace(/^['"]+|['"]+$/g, '');
+  if (!raw) {
+    console.error('[SMS] Webhook URL is empty (neither MAKE_WEBHOOK_URL nor ORDER_WEBHOOK_URL is set).');
+    return null;
+  }
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol !== 'https:') return null;
-    if (!ALLOWED_WEBHOOK_HOSTS.has(parsed.hostname.toLowerCase())) return null;
-    if (!/^\/[a-zA-Z0-9_-]{8,128}$/.test(parsed.pathname)) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:') {
+      console.error(`[SMS] Rejected webhook URL: protocol must be https (got ${parsed.protocol}).`);
+      return null;
+    }
+    if (!ALLOWED_WEBHOOK_HOSTS.has(host)) {
+      console.error(
+        `[SMS] Rejected webhook URL host "${host}". Allowed Make.com hosts: ${Array.from(ALLOWED_WEBHOOK_HOSTS).join(', ')}.`
+      );
+      return null;
+    }
+    if (!/^\/[a-zA-Z0-9_-]{8,128}$/.test(parsed.pathname)) {
+      console.error(`[SMS] Rejected webhook URL path format on host "${host}".`);
+      return null;
+    }
     return parsed.toString();
   } catch {
+    console.error('[SMS] Rejected webhook URL: invalid URL format.');
     return null;
+  }
+}
+
+function getWebhookHostForLog(webhookUrl: string): string {
+  try {
+    return new URL(webhookUrl).hostname;
+  } catch {
+    return 'invalid-host';
   }
 }
 
@@ -1035,11 +1058,14 @@ function normalizeServerPhoneToE164Global(rawPhone: string): string | null {
   return /^\+[1-9]\d{7,14}$/.test(normalized) ? normalized : null;
 }
 
+const inFlightWebhookOrders = new Set<string>();
+
 async function dispatchServerOrderSms(params: {
   webhookUrl: string;
   orderNumber: string;
   phone: string;
   customerName: string;
+  customerEmail?: string;
   orderAmount: string;
   itemName: string;
   gstBillingAddress?: string;
@@ -1049,10 +1075,15 @@ async function dispatchServerOrderSms(params: {
   advancePaid?: string;
   codBalanceDue?: string;
   refundDueIfAny?: string;
-}): Promise<{ ok: boolean; duplicate?: boolean; error?: string }> {
+}): Promise<{ ok: boolean; duplicate?: boolean; status?: number; error?: string }> {
   const now = Date.now();
   const existingDispatch = dispatchedWebhookOrders.get(params.orderNumber);
   if (existingDispatch && now - existingDispatch < 24 * 60 * 60 * 1000) {
+    console.log(`[SMS] Skipped duplicate dispatch for order=${params.orderNumber}`);
+    return { ok: true, duplicate: true };
+  }
+  if (inFlightWebhookOrders.has(params.orderNumber)) {
+    console.log(`[SMS] Dispatch already in-flight for order=${params.orderNumber}`);
     return { ok: true, duplicate: true };
   }
   if (dispatchedWebhookOrders.size > 1000) {
@@ -1060,12 +1091,17 @@ async function dispatchServerOrderSms(params: {
       if (now - ts >= 24 * 60 * 60 * 1000) dispatchedWebhookOrders.delete(key);
     }
   }
-  dispatchedWebhookOrders.set(params.orderNumber, now);
+  inFlightWebhookOrders.add(params.orderNumber);
 
+  const ownerEmail = (process.env.SHOP_OWNER_EMAIL || DEFAULT_SHOP_OWNER_EMAIL).trim();
+  const adminPhone = normalizeServerPhoneToE164Global(process.env.ADMIN_SMS_PHONE || '+919548984717') || '+919548984717';
   const payload = {
     phone: params.phone,
     customerPhone: params.phone,
+    adminPhone,
     customerName: params.customerName.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120),
+    ...(params.customerEmail ? { customerEmail: params.customerEmail.trim().slice(0, 120) } : {}),
+    ownerEmail,
     orderNumber: params.orderNumber,
     orderAmount: params.orderAmount,
     itemName: params.itemName.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 300),
@@ -1080,28 +1116,43 @@ async function dispatchServerOrderSms(params: {
     ...(params.refundDueIfAny ? { refundDueIfAny: params.refundDueIfAny } : {}),
   };
 
+  const webhookHost = getWebhookHostForLog(params.webhookUrl);
+  console.log(
+    `[SMS] Dispatching order=${params.orderNumber} to=${params.phone} admin=${adminPhone} amount=${params.orderAmount} host=${webhookHost}`
+  );
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const upstream = await fetch(params.webhookUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json',
+        Accept: 'application/json, text/plain, */*',
       },
       body: JSON.stringify(payload),
       redirect: 'error',
       signal: controller.signal,
     });
+    const responseBody = await upstream.text().catch(() => '');
+    console.log(
+      `[SMS] Response order=${params.orderNumber} host=${webhookHost} status=${upstream.status} ok=${upstream.ok} body=${responseBody.slice(0, 300) || '(empty)'}`
+    );
     if (!upstream.ok) {
-      dispatchedWebhookOrders.delete(params.orderNumber);
-      return { ok: false, error: 'Webhook endpoint rejected the notification.' };
+      return {
+        ok: false,
+        status: upstream.status,
+        error: `Webhook HTTP ${upstream.status}: ${responseBody.slice(0, 160) || upstream.statusText}`,
+      };
     }
-    return { ok: true };
-  } catch {
-    dispatchedWebhookOrders.delete(params.orderNumber);
-    return { ok: false, error: 'Unable to reach order notification webhook.' };
+    dispatchedWebhookOrders.set(params.orderNumber, Date.now());
+    return { ok: true, status: upstream.status };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(`[SMS] ERROR order=${params.orderNumber} host=${webhookHost}: ${errMsg}`);
+    return { ok: false, error: errMsg || 'Unable to reach order notification webhook.' };
   } finally {
+    inFlightWebhookOrders.delete(params.orderNumber);
     clearTimeout(timer);
   }
 }
@@ -1131,8 +1182,15 @@ async function dispatchServerOrderEmails(
   }
 
   if (recipients.length === 0 || !serviceId || !templateId || !publicKey) {
+    console.warn(
+      `[EmailJS] Skipped order=${order.id}: recipients=${recipients.length} serviceId=${serviceId ? 'SET' : 'MISSING'} templateId=${templateId ? 'SET' : 'MISSING'} publicKey=${publicKey ? 'SET' : 'MISSING'}`
+    );
     return { sent: false, customerSent: false, ownerSent: false };
   }
+
+  console.log(
+    `[EmailJS] Dispatching order=${order.id} service=${serviceId} template=${templateId} privateKey=${privateKey ? 'SET' : 'MISSING'} recipients=${recipients.map((r) => `${r.isOwner ? 'admin' : 'customer'}:${r.email}`).join(', ')}`
+  );
 
   const orderedItemsText = order.items
     .map(
@@ -1169,6 +1227,9 @@ async function dispatchServerOrderEmails(
     customer_phone: order.customer.phone || '',
     phone: order.customer.phone || '',
     customer_email: customerEmail,
+    owner_email: ownerEmail,
+    reply_to: ownerEmail,
+    from_email: 'sahajcapitalautomobileindia@gmail.com',
     order_id: order.id,
     invoice_number: order.invoiceNumber || `INV-${order.id}`,
     taxable_value: `Rs.${emailGst.taxableValue.toLocaleString('en-IN')}`,
@@ -1209,7 +1270,7 @@ async function dispatchServerOrderEmails(
   await Promise.all(
     recipients.map(async ({ email, isOwner }) => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7000);
+      const timer = setTimeout(() => controller.abort(), 10000);
       try {
         const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
           method: 'POST',
@@ -1233,12 +1294,22 @@ async function dispatchServerOrderEmails(
           redirect: 'error',
           signal: controller.signal,
         });
+        const responseBody = await res.text().catch(() => '');
+        console.log(
+          `[EmailJS] Response order=${order.id} role=${isOwner ? 'admin' : 'customer'} to=${email} status=${res.status} ok=${res.ok} body=${responseBody.slice(0, 300) || '(empty)'}`
+        );
         if (res.ok) {
           if (isOwner) ownerSent = true;
           else customerSent = true;
+        } else if (res.status === 403 && /non-browser|private/i.test(responseBody)) {
+          console.error(
+            '[EmailJS] ACTION REQUIRED: Enable "Allow EmailJS API for non-browser applications" in EmailJS Dashboard -> Account -> Security, and verify EMAILJS_PRIVATE_KEY is set on Render.'
+          );
         }
-      } catch {
-        // Non-blocking: frontend browser EmailJS fallback will deliver if server EmailJS is restricted
+      } catch (err) {
+        console.error(
+          `[EmailJS] ERROR order=${order.id} role=${isOwner ? 'admin' : 'customer'} to=${email}: ${err instanceof Error ? err.message : String(err)}`
+        );
       } finally {
         clearTimeout(timer);
       }
@@ -1316,10 +1387,42 @@ async function finalizeServerConfirmedOrder(params: {
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 64) || `SCA-ORD-${razorpayOrderId.slice(-6).toUpperCase()}`;
 
-  // Return cached record if this exact order + payment was already finalized AND synced to Firestore
+  // Return cached record if already finalized & synced to Firestore;
+  // HOWEVER if notifications were previously skipped or failed, retry the missing channel(s)!
   const alreadyCached = confirmedServerOrders.get(storeOrderId);
   if (alreadyCached && alreadyCached.order.razorpayPaymentId === paymentId && alreadyCached.firestoreSynced) {
     upsertOrderIntoRbacSnapshot(alreadyCached.order as unknown as Record<string, unknown>);
+    if (!skipNotifications && (!alreadyCached.smsSent || !alreadyCached.emailSent)) {
+      const retryWebhookUrl = getValidatedWebhookUrlGlobal();
+      const retryPhone = normalizeServerPhoneToE164Global(alreadyCached.order.customer.phone);
+      const retryItems =
+        alreadyCached.order.items
+          .map((i) => `${i.quantity > 1 ? `${i.quantity}x ` : ''}${i.name}`)
+          .join(', ') || 'Motorcycle Spare Parts';
+      const [retrySms, retryEmail] = await Promise.all([
+        !alreadyCached.smsSent && retryWebhookUrl && retryPhone
+          ? dispatchServerOrderSms({
+              webhookUrl: retryWebhookUrl,
+              orderNumber: alreadyCached.order.id,
+              phone: retryPhone,
+              customerName: alreadyCached.order.customer.fullName,
+              customerEmail: alreadyCached.order.customer.email,
+              orderAmount: String(Math.round(alreadyCached.order.total)),
+              itemName: retryItems,
+              paymentMode: alreadyCached.order.paymentMode,
+              advancePaid: String(Math.round(alreadyCached.order.advancePaid)),
+              codBalanceDue: String(Math.round(alreadyCached.order.codBalanceDue)),
+              refundDueIfAny: String(Math.round(alreadyCached.order.refundDueIfAny)),
+            })
+          : Promise.resolve({ ok: alreadyCached.smsSent }),
+        !alreadyCached.emailSent
+          ? dispatchServerOrderEmails(alreadyCached.order)
+          : Promise.resolve({ sent: true, customerSent: true, ownerSent: true }),
+      ]);
+      alreadyCached.smsSent = alreadyCached.smsSent || Boolean(retrySms.ok);
+      alreadyCached.emailSent = alreadyCached.emailSent || Boolean(retryEmail.sent);
+      cacheConfirmedServerOrder(alreadyCached);
+    }
     return alreadyCached;
   }
 
@@ -1496,6 +1599,12 @@ async function finalizeServerConfirmedOrder(params: {
     orderNotes.items_summary ||
     'Motorcycle Spare Parts';
 
+  if (!skipNotifications && (!webhookUrl || !customerPhoneE164)) {
+    console.warn(
+      `[FinalizeOrder] Skipped SMS for order=${storeOrderId}: webhookUrl=${webhookUrl ? 'OK' : 'MISSING/INVALID'} rawPhone="${customer.phone}" normalizedPhone=${customerPhoneE164 || 'INVALID'}`
+    );
+  }
+
   const [syncRes, smsRes, emailRes] = await Promise.all([
     persistConfirmedOrderToFirestoreRest({
       orderId: storeOrderId,
@@ -1521,6 +1630,7 @@ async function finalizeServerConfirmedOrder(params: {
           orderNumber: storeOrderId,
           phone: customerPhoneE164,
           customerName: customer.fullName,
+          customerEmail: customer.email,
           orderAmount: String(Math.round(total)),
           itemName: itemSummary,
           paymentMode: order.paymentMode,
@@ -2001,7 +2111,6 @@ ${deliveryMetaHtml}
             orderNotes: notes,
             orderReceipt: lookup.orderReceipt || '',
             sourceNote: 'Razorpay Receipt Verification Lookup',
-            skipNotifications: true,
           });
           res.json({
             found: true,
@@ -2298,8 +2407,8 @@ ${deliveryMetaHtml}
     }
 
     // Server-side durability guarantee: persist verified order to Firestore + Executive RBAC snapshot
-    // even if customer closes mobile/desktop browser immediately after Razorpay succeeds.
-    // skipNotifications=true prevents duplicate Email/SMS while browser checkout schedules notifications.
+    // AND immediately dispatch Email (customer + admin) & SMS so notifications survive closed/backgrounded mobile tabs.
+    // Deduplication in dispatchServerOrderSms/dispatchServerOrderEmails prevents duplicates with webhooks or browser fallback.
     const finalizePromise = (async () => {
       const lookup = await fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId);
       return await finalizeServerConfirmedOrder({
@@ -2309,10 +2418,9 @@ ${deliveryMetaHtml}
         orderNotes: lookup.orderNotes || {},
         orderReceipt: lookup.orderReceipt || '',
         sourceNote: 'Razorpay Payment Verification API',
-        skipNotifications: true,
       });
     })().catch((err) => {
-      console.error('[VerifyPayment] Server-side order persistence warning:', err);
+      console.error('[VerifyPayment] Server-side order persistence/notification warning:', err);
       return null;
     });
 
@@ -2324,7 +2432,14 @@ ${deliveryMetaHtml}
     res.json({
       verified: true,
       ...(finalized
-        ? { orderId: finalized.order.id, firestoreSynced: finalized.firestoreSynced }
+        ? {
+            orderId: finalized.order.id,
+            firestoreSynced: finalized.firestoreSynced,
+            notifications: {
+              smsSent: finalized.smsSent,
+              emailSent: finalized.emailSent,
+            },
+          }
         : {}),
     });
   });
@@ -3819,12 +3934,7 @@ ${deliveryMetaHtml}
 
     const webhookUrl = getValidatedWebhookUrlGlobal();
     if (!webhookUrl) {
-      res.status(503).json({
-        ok: false,
-        configured: false,
-        error: 'MAKE_WEBHOOK_URL is not configured in server secrets.',
-      });
-      return;
+      console.error('[NotifyOrder] MAKE_WEBHOOK_URL/ORDER_WEBHOOK_URL missing or invalid; SMS skipped, will still attempt EmailJS.');
     }
 
     const phone = normalizeServerPhoneToE164Global(typeof req.body?.phone === 'string' ? req.body.phone : '');
@@ -3897,28 +4007,116 @@ ${deliveryMetaHtml}
         ? String(req.body.refundDueIfAny).trim().slice(0, 20)
         : undefined;
 
-    const result = await dispatchServerOrderSms({
-      webhookUrl,
-      orderNumber,
-      phone,
-      customerName,
-      orderAmount,
-      itemName,
-      gstBillingAddress,
-      pickupAddress,
-      rtoAddress,
-      paymentMode,
-      advancePaid,
-      codBalanceDue,
-      refundDueIfAny,
+    const customerEmail =
+      typeof req.body?.customerEmail === 'string' && req.body.customerEmail.includes('@')
+        ? req.body.customerEmail.trim().slice(0, 120)
+        : '';
+
+    const smsResult = webhookUrl
+      ? await dispatchServerOrderSms({
+          webhookUrl,
+          orderNumber,
+          phone,
+          customerName,
+          customerEmail,
+          orderAmount,
+          itemName,
+          gstBillingAddress,
+          pickupAddress,
+          rtoAddress,
+          paymentMode,
+          advancePaid,
+          codBalanceDue,
+          refundDueIfAny,
+        })
+      : { ok: false, duplicate: false, error: 'MAKE_WEBHOOK_URL is not configured or rejected in server secrets.' };
+
+    // Also trigger server-side confirmation Email (customer + admin) when not already sent
+    const numericTotal = Number(orderAmount) || 0;
+    const numericAdvance = Number(advancePaid) || 0;
+    const numericBalance = Number(codBalanceDue) || 0;
+    const numericRefund = Number(refundDueIfAny) || 0;
+    const emailOrderRecord: ServerOrderRecord = {
+      id: orderNumber,
+      invoiceNumber:
+        typeof req.body?.invoiceNumber === 'string' && req.body.invoiceNumber.trim()
+          ? req.body.invoiceNumber.trim().slice(0, 64)
+          : `INV-${orderNumber}`,
+      date: new Date().toISOString(),
+      customer: {
+        fullName: customerName,
+        phone,
+        email: customerEmail,
+        street: typeof req.body?.customerStreet === 'string' ? req.body.customerStreet.trim().slice(0, 300) : '',
+        city: typeof req.body?.customerCity === 'string' ? req.body.customerCity.trim().slice(0, 100) : '',
+        state: typeof req.body?.customerState === 'string' ? req.body.customerState.trim().slice(0, 100) : '',
+        pincode: typeof req.body?.customerPincode === 'string' ? req.body.customerPincode.trim().slice(0, 12) : '',
+      },
+      items: Array.isArray(req.body?.items) && req.body.items.length > 0
+        ? req.body.items.slice(0, 50).map((it: Record<string, unknown>) => ({
+            id: String(it?.id || 'item').slice(0, 80),
+            name: String(it?.name || 'Spare Part').slice(0, 180),
+            partNumber: String(it?.partNumber || '').slice(0, 80),
+            price: Number(it?.price) || 0,
+            quantity: Math.max(1, Number(it?.quantity) || 1),
+            imageUrl: '',
+          }))
+        : [
+            {
+              id: 'order-summary',
+              name: itemName,
+              partNumber: '',
+              price: numericTotal,
+              quantity: 1,
+              imageUrl: '',
+            },
+          ],
+      subtotal: Number(req.body?.subtotal) || numericTotal,
+      discount: Number(req.body?.discount) || 0,
+      shippingFee: Number(req.body?.shippingFee) || 0,
+      total: numericTotal,
+      gstMode: 'inclusive',
+      gstPercent: 18,
+      gstAmount: computeServerInclusiveGst(Number(req.body?.subtotal) || numericTotal, Number(req.body?.discount) || 0, 18).gstAmount,
+      paymentMethod: paymentMode === 'Partial COD' ? 'Partial COD' : paymentMode === 'COD' ? 'cod' : 'Online (Razorpay)',
+      paymentMode: paymentMode === 'Partial COD' ? 'Partial COD' : paymentMode === 'COD' ? 'COD' : 'Full Prepaid',
+      paymentStatus: paymentMode === 'Partial COD' ? 'Partial Paid' : paymentMode === 'COD' ? 'Pending' : 'Paid',
+      advancePaid: numericAdvance,
+      codBalanceDue: numericBalance,
+      refundDueIfAny: numericRefund,
+      orderStatus: 'confirmed',
+      status: 'Confirmed',
+      transactionRef: typeof req.body?.transactionRef === 'string' ? req.body.transactionRef.trim().slice(0, 80) : '',
+      razorpayPaymentId: typeof req.body?.razorpayPaymentId === 'string' ? req.body.razorpayPaymentId.trim().slice(0, 80) : '',
+      razorpay_payment_id: typeof req.body?.razorpayPaymentId === 'string' ? req.body.razorpayPaymentId.trim().slice(0, 80) : '',
+      paidAt: paymentMode === 'COD' ? '' : new Date().toISOString(),
+      gstBillingAddress: gstBillingAddress || DEFAULT_GST_BILLING_ADDRESS,
+      pickupAddress: pickupAddress || `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
+      rtoAddress: rtoAddress || `${DEFAULT_WAREHOUSE_ADDRESS}, Pincode: 201016`,
+      statusHistory: [],
+    };
+    const emailResult = await dispatchServerOrderEmails(emailOrderRecord).catch((err) => {
+      console.error(`[NotifyOrder] Email dispatch error order=${orderNumber}:`, err);
+      return { sent: false, customerSent: false, ownerSent: false };
     });
 
-    if (!result.ok) {
-      res.status(502).json({ ok: false, error: result.error || 'Unable to reach order notification webhook.' });
+    if (!smsResult.ok && !emailResult.sent) {
+      res.status(502).json({
+        ok: false,
+        smsSent: false,
+        emailSent: false,
+        error: smsResult.error || 'Unable to deliver order notifications.',
+      });
       return;
     }
 
-    res.json(result.duplicate ? { ok: true, duplicate: true } : { ok: true });
+    res.json({
+      ok: true,
+      smsSent: smsResult.ok,
+      emailSent: emailResult.sent,
+      ...(smsResult.duplicate ? { duplicate: true } : {}),
+      ...(smsResult.error ? { smsError: smsResult.error } : {}),
+    });
   };
 
   app.post('/api/notify-order', handleOrderNotifyWebhook);
@@ -4663,7 +4861,15 @@ ${deliveryMetaHtml}
   }
 
   app.listen(PORT, '0.0.0.0', () => {
+    const webhookConfigured = Boolean((process.env.MAKE_WEBHOOK_URL || process.env.ORDER_WEBHOOK_URL || '').trim());
+    const webhookValid = getValidatedWebhookUrlGlobal();
+    const webhookHost = webhookValid ? getWebhookHostForLog(webhookValid) : 'INVALID';
+    const emailPrivateKeySet = Boolean(cleanSecret(process.env.EMAILJS_PRIVATE_KEY));
+    const ownerEmail = (process.env.SHOP_OWNER_EMAIL || DEFAULT_SHOP_OWNER_EMAIL).trim();
     console.log(`Sahaj Capital Automobile server running on http://0.0.0.0:${PORT}`);
+    console.log(
+      `[NotifyConfig] webhook=${webhookConfigured ? 'ENV' : 'DEFAULT'} host=${webhookHost} | emailService=${(process.env.EMAILJS_SERVICE_ID || process.env.VITE_EMAILJS_SERVICE_ID) ? 'ENV' : 'DEFAULT'} emailTemplate=${(process.env.EMAILJS_TEMPLATE_ID || process.env.VITE_EMAILJS_TEMPLATE_ID) ? 'ENV' : 'DEFAULT'} emailPublicKey=${(process.env.EMAILJS_PUBLIC_KEY || process.env.VITE_EMAILJS_PUBLIC_KEY) ? 'ENV' : 'DEFAULT'} emailPrivateKey=${emailPrivateKeySet ? 'SET' : 'MISSING'} ownerEmail=${ownerEmail}`
+    );
   });
 }
 
