@@ -55,44 +55,49 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-      <div className="relative w-full max-w-3xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden my-6 flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5">
+      <div className="relative w-full max-w-3xl bg-white border border-slate-200 rounded-xl sm:rounded-2xl shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
         {/* Top Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="sm" />
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                <span>Customer Order Tracking Portal</span>
-                <span className="text-[10px] bg-red-100 text-red-700 font-bold px-2 py-0.5 rounded border border-red-200">
+        <div className="p-3.5 sm:p-5 border-b border-slate-200 bg-slate-50 flex items-start sm:items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="hidden sm:block shrink-0">
+              <BrandLogo size="sm" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 flex flex-wrap items-center gap-1.5 sm:gap-2 leading-tight">
+                <span className="truncate">My Account &amp; Tracking</span>
+                <span className="text-[9px] sm:text-[10px] bg-red-100 text-red-700 font-bold px-1.5 sm:px-2 py-0.5 rounded border border-red-200 shrink-0">
                   MY ACCOUNT
                 </span>
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 truncate">
                 Logged in as:{' '}
                 <strong className="text-slate-800 font-mono">
                   {currentUser.email || currentUser.phone || currentUser.name}
-                </strong>{' '}
-                {currentUser.name && currentUser.email ? `(${currentUser.name})` : ''}
+                </strong>
+                {currentUser.name && currentUser.email ? ` (${currentUser.name})` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => {
                 logoutCustomer();
                 onClose();
               }}
-              className="px-2.5 py-1 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg border border-rose-200 flex items-center gap-1 transition-colors font-semibold"
+              className="px-2 sm:px-2.5 py-1.5 sm:py-1 text-[11px] sm:text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg border border-rose-200 flex items-center gap-1 transition-colors font-semibold whitespace-nowrap shrink-0"
               title="Logout from this account"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>Logout</span>
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors"
+              aria-label="Close My Account"
+              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition-colors shrink-0 flex items-center justify-center"
             >
               <X className="w-5 h-5" />
             </button>
@@ -100,8 +105,8 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
         </div>
 
         {/* Customer Profile Quick Bar */}
-        <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600 shrink-0 font-medium">
-          <div className="flex items-center gap-2">
+        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-1.5 sm:gap-2 text-xs text-slate-600 shrink-0 font-medium">
+          <div className="flex items-center gap-2 min-w-0">
             <User className="w-4 h-4 text-red-600 shrink-0" />
             <span className="truncate">
               {currentUser.email ? (
@@ -111,24 +116,24 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
               )}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Phone className="w-4 h-4 text-red-600 shrink-0" />
-            <span>Mobile: <strong className="text-slate-900 font-mono">{currentUser.phone || 'Not added'}</strong></span>
+            <span className="truncate">Mobile: <strong className="text-slate-900 font-mono">{currentUser.phone || 'Not added'}</strong></span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Bike className="w-4 h-4 text-red-600 shrink-0" />
             <span className="truncate">Bike: <strong className="text-slate-900">{currentUser.bikeModel || 'Motorcycle'}</strong></span>
           </div>
         </div>
 
         {/* Orders & Status Tracking Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
-          <div className="flex items-center justify-between">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-4 sm:space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
-              <Package className="w-4 h-4 text-red-600" />
-              <span>Your Bookings & Shipment Status ({myOrders.length})</span>
+              <Package className="w-4 h-4 text-red-600 shrink-0" />
+              <span>Your Bookings &amp; Shipment Status ({myOrders.length})</span>
             </h3>
-            <span className="text-xs text-slate-500 font-medium">All milestones update in real-time</span>
+            <span className="text-[11px] sm:text-xs text-slate-500 font-medium">All milestones update in real-time</span>
           </div>
 
           {myOrders.length === 0 ? (
@@ -155,12 +160,12 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
               return (
                 <div
                   key={order.id}
-                  className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs space-y-4 p-5 hover:border-red-200 transition-colors"
+                  className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs space-y-3.5 sm:space-y-4 p-3.5 sm:p-5 hover:border-red-200 transition-colors"
                 >
                   {/* Order Top Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-200 pb-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="text-red-700 font-mono font-black text-sm">{order.id}</span>
                         <span className="text-xs text-slate-400">·</span>
                         <span className="text-xs text-slate-500">
@@ -173,12 +178,12 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
                           })}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-600 mt-0.5">
+                      <p className="text-xs text-slate-600 mt-0.5 break-words">
                         Delivering to: {order.customer.street}, {order.customer.city} ({order.customer.pincode})
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
                         order.paymentStatus?.toLowerCase() === 'paid'
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -199,7 +204,7 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
                   </div>
 
                   {/* Real-time Order Tracking Status Stepper */}
-                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                  <div className="bg-slate-50 p-3 sm:p-4 rounded-xl border border-slate-200 space-y-3">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
                       Live Delivery Milestone Progress:
                     </span>
@@ -259,17 +264,17 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
                     <div className="pt-2 text-xs divide-y divide-slate-200">
                       {order.statusHistory && order.statusHistory.length > 0 ? (
                         order.statusHistory.map((step, idx) => (
-                          <div key={idx} className="py-2 flex items-start justify-between gap-3">
-                            <div className="flex items-start gap-2">
+                          <div key={idx} className="py-2 flex items-start justify-between gap-2 sm:gap-3">
+                            <div className="flex items-start gap-2 min-w-0">
                               <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${step.done ? 'bg-emerald-600' : 'bg-slate-400'}`} />
-                              <div>
+                              <div className="min-w-0">
                                 <p className={`font-bold ${step.done ? 'text-slate-900' : 'text-slate-500'}`}>
                                   {step.title}
                                 </p>
-                                <p className="text-[11px] text-slate-600">{step.description}</p>
+                                <p className="text-[11px] text-slate-600 break-words">{step.description}</p>
                               </div>
                             </div>
-                            <span className="text-[11px] text-slate-500 whitespace-nowrap font-mono font-medium">
+                            <span className="text-[10px] sm:text-[11px] text-slate-500 whitespace-nowrap font-mono font-medium shrink-0">
                               {step.timestamp}
                             </span>
                           </div>
