@@ -28,6 +28,7 @@ interface NavbarProps {
   onOpenTrackOrder: () => void;
   onOpenCustomerPortal: () => void;
   onOpenCustomerAuth: () => void;
+  paused?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -37,6 +38,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenTrackOrder,
   onOpenCustomerPortal,
   onOpenCustomerAuth,
+  paused = false,
 }) => {
   const {
     cart,
@@ -115,11 +117,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-xs">
-      {/* Top running announcement marquee bar (single swipeable row on mobile) */}
+    <header className={`sticky top-0 z-40 border-b border-slate-200/90 shadow-xs ${paused ? 'bg-white' : 'bg-white/95 backdrop-blur-md'}`}>
+      {/* Top running announcement marquee bar (single swipeable row on mobile; stopped completely when paused) */}
       <div className="bg-gradient-to-r from-red-700 via-red-600 to-red-700 text-white py-1.5 text-xs font-semibold shadow-xs overflow-x-auto no-scrollbar md:overflow-hidden">
-        <div className="animate-announcement-marquee items-center px-3 md:px-0">
-          {[0, 1].map((halfIdx) => (
+        <div className={paused ? 'flex items-center px-3 md:px-0' : 'animate-announcement-marquee items-center px-3 md:px-0'}>
+          {(paused ? [0] : [0, 1]).map((halfIdx) => (
             <div
               key={halfIdx}
               className={`${halfIdx === 1 ? 'hidden md:flex' : 'flex'} items-center shrink-0`}

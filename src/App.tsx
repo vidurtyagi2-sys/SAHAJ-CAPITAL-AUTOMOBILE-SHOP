@@ -208,15 +208,22 @@ function StorefrontApp() {
   recoveredOrderRef.current = recoveredOrder;
 
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const isCheckoutMediaPaused = isCheckoutOpen || isRazorpayActive || Boolean(recoveredOrder);
-  // Completely unmount heavy catalog, hero, marquees, blog & footer whenever CheckoutModal,
-  // Razorpay popup, CheckoutSuccessView, or ?payment_success=1 is active so Chrome holds zero catalog DOM in RAM.
-  const isCheckoutIsolated =
+  const hasUrlPaymentSuccess = extractPaymentSuccessFromUrl().isSuccess;
+  // Strictly stop & unmount ALL sliding photos, running logos, marquees, Navbar, catalog & footer
+  // on BOTH mobile and laptop from Checkout open -> Pay Now -> Razorpay -> Order ID generation ->
+  // Confirmation Slip, until the user explicitly clicks Back to Home (or cancels checkout).
+  const isCheckoutMediaPaused =
     isCheckoutOpen ||
     isRazorpayActive ||
     Boolean(recoveredOrder) ||
-    extractPaymentSuccessFromUrl().isSuccess;
+    hasUrlPaymentSuccess;
+  const isCheckoutIsolated = isCheckoutMediaPaused;
   const isConfirmationScreenActive = Boolean(recoveredOrder);
+
+  const openCheckoutIsolated = () => {
+    setRazorpayCheckoutPaused(true);
+    setIsCheckoutOpen(true);
+  };
 
   useEffect(() => {
     const updateViewport = () => {
@@ -302,7 +309,6 @@ function StorefrontApp() {
     const checkReturnedPayment = async (isInitialLoad: boolean) => {
       if (isInitialLoad) {
         disableBeforeUnloadOnMobile();
-        setRazorpayCheckoutPaused(false);
       }
 
       // If ?orderSuccess=<orderId> (or legacy ?payment_success=1) or sahaj_last_paid_order is active,
@@ -578,7 +584,6 @@ function StorefrontApp() {
           setPaymentFailedNotice(null);
           setActiveRecoveryBannerOrder(null);
           setIsRazorpayActive(false);
-          setRazorpayCheckoutPaused(false);
           setRecoveredOrder(finalConfirmedOrder);
           setIsCheckoutOpen(false);
         }
@@ -593,7 +598,6 @@ function StorefrontApp() {
       if (urlPaymentFailed) {
         if (isMountedRef.current) {
           setIsRazorpayActive(false);
-          setRazorpayCheckoutPaused(false);
           setPaymentFailedNotice(
             urlPaymentFailed === 'verification_failed'
               ? 'Payment verification could not be completed. If money was deducted, contact WhatsApp support with your UPI reference.'
@@ -622,7 +626,6 @@ function StorefrontApp() {
           if (isMountedRef.current) {
             setActiveRecoveryBannerOrder(null);
             setIsRazorpayActive(false);
-            setRazorpayCheckoutPaused(false);
             setRecoveredOrder(alreadySaved);
             setIsCheckoutOpen(false);
           }
@@ -645,7 +648,6 @@ function StorefrontApp() {
             if (isMountedRef.current) {
               setActiveRecoveryBannerOrder(null);
               setIsRazorpayActive(false);
-              setRazorpayCheckoutPaused(false);
               setRecoveredOrder(savedOrder);
               setIsCheckoutOpen(false);
             }
@@ -717,7 +719,6 @@ function StorefrontApp() {
               if (isMountedRef.current) {
                 setActiveRecoveryBannerOrder(null);
                 setIsRazorpayActive(false);
-                setRazorpayCheckoutPaused(false);
                 setRecoveredOrder(savedOrder);
                 setIsCheckoutOpen(false);
               }
@@ -1040,9 +1041,11 @@ function StorefrontApp() {
     setRecoveredOrder(null);
     setResumedDraftOrder(null);
     setIsRazorpayActive(false);
+    setRazorpayCheckoutPaused(false);
     setInvoiceOrder(null);
     setActivePage('home');
     pushCleanPath('/');
+    window.scrollTo({ top: 0 });
   };
 
   return (
@@ -1106,22 +1109,25 @@ function StorefrontApp() {
       onDragStart={handleStorefrontDragStart}
       onCopy={handleStorefrontCopy}
     >
-      {/* Top Navbar (Clean top bar with 3-dot menu beside logo) */}
-      <Navbar
-        activePage={activePage}
-        onNavigatePage={handleNavigatePage}
-        onOpenCart={() => setIsCartOpen(true)}
-        onOpenTrackOrder={() => {
-          if (currentUser) {
-            setIsCustomerPortalOpen(true);
-          } else {
-            setIsTrackOrderOpen(true);
-            pushCleanPath('/track-order');
-          }
-        }}
-        onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
-        onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
-      />
+      {/* Top Navbar (Completely unmounted during Checkout / Pay Now / Razorpay / Confirmation Slip so zero announcement marquee or sticky blur stays in RAM) */}
+      {!isCheckoutIsolated && (
+        <Navbar
+          activePage={activePage}
+          onNavigatePage={handleNavigatePage}
+          onOpenCart={() => setIsCartOpen(true)}
+          onOpenTrackOrder={() => {
+            if (currentUser) {
+              setIsCustomerPortalOpen(true);
+            } else {
+              setIsTrackOrderOpen(true);
+              pushCleanPath('/track-order');
+            }
+          }}
+          onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
+          onOpenCustomerAuth={() => setIsCustomerAuthOpen(true)}
+          paused={isCheckoutMediaPaused}
+        />
+      )}
 
       {/* Mobile Redirect Payment Cancelled/Failed Notice */}
       {paymentFailedNotice && !isCheckoutOpen && (
@@ -1134,7 +1140,7 @@ function StorefrontApp() {
                   type="button"
                   onClick={() => {
                     setPaymentFailedNotice(null);
-                    setIsCheckoutOpen(true);
+                    openCheckoutIsolated();
                   }}
                   className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer"
                 >
@@ -1180,7 +1186,7 @@ function StorefrontApp() {
                   const draft = activeRecoveryBannerOrder;
                   setActiveRecoveryBannerOrder(null);
                   setResumedDraftOrder(draft);
-                  setIsCheckoutOpen(true);
+                  openCheckoutIsolated();
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors cursor-pointer"
               >
@@ -1374,7 +1380,7 @@ function StorefrontApp() {
         }}
         onOpenCheckoutWithItem={() => {
           setSelectedProduct(null);
-          setIsCheckoutOpen(true);
+          openCheckoutIsolated();
         }}
       />
 
@@ -1384,7 +1390,7 @@ function StorefrontApp() {
         onClose={() => setIsCartOpen(false)}
         onProceedToCheckout={() => {
           setIsCartOpen(false);
-          setIsCheckoutOpen(true);
+          openCheckoutIsolated();
         }}
       />
 
@@ -1469,7 +1475,7 @@ function StorefrontApp() {
             onClose={() => setIsCustomerAuthOpen(false)}
             onSuccess={() => {
               if (cart.length > 0) {
-                setIsCheckoutOpen(true);
+                openCheckoutIsolated();
               } else {
                 setIsCustomerPortalOpen(true);
               }

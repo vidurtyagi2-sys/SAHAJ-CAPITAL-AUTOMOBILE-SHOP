@@ -233,7 +233,7 @@
   }
 }
 
-/* Pause heavy CSS marquee, backdrop-blur, video & canvas GPU layers while Checkout / Razorpay / UPI app switch is active */
+/* Strictly stop ALL marquees, sliding layers, backdrop-blur, shadows, video & canvas on BOTH phone and laptop during Checkout / Pay Now / Razorpay / Order ID confirmation */
 body.rzp-checkout-active .animate-bike-brand-marquee,
 body.rzp-checkout-active .animate-oem-brand-marquee,
 body.rzp-checkout-active .animate-announcement-marquee,
@@ -242,13 +242,39 @@ body.rzp-checkout-active .animate-payment-badges-marquee,
 body.rzp-checkout-active .animate-pulse,
 body.rzp-checkout-active .animate-ping,
 body.rzp-checkout-active .animate-bounce {
-  animation-play-state: paused !important;
+  animation: none !important;
+  transform: none !important;
   will-change: auto !important;
 }
 
-body.rzp-checkout-active * {
+body.rzp-checkout-active .animate-bike-brand-marquee,
+body.rzp-checkout-active .animate-oem-brand-marquee,
+body.rzp-checkout-active .animate-announcement-marquee,
+body.rzp-checkout-active .animate-courier-partners-marquee,
+body.rzp-checkout-active .animate-payment-badges-marquee {
+  width: auto !important;
+}
+
+body.rzp-checkout-active *,
+body.rzp-checkout-active *::before,
+body.rzp-checkout-active *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+body.rzp-checkout-active .shadow-sm,
+body.rzp-checkout-active .shadow,
+body.rzp-checkout-active .shadow-md,
+body.rzp-checkout-active .shadow-lg,
+body.rzp-checkout-active .shadow-xl,
+body.rzp-checkout-active .shadow-2xl,
+body.rzp-checkout-active .drop-shadow,
+body.rzp-checkout-active .drop-shadow-md,
+body.rzp-checkout-active .drop-shadow-lg,
+body.rzp-checkout-active .drop-shadow-xl,
+body.rzp-checkout-active .drop-shadow-2xl {
+  box-shadow: none !important;
+  filter: none !important;
 }
 
 body.rzp-checkout-active canvas,
