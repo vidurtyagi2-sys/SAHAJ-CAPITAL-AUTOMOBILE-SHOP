@@ -55,7 +55,7 @@ import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { LiveVisitorsProvider } from './context/LiveVisitorsContext';
 import { SparePart, Order, BlogPost } from './types';
 import { ALL_POLICIES, PolicyTab } from './data/policiesData';
-import { ShoppingBag, ArrowUp, ArrowLeft, Clock, X as CloseIcon } from 'lucide-react';
+import { ShoppingBag, ArrowUp, ArrowLeft, Clock, Wrench, X as CloseIcon } from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
 import { calculateGstBreakdown } from './utils/gstCalculator';
 import {
@@ -1233,6 +1233,28 @@ function StorefrontApp() {
           <>
             <HomeBannerSlider paused={isCheckoutMediaPaused} />
             <BikeBrandMarquee paused={isCheckoutMediaPaused} />
+            <section
+              aria-label="Book Bike Service"
+              className="bg-slate-50 border-b border-slate-200/90"
+            >
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-start gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Wrench className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
+                  <p className="text-xs sm:text-sm font-extrabold text-slate-900 tracking-tight uppercase">
+                    Book Bike Service at Home @ <span className="text-red-600">₹299</span>{' '}
+                    <span className="text-slate-600 font-bold">Ghaziabad, Noida</span>
+                  </p>
+                </div>
+                <a
+                  href="https://service-booking.sahajcapitalautomobile.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-[11px] sm:text-xs font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0"
+                >
+                  Book Now
+                </a>
+              </div>
+            </section>
             <HeroSection paused={isCheckoutMediaPaused} />
             <CatalogSection
               onSelectProduct={(p) => {
