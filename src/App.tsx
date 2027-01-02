@@ -102,6 +102,9 @@ import { triggerOrderSmsWebhook } from './utils/orderWebhook';
 
 function getInitialPaymentSuccessOrder(): Order | null {
   if (typeof window === 'undefined') return null;
+  if (extractOrderConfirmedFromUrl()?.orderId || extractPaymentFailedFromUrl()) {
+    return null;
+  }
   const sessionSnap = loadLastPaidOrderFromSession();
   if (sessionSnap) {
     return buildOrderFromLastPaidSnapshot(sessionSnap);
@@ -311,12 +314,19 @@ function StorefrontApp() {
         disableBeforeUnloadOnMobile();
       }
 
-      // If ?orderSuccess=<orderId> (or legacy ?payment_success=1) or sahaj_last_paid_order is active,
+      const urlConfirmedOrder = extractOrderConfirmedFromUrl();
+      const urlPaymentFailed = extractPaymentFailedFromUrl();
+      const urlPaymentId = extractRazorpayPaymentIdFromUrl();
+      const pending = loadPendingRazorpayCheckout();
+      const activeOrderId = getActiveOrderId();
+
+      // If ?orderSuccess=<orderId> (or legacy ?payment_success=1) or sahaj_last_paid_order is active
+      // (and we are not arriving from a fresh ?order_confirmed= / ?payment_failed= redirect),
       // immediately mount standalone ultra-lightweight CheckoutSuccessView (never CheckoutModal)
       // and hydrate full order details only if we have a minimal placeholder.
       const urlPaymentSuccess = extractPaymentSuccessFromUrl();
       const sessionLastPaid = loadLastPaidOrderFromSession();
-      if (urlPaymentSuccess.isSuccess || sessionLastPaid) {
+      if (!urlConfirmedOrder?.orderId && !urlPaymentFailed && (urlPaymentSuccess.isSuccess || sessionLastPaid)) {
         const targetId = sessionLastPaid?.orderId || urlPaymentSuccess.orderId;
         if (!recoveredOrderRef.current) {
           const restored = sessionLastPaid
@@ -349,15 +359,9 @@ function StorefrontApp() {
       }
 
       // Never interfere with an already-open Payment Confirmation Slip
-      if (recoveredOrderRef.current) {
+      if (recoveredOrderRef.current && !urlConfirmedOrder?.orderId && !urlPaymentFailed) {
         return;
       }
-
-      const urlConfirmedOrder = extractOrderConfirmedFromUrl();
-      const urlPaymentFailed = extractPaymentFailedFromUrl();
-      const urlPaymentId = extractRazorpayPaymentIdFromUrl();
-      const pending = loadPendingRazorpayCheckout();
-      const activeOrderId = getActiveOrderId();
 
       // 0. Razorpay Mobile Hosted Redirect Callback Return (`?order_confirmed=<order_id>&payment_id=<razorpay_payment_id>`)
       if (urlConfirmedOrder?.orderId) {

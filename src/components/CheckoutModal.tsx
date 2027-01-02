@@ -1068,6 +1068,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     });
 
     try {
+      const isMobileDevice =
+        typeof navigator !== 'undefined' &&
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+      const callbackBase = (API_BASE || window.location.origin).replace(/\/+$/, '');
+      const mobileCallbackUrl = `${callbackBase}/api/razorpay/callback?return_origin=${encodeURIComponent(
+        window.location.origin
+      )}`;
+
       const baseRazorpayOptions: Record<string, unknown> = {
         key: razorpayKeyId,
         amount: amountInPaise,
@@ -1077,7 +1085,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         description: isPartialCod
           ? `Partial COD ₹150 Token Advance · ${pendingOrderId}`
           : `Genuine Spare Parts Order · ${pendingOrderId}`,
-        redirect: false,
+        ...(isMobileDevice
+          ? {
+              redirect: true,
+              callback_url: mobileCallbackUrl,
+            }
+          : {
+              redirect: false,
+            }),
         retry: {
           enabled: true,
           max_count: 4,
