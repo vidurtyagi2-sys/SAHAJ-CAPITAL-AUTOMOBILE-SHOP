@@ -1125,6 +1125,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       appendField('callback_url', callbackUrl);
       appendField('cancel_url', cancelUrl);
+      appendField('redirect', 'true');
+      appendField('webview_intent', 'true');
+      appendField('theme[color]', '#dc2626');
 
       clearBeforeUnloadHandlers();
       document.body.appendChild(form);
