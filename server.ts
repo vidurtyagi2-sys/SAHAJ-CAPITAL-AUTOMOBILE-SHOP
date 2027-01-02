@@ -599,6 +599,9 @@ async function fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId: string)
   ok: boolean;
   error?: string;
   capturedPayment?: RazorpayPaymentEntity;
+  hasPendingPayment?: boolean;
+  hasFailedPayment?: boolean;
+  paymentCount?: number;
   orderNotes?: Record<string, string>;
   orderReceipt?: string;
   orderAmountPaise?: number;
@@ -692,9 +695,21 @@ async function fetchRazorpayOrderPaymentsAndAutoCapture(razorpayOrderId: string)
     }
   }
 
+  const hasPendingPayment = !captured && items.some((p) => {
+    const st = typeof p?.status === 'string' ? p.status.toLowerCase() : '';
+    return st === 'authorized' || st === 'created' || st === 'pending' || st === 'processing';
+  });
+  const hasFailedPayment = items.some((p) => {
+    const st = typeof p?.status === 'string' ? p.status.toLowerCase() : '';
+    return st === 'failed';
+  });
+
   return {
     ok: true,
     capturedPayment: captured,
+    hasPendingPayment,
+    hasFailedPayment,
+    paymentCount: items.length,
     orderNotes,
     orderReceipt: orderRes.data?.receipt,
     orderAmountPaise: orderRes.data?.amount,
@@ -3235,8 +3250,13 @@ ${deliveryMetaHtml}
     const bucket = razorpayOrderRateLimit.get(`recover:${ip}`);
     if (!bucket || bucket.resetAt < now) {
       razorpayOrderRateLimit.set(`recover:${ip}`, { count: 1, resetAt: now + 5 * 60 * 1000 });
-    } else if (bucket.count >= 30) {
-      res.status(429).json({ recovered: false, error: 'Too many recovery requests.' });
+    } else if (bucket.count >= 60) {
+      res.status(429).json({
+        recovered: false,
+        captured: false,
+        status: 'unknown',
+        error: 'Too many recovery requests.',
+      });
       return;
     } else {
       bucket.count += 1;
@@ -3256,17 +3276,33 @@ ${deliveryMetaHtml}
     if (!lookup.ok) {
       res.status(502).json({
         recovered: false,
+        captured: false,
+        status: 'unknown',
         error: lookup.error || 'Could not query Razorpay order payment status.',
       });
       return;
     }
 
     if (!lookup.capturedPayment?.id) {
+      if (lookup.hasPendingPayment) {
+        res.json({
+          recovered: false,
+          captured: false,
+          pending: true,
+          razorpayOrderId,
+          status: 'pending',
+          paymentCount: lookup.paymentCount ?? 0,
+        });
+        return;
+      }
+
       res.json({
         recovered: false,
         captured: false,
+        pending: false,
         razorpayOrderId,
-        status: 'not_captured',
+        status: lookup.hasFailedPayment ? 'failed' : 'no_payment',
+        paymentCount: lookup.paymentCount ?? 0,
       });
       return;
     }

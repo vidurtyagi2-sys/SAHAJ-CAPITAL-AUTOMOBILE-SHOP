@@ -55,7 +55,17 @@ import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { LiveVisitorsProvider } from './context/LiveVisitorsContext';
 import { SparePart, Order, BlogPost } from './types';
 import { ALL_POLICIES, PolicyTab } from './data/policiesData';
-import { ShoppingBag, ArrowUp, ArrowLeft, Clock, Wrench, X as CloseIcon } from 'lucide-react';
+import {
+  ShoppingBag,
+  ArrowUp,
+  ArrowLeft,
+  Clock,
+  Wrench,
+  X as CloseIcon,
+  RefreshCw,
+  AlertCircle,
+  MessageCircle,
+} from 'lucide-react';
 import { resolvePublicAssetUrl } from './utils/imageUrl';
 import { calculateGstBreakdown } from './utils/gstCalculator';
 import {
@@ -137,6 +147,35 @@ function getInitialPaymentSuccessOrder(): Order | null {
   return null;
 }
 
+type PaymentConfirmStatus = 'idle' | 'confirming' | 'no_payment' | 'unknown';
+
+const PAYMENT_CONFIRM_POLL_INTERVAL_MS = 4000;
+const PAYMENT_CONFIRM_MAX_DURATION_MS = 120_000;
+const RZP_ORDER_ID_REGEX = /^order_[a-zA-Z0-9]{6,40}$/;
+
+function getInitialPendingConfirmState(): {
+  status: PaymentConfirmStatus;
+  rzpOrderId: string | null;
+  storeOrderId: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return { status: 'idle', rzpOrderId: null, storeOrderId: null };
+  }
+  if (getInitialPaymentSuccessOrder() || extractOrderConfirmedFromUrl()?.orderId) {
+    return { status: 'idle', rzpOrderId: null, storeOrderId: null };
+  }
+  const pending = loadPendingRazorpayCheckout();
+  const rzpOrderId = (pending?.razorpayOrderId || pending?.order_id || '').trim();
+  if (pending && RZP_ORDER_ID_REGEX.test(rzpOrderId)) {
+    return {
+      status: 'confirming',
+      rzpOrderId,
+      storeOrderId: (pending.pendingOrderId || pending.orderId || getActiveOrderId() || '').trim() || null,
+    };
+  }
+  return { status: 'idle', rzpOrderId: null, storeOrderId: null };
+}
+
 export type StorePageView = 'home' | 'about' | 'why-us' | 'team' | 'returns' | 'blog';
 
 const DEDICATED_PAGE_TABS: Array<{ id: Exclude<StorePageView, 'home'>; label: string }> = [
@@ -200,6 +239,21 @@ function StorefrontApp() {
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
   const [policiesModalTab, setPoliciesModalTab] = useState<PolicyTab | null>(null);
   const [paymentFailedNotice, setPaymentFailedNotice] = useState<string | null>(null);
+  const initialConfirmStateRef = useRef(getInitialPendingConfirmState());
+  const [paymentConfirmStatus, setPaymentConfirmStatus] = useState<PaymentConfirmStatus>(
+    () => initialConfirmStateRef.current.status
+  );
+  const [paymentConfirmRzpOrderId, setPaymentConfirmRzpOrderId] = useState<string | null>(
+    () => initialConfirmStateRef.current.rzpOrderId
+  );
+  const [paymentConfirmStoreOrderId, setPaymentConfirmStoreOrderId] = useState<string | null>(
+    () => initialConfirmStateRef.current.storeOrderId
+  );
+  const [paymentConfirmAttemptToken, setPaymentConfirmAttemptToken] = useState(0);
+  const paymentConfirmStatusRef = useRef<PaymentConfirmStatus>(paymentConfirmStatus);
+  paymentConfirmStatusRef.current = paymentConfirmStatus;
+  const pollTimerRef = useRef<number | null>(null);
+  const pollStartedAtRef = useRef<number | null>(null);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -219,7 +273,8 @@ function StorefrontApp() {
     isCheckoutOpen ||
     isRazorpayActive ||
     Boolean(recoveredOrder) ||
-    hasUrlPaymentSuccess;
+    hasUrlPaymentSuccess ||
+    paymentConfirmStatus !== 'idle';
   const isCheckoutIsolated = isCheckoutMediaPaused;
   const isConfirmationScreenActive = Boolean(recoveredOrder);
 
@@ -587,6 +642,9 @@ function StorefrontApp() {
         if (isMountedRef.current) {
           setPaymentFailedNotice(null);
           setActiveRecoveryBannerOrder(null);
+          setPaymentConfirmStatus('idle');
+          setPaymentConfirmRzpOrderId(null);
+          setPaymentConfirmStoreOrderId(null);
           setIsRazorpayActive(false);
           setRecoveredOrder(finalConfirmedOrder);
           setIsCheckoutOpen(false);
@@ -599,7 +657,12 @@ function StorefrontApp() {
         return;
       }
 
-      if (urlPaymentFailed) {
+      const pendingRzpOrderId = (pending?.razorpayOrderId || pending?.order_id || '').trim();
+      const hasValidPendingRzpOrderId = Boolean(
+        pending && RZP_ORDER_ID_REGEX.test(pendingRzpOrderId)
+      );
+
+      if (urlPaymentFailed && !hasValidPendingRzpOrderId) {
         if (isMountedRef.current) {
           setIsRazorpayActive(false);
           setPaymentFailedNotice(
@@ -627,8 +690,14 @@ function StorefrontApp() {
         if (alreadySaved) {
           clearActiveOrderId();
           clearPendingRazorpayCheckout();
+          clearCartRef.current();
+          saveLastPaidOrderToSession(snapshotFromConfirmedOrder(alreadySaved));
+          setPaymentSuccessUrlParams(alreadySaved.id);
           if (isMountedRef.current) {
             setActiveRecoveryBannerOrder(null);
+            setPaymentConfirmStatus('idle');
+            setPaymentConfirmRzpOrderId(null);
+            setPaymentConfirmStoreOrderId(null);
             setIsRazorpayActive(false);
             setRecoveredOrder(alreadySaved);
             setIsCheckoutOpen(false);
@@ -649,8 +718,16 @@ function StorefrontApp() {
               cartOverride: pending.cart,
               transactionRef: isPartial ? `RZP-ADV: ${capturedPaymentId}` : `RZP: ${capturedPaymentId}`,
             });
+            clearActiveOrderId();
+            clearPendingRazorpayCheckout();
+            clearCartRef.current();
+            saveLastPaidOrderToSession(snapshotFromConfirmedOrder(savedOrder));
+            setPaymentSuccessUrlParams(savedOrder.id);
             if (isMountedRef.current) {
               setActiveRecoveryBannerOrder(null);
+              setPaymentConfirmStatus('idle');
+              setPaymentConfirmRzpOrderId(null);
+              setPaymentConfirmStoreOrderId(null);
               setIsRazorpayActive(false);
               setRecoveredOrder(savedOrder);
               setIsCheckoutOpen(false);
@@ -662,75 +739,176 @@ function StorefrontApp() {
         }
       }
 
-      // 1.5. Automatic Mobile Recovery via Backend Razorpay Orders API:
-      // If `pending_razorpay_order` has a Razorpay `order_id` (e.g., Android Chrome reloaded or crashed during UPI app switch),
-      // query `POST /api/razorpay/recover-order` to check if any payment is captured, finalize immediately, and show receipt.
-      const pendingRzpOrderId = (pending?.razorpayOrderId || pending?.order_id || '').trim();
+      // 1.5. Automatic Mobile Recovery & Polling via Backend Razorpay Orders API:
+      // Whenever `pending_razorpay_order` has a Razorpay `order_id`, NEVER show the home page or
+      // premature retry banner. Show "Confirming your payment, please do not pay again" and poll
+      // `POST /api/razorpay/recover-order` every 4 seconds (up to 2 minutes) and on tab visibility.
       if (
         pending &&
-        pendingRzpOrderId &&
-        /^order_[a-zA-Z0-9]{6,40}$/.test(pendingRzpOrderId) &&
+        hasValidPendingRzpOrderId &&
         !isRazorpayActiveRef.current &&
-        !isCheckoutOpenRef.current &&
-        inFlightRecoveryOrderIdRef.current !== pendingRzpOrderId
+        !isCheckoutOpenRef.current
       ) {
+        const displayStoreOrderId =
+          (activeOrderId || pending.pendingOrderId || pending.orderId || '').trim() || null;
+
+        if (isMountedRef.current) {
+          setActiveRecoveryBannerOrder(null);
+          setPaymentFailedNotice(null);
+          setPaymentConfirmRzpOrderId(pendingRzpOrderId);
+          setPaymentConfirmStoreOrderId(displayStoreOrderId);
+          if (paymentConfirmStatusRef.current === 'idle') {
+            setPaymentConfirmStatus('confirming');
+          }
+        }
+
+        if (urlPaymentFailed && isMountedRef.current) {
+          stripRazorpayParamsFromUrl();
+        }
+
+        if (pollStartedAtRef.current === null) {
+          pollStartedAtRef.current = Date.now();
+        }
+
+        const scheduleNextPoll = () => {
+          if (cancelled || !isMountedRef.current) return;
+          if (pollTimerRef.current !== null) {
+            window.clearTimeout(pollTimerRef.current);
+            pollTimerRef.current = null;
+          }
+          const startedAt = pollStartedAtRef.current ?? Date.now();
+          const elapsed = Date.now() - startedAt;
+          if (elapsed >= PAYMENT_CONFIRM_MAX_DURATION_MS) {
+            setPaymentConfirmStatus('unknown');
+            return;
+          }
+          setPaymentConfirmStatus('confirming');
+          pollTimerRef.current = window.setTimeout(() => {
+            pollTimerRef.current = null;
+            void checkReturnedPayment(false);
+          }, PAYMENT_CONFIRM_POLL_INTERVAL_MS);
+        };
+
+        if (inFlightRecoveryOrderIdRef.current === pendingRzpOrderId) {
+          return;
+        }
         inFlightRecoveryOrderIdRef.current = pendingRzpOrderId;
+
         try {
-          const recoverRes = await fetch(`${API_BASE}/api/razorpay/recover-order`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
-            body: JSON.stringify({
-              order_id: pendingRzpOrderId,
-              pendingOrder: pending,
-            }),
-          });
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const reqTimer = controller ? window.setTimeout(() => controller.abort(), 12_000) : null;
+          let recoverRes: Response;
+          try {
+            recoverRes = await fetch(`${API_BASE}/api/razorpay/recover-order`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: JSON.stringify({
+                order_id: pendingRzpOrderId,
+                pendingOrder: pending,
+              }),
+              ...(controller ? { signal: controller.signal } : {}),
+            });
+          } finally {
+            if (reqTimer !== null) window.clearTimeout(reqTimer);
+          }
 
           if (recoverRes.ok) {
             const recoverData = (await recoverRes.json().catch(() => ({}))) as {
               recovered?: boolean;
+              captured?: boolean;
+              pending?: boolean;
+              status?: string;
               paymentId?: string;
               orderId?: string;
+              order?: Order;
             };
 
             if (recoverData?.recovered && recoverData.paymentId) {
+              if (pollTimerRef.current !== null) {
+                window.clearTimeout(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+              pollStartedAtRef.current = null;
+
               const recoveredPaymentId = recoverData.paymentId.trim();
-              const resolvedOrderId =
-                (recoverData.orderId || activeOrderId || pending.pendingOrderId || pending.orderId || '').trim();
+              const resolvedOrderId = (
+                recoverData.orderId ||
+                activeOrderId ||
+                pending.pendingOrderId ||
+                pending.orderId ||
+                ''
+              ).trim();
               const isPartial = pending.paymentMethod === 'Partial COD';
 
-              const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
-                orderId: resolvedOrderId,
-                razorpayPaymentId: recoveredPaymentId,
-                customer: pending.customer,
-                paymentMethod: pending.paymentMethod,
-                shippingFeeOverride: pending.shippingFee,
-                discountOverride: pending.discount,
-                cartOverride: pending.cart,
-                transactionRef: isPartial
-                  ? `RZP-ADV: ${recoveredPaymentId}`
-                  : `RZP: ${recoveredPaymentId}`,
-              });
+              let finalSavedOrder: Order | null = recoverData.order || null;
+              if (pending.cart.length > 0) {
+                try {
+                  const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
+                    orderId: resolvedOrderId,
+                    razorpayPaymentId: recoveredPaymentId,
+                    customer: pending.customer,
+                    paymentMethod: pending.paymentMethod,
+                    shippingFeeOverride: pending.shippingFee,
+                    discountOverride: pending.discount,
+                    cartOverride: pending.cart,
+                    transactionRef: isPartial
+                      ? `RZP-ADV: ${recoveredPaymentId}`
+                      : `RZP: ${recoveredPaymentId}`,
+                  });
+                  finalSavedOrder = savedOrder;
+                } catch (confirmErr) {
+                  console.warn('[CheckoutRecovery] Local/Firestore confirmation fallback to server order:', confirmErr);
+                }
+              }
 
-              clearActiveOrderId();
-              clearPendingRazorpayCheckout();
-              clearCartRef.current();
-              saveLastPaidOrderToSession(snapshotFromConfirmedOrder(savedOrder));
-              setPaymentSuccessUrlParams(savedOrder.id);
+              if (finalSavedOrder) {
+                clearActiveOrderId();
+                clearPendingRazorpayCheckout();
+                clearCartRef.current();
+                saveLastPaidOrderToSession(snapshotFromConfirmedOrder(finalSavedOrder));
+                setPaymentSuccessUrlParams(finalSavedOrder.id);
 
+                if (isMountedRef.current) {
+                  setActiveRecoveryBannerOrder(null);
+                  setPaymentConfirmStatus('idle');
+                  setPaymentConfirmRzpOrderId(null);
+                  setPaymentConfirmStoreOrderId(null);
+                  setIsRazorpayActive(false);
+                  setRecoveredOrder(finalSavedOrder);
+                  setIsCheckoutOpen(false);
+                }
+                return;
+              }
+            }
+
+            // ONLY show Retry when Razorpay explicitly confirms NO successful AND NO pending payment
+            if (
+              recoverData?.captured === false &&
+              recoverData?.pending === false &&
+              (recoverData?.status === 'failed' || recoverData?.status === 'no_payment')
+            ) {
+              if (pollTimerRef.current !== null) {
+                window.clearTimeout(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+              pollStartedAtRef.current = null;
               if (isMountedRef.current) {
-                setActiveRecoveryBannerOrder(null);
-                setIsRazorpayActive(false);
-                setRecoveredOrder(savedOrder);
-                setIsCheckoutOpen(false);
+                setPaymentConfirmStatus('no_payment');
               }
               return;
             }
           }
+
+          // Status is still pending, unknown, or temporary server/network error -> keep polling up to 2 min
+          scheduleNextPoll();
+          return;
         } catch (recoverErr) {
           console.warn('[CheckoutRecovery] Could not reach /api/razorpay/recover-order:', recoverErr);
+          scheduleNextPoll();
+          return;
         } finally {
           if (inFlightRecoveryOrderIdRef.current === pendingRzpOrderId) {
             inFlightRecoveryOrderIdRef.current = null;
@@ -738,8 +916,8 @@ function StorefrontApp() {
         }
       }
 
-      // 2. Step C: On mobile tab reload, if `sca_active_order_id` is still stored and checkout is not open,
-      // fetch that order from Firestore (with graceful fallback to local snapshot) so customer can resume or view status smoothly.
+      // 2. Step C: On mobile tab reload, if `sca_active_order_id` is still stored (without a Razorpay order ID)
+      // and checkout is not open, fetch that order from Firestore so customer can resume or view status smoothly.
       if (activeOrderId && !isRazorpayActiveRef.current && !isCheckoutOpenRef.current) {
         const fetched = (await fetchOrderByIdRef.current(activeOrderId)) || getActiveOrderSnapshot();
         if (!isMountedRef.current) return;
@@ -759,31 +937,37 @@ function StorefrontApp() {
             saveLastPaidOrderToSession(snapshotFromConfirmedOrder(fetched));
             setPaymentSuccessUrlParams(fetched.id);
             setActiveRecoveryBannerOrder(null);
+            setPaymentConfirmStatus('idle');
             setRecoveredOrder(fetched);
             setIsCheckoutOpen(false);
             return;
           }
 
-          // Still Pending Payment -> show clean, dismissible recovery banner (no UTR popup)
+          // Still Pending Payment (no Razorpay order created yet) -> show clean recovery banner
           setActiveRecoveryBannerOrder(fetched);
           return;
         }
 
-        // If no matching order exists anywhere, clean up stale key
-        if (isInitialLoad) {
+        // Only clean up stale key when there is NO pending Razorpay order waiting for verification
+        if (isInitialLoad && !hasValidPendingRzpOrderId) {
           clearActiveOrderId();
           clearPendingRazorpayCheckout();
         }
       }
     };
 
+    if (paymentConfirmAttemptToken > 0) {
+      pollStartedAtRef.current = Date.now();
+    }
     void checkReturnedPayment(true);
 
     const handleReturnCheck = () => {
+      if (paymentConfirmStatusRef.current === 'no_payment') return;
       void checkReturnedPayment(false);
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
+        if (paymentConfirmStatusRef.current === 'no_payment') return;
         void checkReturnedPayment(false);
       }
     };
@@ -795,12 +979,16 @@ function StorefrontApp() {
 
     return () => {
       cancelled = true;
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
       window.removeEventListener('focus', handleReturnCheck);
       window.removeEventListener('pageshow', handleReturnCheck);
       window.removeEventListener('hashchange', handleReturnCheck);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [firebaseState.authReady]);
+  }, [firebaseState.authReady, paymentConfirmAttemptToken]);
 
   // Sync initial URL pathname & browser Back/Forward (popstate) with storefront views
   useEffect(() => {
@@ -1134,7 +1322,7 @@ function StorefrontApp() {
       )}
 
       {/* Mobile Redirect Payment Cancelled/Failed Notice */}
-      {paymentFailedNotice && !isCheckoutOpen && (
+      {paymentFailedNotice && !isCheckoutOpen && paymentConfirmStatus === 'idle' && (
         <div className="bg-red-50 border-b border-red-200 px-4 py-3">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs sm:text-sm font-semibold text-red-900">{paymentFailedNotice}</p>
@@ -1165,7 +1353,7 @@ function StorefrontApp() {
       )}
 
       {/* Step C: Mobile Tab Reload Recovery Banner for Pending Payment Draft Orders */}
-      {activeRecoveryBannerOrder && !isCheckoutOpen && (
+      {activeRecoveryBannerOrder && !isCheckoutOpen && paymentConfirmStatus === 'idle' && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-3">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1235,6 +1423,162 @@ function StorefrontApp() {
               <p className="mt-1.5 text-xs text-slate-600 max-w-xs leading-relaxed">
                 Please complete your payment in Razorpay or your UPI app. Your payment confirmation slip and Order ID will appear immediately once complete.
               </p>
+            </div>
+          ) : paymentConfirmStatus === 'confirming' ? (
+            <div className="min-h-[75vh] flex flex-col items-center justify-center px-6 py-16 text-center bg-white">
+              <div className="w-14 h-14 rounded-full border-4 border-amber-200 border-t-red-600 animate-spin mb-5" />
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 max-w-md">
+                Confirming your payment, please do not pay again
+              </h2>
+              <p className="mt-2.5 text-sm text-slate-600 max-w-md leading-relaxed">
+                We are checking your real payment status with Razorpay automatically. Please keep this page open — your Order ID and receipt will appear as soon as it confirms.
+              </p>
+              {(paymentConfirmStoreOrderId || paymentConfirmRzpOrderId) && (
+                <div className="mt-5 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+                  {paymentConfirmStoreOrderId && (
+                    <p>
+                      Order Ref:{' '}
+                      <span className="font-mono font-bold text-slate-900">
+                        {paymentConfirmStoreOrderId}
+                      </span>
+                    </p>
+                  )}
+                  {paymentConfirmRzpOrderId && (
+                    <p>
+                      Razorpay Order:{' '}
+                      <span className="font-mono font-semibold text-slate-800">
+                        {paymentConfirmRzpOrderId}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : paymentConfirmStatus === 'unknown' ? (
+            <div className="min-h-[75vh] flex flex-col items-center justify-center px-6 py-16 text-center bg-white">
+              <div className="w-14 h-14 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mb-5">
+                <Clock className="w-7 h-7" />
+              </div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 max-w-md">
+                We could not confirm your payment yet — please do not pay again
+              </h2>
+              <p className="mt-2.5 text-sm text-slate-600 max-w-md leading-relaxed">
+                Your bank or UPI app may still be processing the payment. Please tap Check again or contact support with your reference below before making another payment.
+              </p>
+              {(paymentConfirmStoreOrderId || paymentConfirmRzpOrderId) && (
+                <div className="mt-5 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+                  {paymentConfirmStoreOrderId && (
+                    <p>
+                      Order Ref:{' '}
+                      <span className="font-mono font-bold text-slate-900">
+                        {paymentConfirmStoreOrderId}
+                      </span>
+                    </p>
+                  )}
+                  {paymentConfirmRzpOrderId && (
+                    <p>
+                      Razorpay Order:{' '}
+                      <span className="font-mono font-semibold text-slate-800">
+                        {paymentConfirmRzpOrderId}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    pollStartedAtRef.current = Date.now();
+                    setPaymentConfirmStatus('confirming');
+                    setPaymentConfirmAttemptToken((t) => t + 1);
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Check again</span>
+                </button>
+                <a
+                  href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
+                    `Namaste Sahaj Capital Automobile, please check my payment status.\nOrder Ref: ${paymentConfirmStoreOrderId || 'N/A'}\nRazorpay Order: ${paymentConfirmRzpOrderId || 'N/A'}`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-white text-sm font-bold transition-colors"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>WhatsApp Support</span>
+                </a>
+              </div>
+              <p className="mt-4 text-xs text-slate-500">
+                Support phone:{' '}
+                <a href={`tel:${settings.phone}`} className="font-semibold text-slate-700 underline">
+                  {settings.phone}
+                </a>
+              </p>
+            </div>
+          ) : paymentConfirmStatus === 'no_payment' ? (
+            <div className="min-h-[75vh] flex flex-col items-center justify-center px-6 py-16 text-center bg-white">
+              <div className="w-14 h-14 rounded-full bg-red-100 text-red-600 flex items-center justify-center mb-5">
+                <AlertCircle className="w-7 h-7" />
+              </div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 max-w-md">
+                Payment was not completed
+              </h2>
+              <p className="mt-2.5 text-sm text-slate-600 max-w-md leading-relaxed">
+                Razorpay confirmed there is no successful or pending payment for this attempt. Your cart items are still saved.
+              </p>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearPendingRazorpayCheckout();
+                    clearActiveOrderId();
+                    setPaymentConfirmStatus('idle');
+                    setPaymentConfirmRzpOrderId(null);
+                    setPaymentConfirmStoreOrderId(null);
+                    openCheckoutIsolated();
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors cursor-pointer"
+                >
+                  Retry Payment
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    pollStartedAtRef.current = Date.now();
+                    setPaymentConfirmStatus('confirming');
+                    setPaymentConfirmAttemptToken((t) => t + 1);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-bold transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Check again</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearPendingRazorpayCheckout();
+                    clearActiveOrderId();
+                    setPaymentConfirmStatus('idle');
+                    setPaymentConfirmRzpOrderId(null);
+                    setPaymentConfirmStoreOrderId(null);
+                  }}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-bold transition-colors cursor-pointer"
+                >
+                  Back to Home
+                </button>
+              </div>
+              <a
+                href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
+                  `Namaste Sahaj Capital Automobile, I need help with my payment.\nOrder Ref: ${paymentConfirmStoreOrderId || 'N/A'}\nRazorpay Order: ${paymentConfirmRzpOrderId || 'N/A'}`
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-4 text-xs font-semibold text-slate-600 underline hover:text-slate-900"
+              >
+                Money deducted? Contact WhatsApp Support
+              </a>
             </div>
           ) : (
             <div className="min-h-[60vh] bg-slate-50" aria-hidden="true" />
