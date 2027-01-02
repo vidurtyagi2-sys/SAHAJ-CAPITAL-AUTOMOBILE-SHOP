@@ -35,7 +35,15 @@ import {
 } from '../utils/pendingRazorpayOrder';
 
 const RAZORPAY_CHECKOUT_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
+const RAZORPAY_HOSTED_CHECKOUT_URL = 'https://api.razorpay.com/v1/checkout/embedded';
 export const PARTIAL_COD_ADVANCE_AMOUNT = 150;
+
+function isMobileBrowser(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+  );
+}
 
 interface RazorpayPaymentSuccessResponse {
   razorpay_payment_id?: string;
@@ -242,10 +250,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Preload Razorpay checkout.js and warm up Render backend as soon as the modal opens
+  // Preload Razorpay checkout.js on desktop only (mobile uses Hosted Checkout form POST) and warm up Render backend
   useEffect(() => {
     if (!isOpen) return;
-    if (!(window as unknown as RazorpayWindow).Razorpay) {
+    if (!isMobileBrowser() && !(window as unknown as RazorpayWindow).Razorpay) {
       void loadRazorpayCheckoutScript();
     }
     void fetch(`${API_BASE}/api/health`, { method: 'GET' }).catch(() => {
@@ -1012,6 +1020,123 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     }
   };
 
+  /**
+   * Mobile Hosted Checkout: submits a standard top-level HTML POST form (same tab)
+   * directly to https://api.razorpay.com/v1/checkout/embedded without loading checkout.js
+   * or opening any Razorpay iframe.
+   */
+  const submitMobileHostedRazorpayForm = (params: {
+    isPartialCod: boolean;
+    amountInPaise: number;
+    payableNowInRupees: number;
+    contactNumber: string;
+    pendingOrderId: string;
+    razorpayOrderId: string;
+    razorpayOrderCurrency: string;
+    orderNotes: Record<string, string>;
+    normalizedCustomerSnapshot: ShippingAddress;
+    cartSnapshot: typeof cart;
+    appliedDiscountSnapshot: number;
+    shippingFeeSnapshot: number;
+    resolvedMethod: 'Online (Razorpay)' | 'Partial COD';
+  }) => {
+    const {
+      isPartialCod,
+      amountInPaise,
+      payableNowInRupees,
+      contactNumber,
+      pendingOrderId,
+      razorpayOrderId,
+      razorpayOrderCurrency,
+      orderNotes,
+      normalizedCustomerSnapshot,
+      cartSnapshot,
+      appliedDiscountSnapshot,
+      shippingFeeSnapshot,
+      resolvedMethod,
+    } = params;
+
+    activeCheckoutSnapshotRef.current = {
+      orderId: pendingOrderId,
+      method: resolvedMethod,
+      isPartialCod,
+      customer: normalizedCustomerSnapshot,
+      cart: cartSnapshot,
+      shippingFee: shippingFeeSnapshot,
+      discount: appliedDiscountSnapshot,
+    };
+
+    savePendingRazorpayCheckout({
+      pendingOrderId,
+      orderId: pendingOrderId,
+      razorpayOrderId,
+      order_id: razorpayOrderId,
+      customer: normalizedCustomerSnapshot,
+      cart: cartSnapshot,
+      paymentMethod: resolvedMethod,
+      shippingFee: shippingFeeSnapshot,
+      discount: appliedDiscountSnapshot,
+      subtotal,
+      grandTotal,
+      payableNow: payableNowInRupees,
+    });
+
+    try {
+      const callbackBase = (API_BASE || window.location.origin).replace(/\/+$/, '');
+      const callbackUrl = `${callbackBase}/api/razorpay/callback?return_origin=${encodeURIComponent(
+        window.location.origin
+      )}`;
+      const cancelUrl = `${window.location.origin}/?payment_failed=cancelled`;
+      const description = isPartialCod
+        ? `Partial COD ₹150 Token Advance · ${pendingOrderId}`
+        : `Genuine Spare Parts Order · ${pendingOrderId}`;
+
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = RAZORPAY_HOSTED_CHECKOUT_URL;
+      form.target = '_self';
+      form.style.display = 'none';
+
+      const appendField = (name: string, value: string) => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+      };
+
+      // Never include the key secret — only the public key_id and server-created order_id.
+      appendField('key_id', razorpayKeyId);
+      appendField('order_id', razorpayOrderId);
+      appendField('amount', String(amountInPaise));
+      appendField('currency', razorpayOrderCurrency || 'INR');
+      appendField('name', 'SAHAJ CAPITAL AUTOMOBILE');
+      appendField('description', description);
+      appendField('prefill[name]', normalizedCustomerSnapshot.fullName.trim());
+      appendField('prefill[email]', normalizedCustomerSnapshot.email.trim());
+      appendField('prefill[contact]', contactNumber);
+
+      Object.entries(orderNotes).slice(0, 15).forEach(([k, v]) => {
+        const trimmedVal = String(v ?? '').trim().slice(0, 256);
+        if (trimmedVal) {
+          appendField(`notes[${k}]`, trimmedVal);
+        }
+      });
+
+      appendField('callback_url', callbackUrl);
+      appendField('cancel_url', cancelUrl);
+
+      clearBeforeUnloadHandlers();
+      document.body.appendChild(form);
+      form.submit();
+    } catch {
+      setPaymentBusy(false);
+      setPaymentError(
+        'Unable to redirect to Razorpay Hosted Checkout. Please retry or contact us on WhatsApp at 95489 84717.'
+      );
+    }
+  };
+
   const launchRazorpayCheckout = (
     RazorpayCtor: NonNullable<RazorpayWindow['Razorpay']>,
     params: {
@@ -1073,14 +1198,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     });
 
     try {
-      const isMobileDevice =
-        typeof navigator !== 'undefined' &&
-        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-      const callbackBase = (API_BASE || window.location.origin).replace(/\/+$/, '');
-      const mobileCallbackUrl = `${callbackBase}/api/razorpay/callback?return_origin=${encodeURIComponent(
-        window.location.origin
-      )}`;
-
       const baseRazorpayOptions: Record<string, unknown> = {
         key: razorpayKeyId,
         amount: amountInPaise,
@@ -1090,14 +1207,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         description: isPartialCod
           ? `Partial COD ₹150 Token Advance · ${pendingOrderId}`
           : `Genuine Spare Parts Order · ${pendingOrderId}`,
-        ...(isMobileDevice
-          ? {
-              redirect: true,
-              callback_url: mobileCallbackUrl,
-            }
-          : {
-              redirect: false,
-            }),
+        redirect: false,
         retry: {
           enabled: true,
           max_count: 4,
@@ -1478,13 +1588,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       resolvedMethod,
     };
 
+    // Mobile: bypass checkout.js / Razorpay iframe completely and submit a top-level POST form
+    if (isMobileBrowser()) {
+      submitMobileHostedRazorpayForm(launchParams);
+      return;
+    }
+
     const existingRazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
     if (existingRazorpayCtor) {
       launchRazorpayCheckout(existingRazorpayCtor, launchParams);
       return;
     }
 
-    // Fallback: load checkout.js on demand if preload has not finished yet
+    // Fallback: load checkout.js on demand on desktop if preload has not finished yet
     const loaded = await loadRazorpayCheckoutScript();
     const RazorpayCtor = (window as unknown as RazorpayWindow).Razorpay;
     if (!loaded || !RazorpayCtor) {

@@ -522,7 +522,18 @@ function StorefrontApp() {
               existingLocal.items[0]?.id !== 'rzp-webhook-item'
           );
 
-          if (!alreadyConfirmedLocally) {
+          const hasAuthoritativeServerOrder = Boolean(
+            serverOrder &&
+              (serverOrder.status === 'Confirmed' ||
+                serverOrder.paymentStatus === 'paid' ||
+                serverOrder.paymentStatus === 'Paid' ||
+                serverOrder.paymentStatus === 'Partial Paid') &&
+              serverOrder.items.length > 0 &&
+              serverOrder.items[0]?.id !== 'rzp-callback-item' &&
+              serverOrder.items[0]?.id !== 'rzp-webhook-item'
+          );
+
+          if (!alreadyConfirmedLocally && !hasAuthoritativeServerOrder) {
             const resolvedPid =
               returnedPaymentId ||
               finalConfirmedOrder?.razorpayPaymentId ||
