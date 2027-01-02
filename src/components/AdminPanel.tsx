@@ -1,41 +1,98 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useStore } from '../context/StoreContext';
 import { SparePart, Order, WalkInSale } from '../types';
-import { ShippingLabelModal } from './ShippingLabelModal';
-import { AdminCodReport } from './AdminCodReport';
-import { AdminTrackOrderModal } from './AdminTrackOrderModal';
 import { AdminFirebaseBar } from './AdminFirebaseBar';
-import { AdminProductsTab } from './admin/AdminProductsTab';
-import { AdminOrdersTab } from './admin/AdminOrdersTab';
-import { AdminWalkInSalesTab } from './admin/AdminWalkInSalesTab';
-import {
-  AdminCustomersTab,
-  buildActiveCustomerDirectory,
-} from './admin/AdminCustomersTab';
-import { AdminDashboardTab } from './admin/AdminDashboardTab';
-import { AdminSettingsTab } from './admin/AdminSettingsTab';
-import { AdminTeamTab } from './admin/AdminTeamTab';
-import { AdminBlogTab } from './admin/AdminBlogTab';
-import { AdminReturnsTab } from './admin/AdminReturnsTab';
-import { AdminPartFormModal, PartFormPayload } from './admin/AdminPartFormModal';
-import { AdminDispatchModal } from './admin/AdminDispatchModal';
-import { AdminCategoryManagerModal } from './admin/AdminCategoryManagerModal';
-import { AdminStorageInfoModal } from './admin/AdminStorageInfoModal';
-import { AdminEditOrderModal } from './admin/AdminEditOrderModal';
-import { AdminConfirmDeleteModals } from './admin/AdminConfirmDeleteModals';
-import { AdminQuickPhotoModal } from './admin/AdminQuickPhotoModal';
+import { buildActiveCustomerDirectory } from '../utils/customerDirectory';
+import type { PartFormPayload } from './admin/AdminPartFormModal';
 import { AdminTopBar, AdminTabBar, AdminTabKey } from './admin/AdminHeaderNav';
-import { AdminStaffTab } from './admin/AdminStaffTab';
-import { AdminApprovalsTab } from './admin/AdminApprovalsTab';
-import { AdminRecycleBinTab } from './admin/AdminRecycleBinTab';
-import {
-  AdminChangeRequestModal,
-  ChangeRequestTarget,
-} from './admin/AdminChangeRequestModal';
+import type { ChangeRequestTarget } from './admin/AdminChangeRequestModal';
 import { AdminToast, AdminToastData } from './admin/AdminToast';
 import type { DelhiveryStatus, DelhiveryServiceabilityResult } from '../utils/delhiveryApi';
 import { estimateDeliveryByPincode } from '../utils/shippingEstimator';
 import { matchesProductSearch } from '../utils/bikeCompatibility';
+
+const ShippingLabelModal = lazy(() =>
+  import('./ShippingLabelModal').then((m) => ({ default: m.ShippingLabelModal }))
+);
+const AdminCodReport = lazy(() =>
+  import('./AdminCodReport').then((m) => ({ default: m.AdminCodReport }))
+);
+const AdminTrackOrderModal = lazy(() =>
+  import('./AdminTrackOrderModal').then((m) => ({ default: m.AdminTrackOrderModal }))
+);
+const AdminProductsTab = lazy(() =>
+  import('./admin/AdminProductsTab').then((m) => ({ default: m.AdminProductsTab }))
+);
+const AdminOrdersTab = lazy(() =>
+  import('./admin/AdminOrdersTab').then((m) => ({ default: m.AdminOrdersTab }))
+);
+const AdminWalkInSalesTab = lazy(() =>
+  import('./admin/AdminWalkInSalesTab').then((m) => ({ default: m.AdminWalkInSalesTab }))
+);
+const AdminCustomersTab = lazy(() =>
+  import('./admin/AdminCustomersTab').then((m) => ({ default: m.AdminCustomersTab }))
+);
+const AdminDashboardTab = lazy(() =>
+  import('./admin/AdminDashboardTab').then((m) => ({ default: m.AdminDashboardTab }))
+);
+const AdminSettingsTab = lazy(() =>
+  import('./admin/AdminSettingsTab').then((m) => ({ default: m.AdminSettingsTab }))
+);
+const AdminTeamTab = lazy(() =>
+  import('./admin/AdminTeamTab').then((m) => ({ default: m.AdminTeamTab }))
+);
+const AdminBlogTab = lazy(() =>
+  import('./admin/AdminBlogTab').then((m) => ({ default: m.AdminBlogTab }))
+);
+const AdminReturnsTab = lazy(() =>
+  import('./admin/AdminReturnsTab').then((m) => ({ default: m.AdminReturnsTab }))
+);
+const AdminPartFormModal = lazy(() =>
+  import('./admin/AdminPartFormModal').then((m) => ({ default: m.AdminPartFormModal }))
+);
+const AdminDispatchModal = lazy(() =>
+  import('./admin/AdminDispatchModal').then((m) => ({ default: m.AdminDispatchModal }))
+);
+const AdminCategoryManagerModal = lazy(() =>
+  import('./admin/AdminCategoryManagerModal').then((m) => ({
+    default: m.AdminCategoryManagerModal,
+  }))
+);
+const AdminStorageInfoModal = lazy(() =>
+  import('./admin/AdminStorageInfoModal').then((m) => ({ default: m.AdminStorageInfoModal }))
+);
+const AdminEditOrderModal = lazy(() =>
+  import('./admin/AdminEditOrderModal').then((m) => ({ default: m.AdminEditOrderModal }))
+);
+const AdminConfirmDeleteModals = lazy(() =>
+  import('./admin/AdminConfirmDeleteModals').then((m) => ({
+    default: m.AdminConfirmDeleteModals,
+  }))
+);
+const AdminQuickPhotoModal = lazy(() =>
+  import('./admin/AdminQuickPhotoModal').then((m) => ({ default: m.AdminQuickPhotoModal }))
+);
+const AdminStaffTab = lazy(() =>
+  import('./admin/AdminStaffTab').then((m) => ({ default: m.AdminStaffTab }))
+);
+const AdminApprovalsTab = lazy(() =>
+  import('./admin/AdminApprovalsTab').then((m) => ({ default: m.AdminApprovalsTab }))
+);
+const AdminRecycleBinTab = lazy(() =>
+  import('./admin/AdminRecycleBinTab').then((m) => ({ default: m.AdminRecycleBinTab }))
+);
+const AdminChangeRequestModal = lazy(() =>
+  import('./admin/AdminChangeRequestModal').then((m) => ({
+    default: m.AdminChangeRequestModal,
+  }))
+);
+
+const AdminTabLoadingFallback = () => (
+  <div className="flex items-center justify-center py-16 text-slate-400 text-sm">
+    <span className="inline-block h-4 w-4 mr-2 rounded-full border-2 border-slate-500 border-t-amber-400 animate-spin" />
+    Loading section...
+  </div>
+);
 
 interface AdminPanelProps {
   onClose: () => void;
@@ -435,6 +492,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
           />
         )}
 
+        <Suspense fallback={<AdminTabLoadingFallback />}>
         {safeActiveTab === 'products' && (
           <AdminProductsTab
             products={products}
@@ -831,9 +889,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
             onNotify={(msg, sub) => showToast(msg, sub, undefined, 4500)}
           />
         )}
+        </Suspense>
       </div>
 
       {/* MODULAR ADMIN MODALS */}
+      <Suspense fallback={null}>
       {showAddModal && (
         <AdminPartFormModal
           key={!isExecutive && editingPart ? editingPart.id : 'new-part'}
@@ -990,6 +1050,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onClose, onViewInvoice }
         target={changeRequestTarget}
         onClose={() => setChangeRequestTarget(null)}
       />
+      </Suspense>
 
       {excelToast && (
         <AdminToast toast={excelToast} products={products} onDismiss={() => setExcelToast(null)} />

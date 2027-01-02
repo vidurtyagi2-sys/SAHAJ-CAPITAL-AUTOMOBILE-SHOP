@@ -1546,7 +1546,7 @@ function StorefrontApp() {
               title="WhatsApp Support"
             >
               <img
-                src={resolvePublicAssetUrl('assets/aistudio/whatsapp_bd62bb68.png')}
+                src={resolvePublicAssetUrl('assets/aistudio/whatsapp_bd62bb68.webp')}
                 alt="WhatsApp Support"
                 loading="lazy"
                 decoding="async"

@@ -60,7 +60,6 @@ export async function sendOrderConfirmationEmail(
   if (!order?.id) return;
   const orderId = String(order.id).trim();
   if (sentEmailOrderIds.has(orderId) || inFlightEmailOrderIds.has(orderId)) {
-    console.log(`[EmailJS] Skipped duplicate for ${orderId}`);
     return;
   }
 
@@ -92,7 +91,6 @@ export async function sendOrderConfirmationEmail(
 
   if (recipients.length === 0) {
     if (customerAlreadySent || ownerAlreadySent) {
-      console.log(`[EmailJS] Skipped duplicate for ${orderId}`);
       sentEmailOrderIds.add(orderId);
       return;
     }
@@ -236,14 +234,7 @@ export async function sendOrderConfirmationEmail(
         }, EMAILJS_TIMEOUT_MS);
       });
 
-      const res = await Promise.race([sendPromise, timeoutPromise]);
-      console.log('[EmailJS] Order confirmation email sent:', {
-        orderId: order.id,
-        role,
-        toEmail,
-        status: res.status,
-        text: res.text,
-      });
+      await Promise.race([sendPromise, timeoutPromise]);
       return true;
     } catch (error) {
       if (error instanceof EmailJSResponseStatus) {

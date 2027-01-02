@@ -327,7 +327,7 @@ export const Footer: React.FC<FooterProps> = ({
                 className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#25D366]/20 text-[#25D366] border border-[#25D366]/30 rounded-lg hover:bg-[#25D366] hover:text-white transition-colors text-xs font-semibold"
               >
                 <img
-                  src={resolvePublicAssetUrl('assets/aistudio/whatsapp_bd62bb68.png')}
+                  src={resolvePublicAssetUrl('assets/aistudio/whatsapp_bd62bb68.webp')}
                   alt="WhatsApp"
                   loading="lazy"
                   decoding="async"

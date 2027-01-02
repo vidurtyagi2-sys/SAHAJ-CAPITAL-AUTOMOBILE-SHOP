@@ -15,8 +15,40 @@ import type { CartItem } from '../types';
 const memoryLocalStore = new Map<string, string>();
 const memorySessionStore = new Map<string, string>();
 
-// Hard safety cap (~120 KB) for any single browser storage entry so mobile RAM & quota stay lean
+// Hard safety cap (~120 KB) for protected checkout/cart entries so mobile RAM & quota stay lean
 const MAX_LOCAL_STORAGE_VALUE_CHARS = 120_000;
+// Tighter cap (~40 KB) for non-essential cache keys (settings, categories, wishlist, tombstones, etc.)
+const MAX_CACHE_STORAGE_VALUE_CHARS = 40_000;
+// Soft total localStorage budget (~400 KB): cache writes skip gracefully before risking quota crashes
+const MAX_TOTAL_LOCAL_STORAGE_CHARS = 400_000;
+
+const CACHE_STORAGE_KEYS = new Set<string>([
+  'sahaj_moto_settings',
+  'sahaj_moto_categories',
+  'sahaj_customer_accounts',
+  'sahaj_moto_wishlist',
+  'sahaj_deleted_orders_tombstones',
+  'sahaj_pending_local_categories_v1',
+  'sahaj_pending_local_orders_v1',
+  'sahaj_selected_bike',
+  'sahaj_include_universal',
+  'sahaj_moto_pincode',
+]);
+
+function estimateLocalStorageChars(storage: Storage, excludeKey: string): number {
+  let total = 0;
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const k = storage.key(i);
+      if (!k || k === excludeKey) continue;
+      const v = storage.getItem(k);
+      total += k.length + (v ? v.length : 0);
+    }
+  } catch {
+    return 0;
+  }
+  return total;
+}
 
 // Keys that must NEVER be persisted into browser localStorage / sessionStorage
 const BLOCKED_PERSISTENT_STORAGE_KEYS = new Set<string>([
@@ -175,12 +207,21 @@ export function safeLocalSet(key: string, value: string): void {
   }
 
   memoryLocalStore.set(key, value);
+  const isCacheKey = CACHE_STORAGE_KEYS.has(key);
+  const maxAllowedChars = isCacheKey ? MAX_CACHE_STORAGE_VALUE_CHARS : MAX_LOCAL_STORAGE_VALUE_CHARS;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      if (value.length > MAX_LOCAL_STORAGE_VALUE_CHARS || /data:image\//i.test(value)) {
+      if (value.length > maxAllowedChars || /data:image\//i.test(value)) {
         // Never persist large blobs or Base64 image strings in localStorage
         window.localStorage.removeItem(key);
         return;
+      }
+      if (isCacheKey) {
+        const existingOtherChars = estimateLocalStorageChars(window.localStorage, key);
+        if (existingOtherChars + key.length + value.length > MAX_TOTAL_LOCAL_STORAGE_CHARS) {
+          // Skip non-essential cache write so cart, login, and pending Razorpay order keep quota headroom
+          return;
+        }
       }
       window.localStorage.setItem(key, value);
     }
@@ -189,7 +230,7 @@ export function safeLocalSet(key: string, value: string): void {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         purgeLegacyHeavyBrowserStorage();
-        if (value.length <= MAX_LOCAL_STORAGE_VALUE_CHARS && !/data:image\//i.test(value)) {
+        if (value.length <= maxAllowedChars && !/data:image\//i.test(value)) {
           window.localStorage.setItem(key, value);
         }
       }

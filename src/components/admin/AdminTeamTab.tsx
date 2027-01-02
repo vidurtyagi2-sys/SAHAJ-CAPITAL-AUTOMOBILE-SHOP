@@ -220,6 +220,8 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                   <img
                     src={form.photoUrl}
                     alt={form.name || 'Preview'}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-24 h-24 rounded-full object-cover border-2 border-red-500/70 shadow-md bg-slate-800"
                   />
@@ -455,6 +457,8 @@ export const AdminTeamTab: React.FC<AdminTeamTabProps> = ({
                 <img
                   src={member.photoUrl}
                   alt={member.name}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-16 h-16 rounded-xl object-cover border border-slate-700 shrink-0 bg-slate-900"
                 />

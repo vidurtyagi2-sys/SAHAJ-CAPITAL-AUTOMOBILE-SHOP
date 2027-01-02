@@ -402,7 +402,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               title="Customer Dashboard & Orders Tracking"
             >
               <img
-                src={resolvePublicAssetUrl('assets/aistudio/person_9a5c444e.png')}
+                src={resolvePublicAssetUrl('assets/aistudio/person_9a5c444e.webp')}
                 alt="Customer Account"
                 loading="lazy"
                 decoding="async"
@@ -420,7 +420,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-2 sm:px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-800 hover:text-red-600 border border-slate-300 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors shadow-xs"
             >
               <img
-                src={resolvePublicAssetUrl('assets/aistudio/person_9a5c444e.png')}
+                src={resolvePublicAssetUrl('assets/aistudio/person_9a5c444e.webp')}
                 alt="Customer Login"
                 loading="lazy"
                 decoding="async"

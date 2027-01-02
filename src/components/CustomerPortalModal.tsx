@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { Order } from '../types';
+import { API_BASE } from '../utils/apiBase';
 import {
   normalizeImageUrl,
   getWatermarkedImageUrl,
@@ -38,25 +39,87 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
 }) => {
   const { currentUser, logoutCustomer, orders, settings, ordersCloudReady, firebaseState } = useStore();
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [serverOrders, setServerOrders] = useState<Order[]>([]);
+  const [serverLoading, setServerLoading] = useState(false);
+  const [emailVerifiedOnServer, setEmailVerifiedOnServer] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !firebaseState.user) {
+      setServerOrders([]);
+      setServerLoading(false);
+      setEmailVerifiedOnServer(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadVerifiedCustomerOrders = async () => {
+      setServerLoading(true);
+      try {
+        const idToken = await firebaseState.user!.getIdToken();
+        const resp = await fetch(`${API_BASE}/api/customer/my-orders`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            Accept: 'application/json',
+          },
+        });
+        if (!resp.ok || cancelled) return;
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          orders?: Order[];
+          emailVerified?: boolean;
+        };
+        if (cancelled || !data.ok) return;
+        setServerOrders(Array.isArray(data.orders) ? data.orders : []);
+        if (typeof data.emailVerified === 'boolean') {
+          setEmailVerifiedOnServer(data.emailVerified);
+        }
+      } catch {
+        // Keep displaying live Firestore orders cleanly if backend is waking up
+      } finally {
+        if (!cancelled) setServerLoading(false);
+      }
+    };
+
+    void loadVerifiedCustomerOrders();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, firebaseState.user]);
 
   if (!isOpen || !currentUser) return null;
-  const isSyncingOrders = Boolean(firebaseState.user) && !ordersCloudReady;
+  const isSyncingOrders = Boolean(firebaseState.user) && (!ordersCloudReady || serverLoading) && serverOrders.length === 0 && orders.length === 0;
 
-  // Filter active orders belonging to this customer (by phone, customerId, or email)
-  const matchingOrders = orders.filter(
+  // Merge live client/Firestore orders with verified server orders (includes older, guest & webhook orders)
+  const mergedById = new Map<string, Order>();
+  const localMatching = orders.filter(
     (o) =>
       o.isDeleted !== true &&
       (o.customerId === currentUser.id ||
         (currentUser.phone && o.customer.phone === currentUser.phone) ||
         (currentUser.email && o.customer.email.toLowerCase() === currentUser.email.toLowerCase()))
   );
+  for (const o of localMatching) {
+    mergedById.set(o.id, o);
+  }
+  for (const so of serverOrders) {
+    if (so.isDeleted === true) continue;
+    const existing = mergedById.get(so.id);
+    // Prefer live Firestore record if present; otherwise add server-verified older/guest order
+    if (!existing) {
+      mergedById.set(so.id, so);
+    }
+  }
+  const matchingOrders = Array.from(mergedById.values());
   const nonRzpIds = new Set(
     matchingOrders.filter((o) => !o.id.endsWith('-RZP')).map((o) => o.id)
   );
-  const myOrders = matchingOrders.filter((o) => {
-    if (o.id.endsWith('-RZP') && nonRzpIds.has(o.id.replace(/-RZP$/, ''))) return false;
-    return true;
-  });
+  const myOrders = matchingOrders
+    .filter((o) => {
+      if (o.id.endsWith('-RZP') && nonRzpIds.has(o.id.replace(/-RZP$/, ''))) return false;
+      return true;
+    })
+    .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
 
   const handleCopyTracking = (tracking: string) => {
     navigator.clipboard.writeText(tracking);
@@ -147,6 +210,12 @@ export const CustomerPortalModal: React.FC<CustomerPortalModalProps> = ({
             </h3>
             <span className="text-[11px] sm:text-xs text-slate-500 font-medium">All milestones update in real-time</span>
           </div>
+
+          {emailVerifiedOnServer === false && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] sm:text-xs text-amber-900">
+              Please verify your email address to automatically link older guest or server-created orders placed with that email. You can also track any order anytime using Order ID + mobile number in Track Order.
+            </div>
+          )}
 
           {isSyncingOrders ? (
             <div className="py-12 text-center bg-slate-50 rounded-xl border border-slate-200 p-6 space-y-2">

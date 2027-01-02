@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { Order } from '../types';
+import { API_BASE } from '../utils/apiBase';
 import {
   X,
   Search,
@@ -12,6 +13,8 @@ import {
   Copy,
   Check,
   ExternalLink,
+  Loader2,
+  Phone,
 } from 'lucide-react';
 
 interface TrackOrderModalProps {
@@ -34,26 +37,104 @@ function getExternalCourierTrackUrl(courierName?: string, awb?: string): string 
 
 export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClose }) => {
   const { orders, settings } = useStore();
-  const [searchInput, setSearchInput] = useState('');
-  const [matchedOrder, setMatchedOrder] = useState<Order | null>(orders[0] || null);
+  const [orderIdInput, setOrderIdInput] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [matchedOrder, setMatchedOrder] = useState<Order | null>(null);
   const [searched, setSearched] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedAwb, setCopiedAwb] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSearch = (e: React.FormEvent) => {
+  const normalizeLast10 = (raw: string) => {
+    const digits = raw.replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    const query = searchInput.trim();
-    const upper = query.toUpperCase();
-    const cleanDigits = query.replace(/\D/g, '');
-    const found = orders.find(
-      (o) =>
-        o.id.toUpperCase() === upper ||
-        (cleanDigits.length >= 6 && o.customer.phone.replace(/\D/g, '').includes(cleanDigits)) ||
-        (o.trackingNumber && o.trackingNumber.toUpperCase() === upper)
-    );
-    setMatchedOrder(found || null);
-    setSearched(true);
+    const cleanOrderId = orderIdInput.trim().replace(/^#/, '');
+    const phoneLast10 = normalizeLast10(phoneInput);
+
+    if (!cleanOrderId || !phoneLast10) {
+      setMatchedOrder(null);
+      setSearched(true);
+      setErrorMessage('Please enter both your Order ID and 10-digit registered mobile number.');
+      return;
+    }
+
+    setIsSearching(true);
+    setErrorMessage(null);
+    setSearched(false);
+
+    try {
+      const resp = await fetch(`${API_BASE}/api/orders/track`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ orderId: cleanOrderId, phone: phoneLast10 }),
+      });
+
+      const data = (await resp.json().catch(() => ({}))) as {
+        found?: boolean;
+        order?: Order;
+        error?: string;
+      };
+
+      if (resp.ok && data.found && data.order) {
+        setMatchedOrder(data.order);
+        setErrorMessage(null);
+        setSearched(true);
+        return;
+      }
+
+      if (resp.status === 404 || resp.status === 400 || resp.status === 429) {
+        setMatchedOrder(null);
+        setErrorMessage(
+          data.error || 'No matching order found. Please verify your Order ID and mobile number.'
+        );
+        setSearched(true);
+        return;
+      }
+
+      // Network/5xx fallback: only match locally when BOTH Order ID and last-10 mobile match
+      const upperId = cleanOrderId.toUpperCase();
+      const baseUpper = upperId.replace(/-RZP$/, '');
+      const localFound = orders.find((o) => {
+        if (o.isDeleted === true) return false;
+        const oid = o.id.toUpperCase();
+        const matchesId = oid === upperId || oid === baseUpper || oid === `${baseUpper}-RZP`;
+        return matchesId && normalizeLast10(o.customer.phone || '') === phoneLast10;
+      });
+      setMatchedOrder(localFound || null);
+      setErrorMessage(
+        localFound
+          ? null
+          : data.error || 'Could not reach tracking server. Please try again shortly.'
+      );
+      setSearched(true);
+    } catch {
+      const upperId = cleanOrderId.toUpperCase();
+      const baseUpper = upperId.replace(/-RZP$/, '');
+      const localFound = orders.find((o) => {
+        if (o.isDeleted === true) return false;
+        const oid = o.id.toUpperCase();
+        const matchesId = oid === upperId || oid === baseUpper || oid === `${baseUpper}-RZP`;
+        return matchesId && normalizeLast10(o.customer.phone || '') === phoneLast10;
+      });
+      setMatchedOrder(localFound || null);
+      setErrorMessage(
+        localFound
+          ? null
+          : 'Could not reach tracking server. Please check your internet and try again.'
+      );
+      setSearched(true);
+    } finally {
+      setIsSearching(false);
+    }
   };
 
   const handleCopyAwb = (awb: string) => {
@@ -102,7 +183,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
               Track Motorcycle Parts Shipment
             </h2>
             <p className="text-xs text-slate-500">
-              Order ID, Mobile Number या Courier AWB Tracking Number डालें
+              Enter Order ID &amp; registered 10-digit Mobile Number to track any order
             </p>
           </div>
           <button
@@ -116,23 +197,46 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
         </div>
 
         <div className="flex-1 p-5 sm:p-6 space-y-5 overflow-y-auto overscroll-contain">
-          {/* Search Bar */}
-          <form onSubmit={handleSearch} className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-              <input
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Order ID, Mobile, or AWB Number"
-                className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-medium"
-              />
+          {/* Verified Search Form (Order ID + Mobile Number) */}
+          <form onSubmit={handleSearch} className="space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                <input
+                  type="text"
+                  value={orderIdInput}
+                  onChange={(e) => setOrderIdInput(e.target.value)}
+                  placeholder="Order ID (e.g. SCA-ORD-123456)"
+                  required
+                  className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-medium"
+                />
+              </div>
+              <div className="relative">
+                <Phone className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  placeholder="10-digit Mobile Number"
+                  required
+                  className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600 font-medium"
+                />
+              </div>
             </div>
             <button
               type="submit"
-              className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors"
+              disabled={isSearching}
+              className="w-full px-5 py-2.5 bg-red-600 hover:bg-red-700 disabled:bg-red-400 text-white font-bold text-xs rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
-              Track
+              {isSearching ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verifying &amp; Finding Order...</span>
+                </>
+              ) : (
+                <span>Track Order</span>
+              )}
             </button>
           </form>
 
@@ -370,7 +474,7 @@ export const TrackOrderModal: React.FC<TrackOrderModalProps> = ({ isOpen, onClos
               <AlertCircle className="w-8 h-8 text-red-500 mx-auto mb-2" />
               <p className="text-sm font-bold text-slate-900">No Order Found</p>
               <p className="text-xs text-slate-500 mt-1">
-                Please verify the Order ID, phone number, or AWB tracking number entered.
+                {errorMessage || 'Please verify the Order ID and registered 10-digit mobile number entered.'}
               </p>
             </div>
           ) : null}

@@ -368,14 +368,6 @@ export async function triggerOrderSmsWebhook(order: Order): Promise<OrderNotifyR
           if (backendRes.ok) {
             backendOk = true;
             smsSent = backendData.smsSent !== false;
-            console.log('[OrderWebhook] Backend /api/notify-order response:', {
-              status: backendRes.status,
-              orderNumber: payload.orderNumber,
-              smsSent: backendData.smsSent,
-              emailSent: backendData.emailSent,
-              emailSkippedDuplicate: backendData.emailSkippedDuplicate,
-              ...(backendData.smsError ? { smsError: backendData.smsError } : {}),
-            });
             if (smsSent) {
               dispatchedOrderNumbers.add(payload.orderNumber);
               return {
@@ -447,12 +439,6 @@ export async function triggerOrderSmsWebhook(order: Order): Promise<OrderNotifyR
       }
       dispatchedOrderNumbers.add(payload.orderNumber);
       smsSent = true;
-      console.log('[OrderWebhook] Make.com SMS webhook delivered:', {
-        status: res.status,
-        host: getSafeWebhookHost(webhookUrl),
-        orderNumber: payload.orderNumber,
-        response: detail.slice(0, 200),
-      });
       return {
         backendAttempted,
         backendOk,

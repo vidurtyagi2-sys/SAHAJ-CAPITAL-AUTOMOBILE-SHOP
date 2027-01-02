@@ -473,6 +473,8 @@ export const ProductImageZoomModal: React.FC<ProductImageZoomModalProps> = ({
               <img
                 src={getWatermarkedImageUrl(getOptimizedProductImageUrl(img, 160))}
                 alt={`Thumbnail ${idx + 1}`}
+                loading="lazy"
+                decoding="async"
                 draggable={false}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-contain"

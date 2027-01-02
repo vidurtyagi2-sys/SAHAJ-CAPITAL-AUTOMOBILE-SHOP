@@ -2452,6 +2452,465 @@ ${deliveryMetaHtml}
   });
 
   // --------------------------------------------------------------------------
+  // Customer Order Lookup Helpers (Service Account Firestore REST, Read-Only)
+  // Does NOT change how orders are saved or relax firestore.rules.
+  // --------------------------------------------------------------------------
+  const trackOrderRateLimit = new Map<string, { count: number; resetAt: number }>();
+
+  function normalizeLast10Phone(raw: unknown): string {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return '';
+    const digits = String(raw).replace(/\D/g, '');
+    if (digits.length < 10) return '';
+    return digits.slice(-10);
+  }
+
+  function safeEqualDigits(a: string, b: string): boolean {
+    if (!a || !b || a.length !== b.length) return false;
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  function decodeFirestoreRestValue(val: unknown): unknown {
+    if (!val || typeof val !== 'object') return null;
+    const v = val as Record<string, unknown>;
+    if ('stringValue' in v) return String(v.stringValue ?? '');
+    if ('integerValue' in v) return Number(v.integerValue);
+    if ('doubleValue' in v) return Number(v.doubleValue);
+    if ('booleanValue' in v) return Boolean(v.booleanValue);
+    if ('timestampValue' in v) return String(v.timestampValue ?? '');
+    if ('nullValue' in v) return null;
+    if ('arrayValue' in v) {
+      const arr = (v.arrayValue as { values?: unknown[] } | undefined)?.values;
+      return Array.isArray(arr) ? arr.map(decodeFirestoreRestValue) : [];
+    }
+    if ('mapValue' in v) {
+      const fields = (v.mapValue as { fields?: Record<string, unknown> } | undefined)?.fields;
+      const out: Record<string, unknown> = {};
+      if (fields && typeof fields === 'object') {
+        for (const [k, fv] of Object.entries(fields)) {
+          out[k] = decodeFirestoreRestValue(fv);
+        }
+      }
+      return out;
+    }
+    return null;
+  }
+
+  function decodeFirestoreRestDoc(doc: { name?: string; fields?: Record<string, unknown> }): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    if (doc.fields && typeof doc.fields === 'object') {
+      for (const [k, v] of Object.entries(doc.fields)) {
+        out[k] = decodeFirestoreRestValue(v);
+      }
+    }
+    if (!out.id && typeof doc.name === 'string') {
+      const parts = doc.name.split('/');
+      out.id = parts[parts.length - 1] || '';
+    }
+    return out;
+  }
+
+  function sanitizeOrderForCustomerResponse(raw: Record<string, unknown>): Record<string, unknown> {
+    const customerRaw = (raw.customer && typeof raw.customer === 'object' ? raw.customer : {}) as Record<string, unknown>;
+    const itemsRaw = Array.isArray(raw.items) ? raw.items : [];
+    const historyRaw = Array.isArray(raw.statusHistory) ? raw.statusHistory : [];
+    const cleanId = String(raw.id || '').trim();
+    const orderStatus = String(raw.orderStatus || 'pending').trim();
+    const paymentStatus = String(raw.paymentStatus || 'pending').trim();
+    const paymentMethod = String(raw.paymentMethod || 'Online (Razorpay)').trim();
+
+    return {
+      id: cleanId,
+      invoiceNumber: typeof raw.invoiceNumber === 'string' && raw.invoiceNumber ? raw.invoiceNumber : `INV-${cleanId}`,
+      date: typeof raw.date === 'string' && raw.date ? raw.date : new Date().toISOString(),
+      customer: {
+        fullName: String(customerRaw.fullName || 'Customer'),
+        phone: String(customerRaw.phone || ''),
+        email: String(customerRaw.email || ''),
+        street: String(customerRaw.street || ''),
+        city: String(customerRaw.city || ''),
+        state: String(customerRaw.state || ''),
+        pincode: String(customerRaw.pincode || ''),
+        ...(typeof customerRaw.bikeModel === 'string' && customerRaw.bikeModel.trim()
+          ? { bikeModel: customerRaw.bikeModel.trim() }
+          : {}),
+      },
+      items: itemsRaw
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .slice(0, 50)
+        .map((item, idx) => ({
+          id: String(item.id || `item-${idx}`),
+          name: String(item.name || 'Spare Part'),
+          partNumber: String(item.partNumber || ''),
+          price: Number(item.price) || 0,
+          quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
+          imageUrl: typeof item.imageUrl === 'string' ? item.imageUrl : '',
+        })),
+      subtotal: Number(raw.subtotal) || 0,
+      discount: Number(raw.discount) || 0,
+      shippingFee: Number(raw.shippingFee) || 0,
+      total: Number(raw.total) || 0,
+      ...(raw.gstMode ? { gstMode: String(raw.gstMode) } : {}),
+      ...(typeof raw.gstPercent === 'number' ? { gstPercent: raw.gstPercent } : {}),
+      ...(typeof raw.gstAmount === 'number' ? { gstAmount: raw.gstAmount } : {}),
+      ...(typeof raw.gstBillingAddress === 'string' ? { gstBillingAddress: raw.gstBillingAddress } : {}),
+      ...(typeof raw.pickupAddress === 'string' ? { pickupAddress: raw.pickupAddress } : {}),
+      ...(typeof raw.rtoAddress === 'string' ? { rtoAddress: raw.rtoAddress } : {}),
+      ...(typeof raw.customerGstin === 'string' ? { customerGstin: raw.customerGstin } : {}),
+      paymentMethod,
+      ...(typeof raw.paymentMode === 'string' ? { paymentMode: raw.paymentMode } : {}),
+      paymentStatus,
+      ...(typeof raw.advancePaid === 'number' ? { advancePaid: raw.advancePaid } : {}),
+      ...(typeof raw.codBalanceDue === 'number' ? { codBalanceDue: raw.codBalanceDue } : {}),
+      ...(typeof raw.refundDueIfAny === 'number' ? { refundDueIfAny: raw.refundDueIfAny } : {}),
+      orderStatus,
+      ...(typeof raw.status === 'string' ? { status: raw.status } : {}),
+      ...(typeof raw.trackingNumber === 'string' ? { trackingNumber: raw.trackingNumber } : {}),
+      ...(typeof raw.courierName === 'string' ? { courierName: raw.courierName } : {}),
+      ...(typeof raw.razorpayPaymentId === 'string' && raw.razorpayPaymentId
+        ? { razorpayPaymentId: raw.razorpayPaymentId }
+        : typeof raw.razorpay_payment_id === 'string' && raw.razorpay_payment_id
+          ? { razorpayPaymentId: raw.razorpay_payment_id }
+          : {}),
+      ...(typeof raw.transactionRef === 'string' ? { transactionRef: raw.transactionRef } : {}),
+      statusHistory: historyRaw
+        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+        .slice(0, 20)
+        .map((s) => ({
+          status: String(s.status || 'pending'),
+          title: String(s.title || 'Order Update'),
+          timestamp: String(s.timestamp || ''),
+          description: String(s.description || ''),
+          done: Boolean(s.done),
+        })),
+    };
+  }
+
+  async function verifyFirebaseCustomerIdToken(authHeader: string | undefined): Promise<{
+    uid: string;
+    email: string;
+    emailVerified: boolean;
+    phoneLast10: string;
+  } | null> {
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.slice(7).trim();
+    if (!token) return null;
+    const firebaseApiKey = (FIREBASE_SERVER_CONFIG?.apiKey || '').trim();
+    if (!firebaseApiKey) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+          signal: controller.signal,
+        }
+      );
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as {
+        users?: Array<{
+          localId?: string;
+          email?: string;
+          emailVerified?: boolean;
+          phoneNumber?: string;
+        }>;
+      };
+      const user = data?.users?.[0];
+      if (!user || typeof user.localId !== 'string' || !user.localId.trim()) return null;
+      return {
+        uid: user.localId.trim(),
+        email: typeof user.email === 'string' ? user.email.trim().toLowerCase() : '',
+        emailVerified: user.emailVerified === true,
+        phoneLast10: normalizeLast10Phone(user.phoneNumber),
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function fetchFirestoreDocRest(
+    collectionPath: string,
+    docId: string
+  ): Promise<Record<string, unknown> | null> {
+    if (!FIREBASE_SERVER_CONFIG) return null;
+    const { projectId, firestoreDatabaseId } = FIREBASE_SERVER_CONFIG;
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${collectionPath}/${encodeURIComponent(docId)}`;
+
+    const attempt = async (forceRefresh: boolean): Promise<{ status: number; data: Record<string, unknown> | null }> => {
+      const token = await getFirestoreServiceAccessToken(forceRefresh);
+      if (!token) return { status: 0, data: null };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const resp = await fetch(url, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (!resp.ok) return { status: resp.status, data: null };
+        const json = (await resp.json()) as { name?: string; fields?: Record<string, unknown> };
+        return { status: resp.status, data: decodeFirestoreRestDoc(json) };
+      } catch {
+        return { status: 0, data: null };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let res = await attempt(false);
+    if (res.status === 401) {
+      res = await attempt(true);
+    }
+    return res.data;
+  }
+
+  async function listFirestoreCollectionRest(
+    collectionPath: string,
+    pageSize = 500
+  ): Promise<Array<Record<string, unknown>> | null> {
+    if (!FIREBASE_SERVER_CONFIG) return null;
+    const { projectId, firestoreDatabaseId } = FIREBASE_SERVER_CONFIG;
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${collectionPath}?pageSize=${Math.max(1, Math.min(500, pageSize))}`;
+
+    const attempt = async (forceRefresh: boolean): Promise<{ status: number; docs: Array<Record<string, unknown>> | null }> => {
+      const token = await getFirestoreServiceAccessToken(forceRefresh);
+      if (!token) return { status: 0, docs: null };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      try {
+        const resp = await fetch(url, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (!resp.ok) return { status: resp.status, docs: null };
+        const json = (await resp.json()) as {
+          documents?: Array<{ name?: string; fields?: Record<string, unknown> }>;
+        };
+        const docs = Array.isArray(json.documents) ? json.documents.map(decodeFirestoreRestDoc) : [];
+        return { status: resp.status, docs };
+      } catch {
+        return { status: 0, docs: null };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let res = await attempt(false);
+    if (res.status === 401) {
+      res = await attempt(true);
+    }
+    return res.docs;
+  }
+
+  function deduplicateOrdersList(ordersList: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+    const nonRzpIds = new Set(
+      ordersList
+        .map((o) => String(o.id || ''))
+        .filter((id) => id && !id.endsWith('-RZP'))
+    );
+    const deduped = ordersList.filter((o) => {
+      const id = String(o.id || '');
+      if (id.endsWith('-RZP') && nonRzpIds.has(id.replace(/-RZP$/, ''))) return false;
+      return true;
+    });
+    deduped.sort((a, b) => {
+      const tsA = Date.parse(String(a.date || '')) || 0;
+      const tsB = Date.parse(String(b.date || '')) || 0;
+      return tsB - tsA;
+    });
+    return deduped;
+  }
+
+  // --------------------------------------------------------------------------
+  // Verified Guest & Customer Track Order (Order ID + Mobile Number)
+  // Finds older orders, guest orders, and server-created orders without relaxing rules.
+  // --------------------------------------------------------------------------
+  app.post('/api/orders/track', async (req: Request, res: Response) => {
+    const clientIp =
+      (typeof req.headers['x-forwarded-for'] === 'string'
+        ? req.headers['x-forwarded-for'].split(',')[0].trim()
+        : req.socket?.remoteAddress) || 'unknown';
+    const now = Date.now();
+    const bucket = trackOrderRateLimit.get(clientIp);
+    if (!bucket || now >= bucket.resetAt) {
+      if (trackOrderRateLimit.size > 2000) trackOrderRateLimit.clear();
+      trackOrderRateLimit.set(clientIp, { count: 1, resetAt: now + 60_000 });
+    } else if (bucket.count >= 25) {
+      res.status(429).json({
+        found: false,
+        error: 'Too many tracking attempts. Please wait a minute and try again.',
+      });
+      return;
+    } else {
+      bucket.count += 1;
+    }
+
+    const rawOrderId = typeof req.body?.orderId === 'string' ? req.body.orderId.trim().replace(/^#/, '') : '';
+    const phoneLast10 = normalizeLast10Phone(req.body?.phone);
+
+    if (!/^[a-zA-Z0-9_-]{3,64}$/.test(rawOrderId) || !phoneLast10) {
+      res.status(400).json({
+        found: false,
+        error: 'Please enter both a valid Order ID and 10-digit registered mobile number.',
+      });
+      return;
+    }
+
+    const baseId = rawOrderId.replace(/-RZP$/, '');
+    const candidateIds = Array.from(new Set([rawOrderId, baseId, `${baseId}-RZP`]));
+
+    const genericNotFound = () => {
+      res.status(404).json({
+        found: false,
+        error: 'No matching order found. Please check your Order ID and registered mobile number.',
+      });
+    };
+
+    try {
+      // Check deleted tombstones first
+      const [tombPrimary, tombBase] = await Promise.all([
+        fetchFirestoreDocRest('deletedOrders', rawOrderId),
+        baseId !== rawOrderId ? fetchFirestoreDocRest('deletedOrders', baseId) : Promise.resolve(null),
+      ]);
+      if (tombPrimary || tombBase) {
+        genericNotFound();
+        return;
+      }
+
+      let foundDoc: Record<string, unknown> | null = null;
+      for (const cid of candidateIds) {
+        const docData = await fetchFirestoreDocRest('orders', cid);
+        if (docData && docData.isDeleted !== true) {
+          foundDoc = docData;
+          break;
+        }
+      }
+
+      if (!foundDoc) {
+        // Fallback to in-memory confirmed orders cache (freshly placed server/webhook orders)
+        for (const cid of candidateIds) {
+          const cached = confirmedServerOrders.get(cid);
+          if (cached) {
+            foundDoc = cached.order as unknown as Record<string, unknown>;
+            break;
+          }
+        }
+      }
+
+      if (!foundDoc || foundDoc.isDeleted === true) {
+        genericNotFound();
+        return;
+      }
+
+      const customerObj = (
+        foundDoc.customer && typeof foundDoc.customer === 'object' ? foundDoc.customer : {}
+      ) as Record<string, unknown>;
+      const storedPhoneLast10 = normalizeLast10Phone(customerObj.phone);
+
+      if (!storedPhoneLast10 || !safeEqualDigits(storedPhoneLast10, phoneLast10)) {
+        genericNotFound();
+        return;
+      }
+
+      res.json({
+        found: true,
+        order: sanitizeOrderForCustomerResponse(foundDoc),
+      });
+    } catch (err) {
+      console.error('[TrackOrder] Lookup error:', err);
+      res.status(503).json({
+        found: false,
+        error: 'Could not reach order tracking service right now. Please try again shortly.',
+      });
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // Verified Customer My Orders (Requires valid Firebase Auth ID token)
+  // Returns older orders, guest orders, and server-created orders owned by this user.
+  // --------------------------------------------------------------------------
+  app.get('/api/customer/my-orders', async (req: Request, res: Response) => {
+    const verified = await verifyFirebaseCustomerIdToken(req.headers.authorization);
+    if (!verified) {
+      res.status(401).json({ ok: false, error: 'Please sign in to view your orders.' });
+      return;
+    }
+
+    try {
+      const [allOrderDocs, tombstoneDocs] = await Promise.all([
+        listFirestoreCollectionRest('orders', 500),
+        listFirestoreCollectionRest('deletedOrders', 500),
+      ]);
+
+      if (!allOrderDocs) {
+        res.status(503).json({ ok: false, error: 'Order sync service is temporarily unavailable.' });
+        return;
+      }
+
+      const deletedIds = new Set<string>();
+      const deletedPaymentIds = new Set<string>();
+      for (const tomb of tombstoneDocs || []) {
+        const tid = String(tomb.id || '').trim();
+        if (tid) {
+          deletedIds.add(tid);
+          deletedIds.add(tid.replace(/-RZP$/, ''));
+        }
+        const tpid = typeof tomb.razorpayPaymentId === 'string' ? tomb.razorpayPaymentId.trim() : '';
+        if (tpid) deletedPaymentIds.add(tpid);
+      }
+
+      const matched: Array<Record<string, unknown>> = [];
+      for (const doc of allOrderDocs) {
+        if (doc.isDeleted === true) continue;
+        const oid = String(doc.id || '').trim();
+        const baseOid = oid.replace(/-RZP$/, '');
+        const pid = String(doc.razorpayPaymentId || doc.razorpay_payment_id || '').trim();
+        if (deletedIds.has(oid) || deletedIds.has(baseOid) || (pid && deletedPaymentIds.has(pid))) {
+          continue;
+        }
+
+        const cust = (doc.customer && typeof doc.customer === 'object' ? doc.customer : {}) as Record<string, unknown>;
+        const orderUid = typeof doc.customerUid === 'string' ? doc.customerUid.trim() : '';
+        const orderEmail = typeof cust.email === 'string' ? cust.email.trim().toLowerCase() : '';
+        const orderPhoneLast10 = normalizeLast10Phone(cust.phone);
+
+        const matchesUid = Boolean(verified.uid && orderUid === verified.uid);
+        const matchesVerifiedEmail = Boolean(
+          verified.emailVerified && verified.email && orderEmail && orderEmail === verified.email
+        );
+        const matchesVerifiedPhone = Boolean(
+          verified.phoneLast10 && orderPhoneLast10 && orderPhoneLast10 === verified.phoneLast10
+        );
+
+        if (matchesUid || matchesVerifiedEmail || matchesVerifiedPhone) {
+          matched.push(sanitizeOrderForCustomerResponse(doc));
+        }
+      }
+
+      res.json({
+        ok: true,
+        emailVerified: verified.emailVerified,
+        orders: deduplicateOrdersList(matched),
+      });
+    } catch (err) {
+      console.error('[CustomerMyOrders] Lookup error:', err);
+      res.status(503).json({ ok: false, error: 'Could not load your orders right now.' });
+    }
+  });
+
+  // --------------------------------------------------------------------------
   // Razorpay Orders API, Recovery & HMAC-SHA256 Payment Verification Routes
   // --------------------------------------------------------------------------
   const razorpayOrderRateLimit = new Map<string, { count: number; resetAt: number }>();

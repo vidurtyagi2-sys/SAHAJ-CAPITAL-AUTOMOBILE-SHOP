@@ -12,6 +12,9 @@ const PRODUCTS_CACHE_KEY = 'products_v1';
 
 /** 15-minute TTL to protect Firebase Spark free-tier read quotas across reloads */
 export const PRODUCT_CATALOG_CACHE_TTL_MS = 15 * 60 * 1000;
+/** Hard limits so IndexedDB catalog cache stays fast and light on low-RAM phones */
+const MAX_IDB_CACHED_PRODUCTS = 1200;
+const MAX_IDB_CACHE_CHARS = 2_000_000;
 
 export interface CachedCatalogRecord {
   key: string;
@@ -72,9 +75,18 @@ function sanitizeProductForIdbCache(part: SparePart): SparePart {
     ? part.images.map(cleanUrl).filter(Boolean)
     : undefined;
 
+  const compactDesc =
+    typeof part.description === 'string' && part.description.length > 300
+      ? part.description.slice(0, 300)
+      : part.description || '';
+  const trimmedImages = nextImages ? nextImages.slice(0, 4) : undefined;
+
   if (
     nextImageUrl === part.imageUrl &&
-    (!nextImages || nextImages.every((img, idx) => img === part.images?.[idx])) &&
+    compactDesc === (part.description || '') &&
+    (!trimmedImages ||
+      (trimmedImages.length === (part.images?.length || 0) &&
+        trimmedImages.every((img, idx) => img === part.images?.[idx]))) &&
     flaggedHeavy === Boolean(part.hasHeavyBase64Image)
   ) {
     return part;
@@ -82,8 +94,9 @@ function sanitizeProductForIdbCache(part: SparePart): SparePart {
 
   return {
     ...part,
+    description: compactDesc,
     imageUrl: nextImageUrl,
-    ...(nextImages ? { images: nextImages.length > 0 ? nextImages : [FALLBACK_PRODUCT_IMAGE] } : {}),
+    ...(trimmedImages ? { images: trimmedImages.length > 0 ? trimmedImages : [FALLBACK_PRODUCT_IMAGE] } : {}),
     ...(flaggedHeavy ? { hasHeavyBase64Image: true, heavyBase64SizeKb: maxHeavyKb } : {}),
   };
 }
@@ -106,7 +119,13 @@ export async function readCachedProductsFromIDB(
       req.onsuccess = () => {
         const record = req.result as CachedCatalogRecord | undefined;
         db.close();
-        if (!record || !Array.isArray(record.products) || record.products.length === 0) {
+        if (
+          !record ||
+          !Array.isArray(record.products) ||
+          record.products.length === 0 ||
+          record.products.length > MAX_IDB_CACHED_PRODUCTS
+        ) {
+          void clearCachedProductsFromIDB();
           resolve(null);
           return;
         }
@@ -143,15 +162,31 @@ export async function writeCachedProductsToIDB(
   cloudCount?: number
 ): Promise<boolean> {
   if (!Array.isArray(products) || products.length === 0) return false;
-  const db = await openCatalogDb();
-  if (!db) return false;
+  if (products.length > MAX_IDB_CACHED_PRODUCTS) {
+    // Avoid bloating mobile browser storage with very large catalogs
+    await clearCachedProductsFromIDB();
+    return false;
+  }
 
+  const sanitizedProducts = products.map(sanitizeProductForIdbCache);
   const record: CachedCatalogRecord = {
     key: PRODUCTS_CACHE_KEY,
-    products: products.map(sanitizeProductForIdbCache),
+    products: sanitizedProducts,
     cloudCount: typeof cloudCount === 'number' ? cloudCount : products.length,
     cachedAt: Date.now(),
   };
+
+  try {
+    if (JSON.stringify(record).length > MAX_IDB_CACHE_CHARS) {
+      await clearCachedProductsFromIDB();
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  const db = await openCatalogDb();
+  if (!db) return false;
 
   return new Promise((resolve) => {
     try {

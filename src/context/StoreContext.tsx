@@ -600,8 +600,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (cleanPid) pidSet.add(cleanPid);
       });
       const next = {
-        ids: Array.from(idSet).slice(-1000),
-        paymentIds: Array.from(pidSet).slice(-1000),
+        ids: Array.from(idSet).slice(-300),
+        paymentIds: Array.from(pidSet).slice(-300),
       };
       deletedOrderTombstonesRef.current = {
         ids: new Set(next.ids),
@@ -2964,9 +2964,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         );
 
         if (handledByServerOrPreviousSend) {
-          if (order.id) {
-            console.log(`[EmailJS] Skipped duplicate for ${order.id}`);
-          }
           return;
         }
 
