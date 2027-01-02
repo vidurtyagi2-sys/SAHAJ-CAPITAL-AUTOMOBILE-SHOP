@@ -23,6 +23,7 @@ import {
   clearLastPaidOrderFromSession,
   clearPaymentSuccessUrlParams,
   clearPendingRazorpayCheckout,
+  forceCleanupRazorpayOverlay,
   generateCheckoutOrderId,
   markPendingRazorpayCaptured,
   saveLastPaidOrderToSession,
@@ -83,6 +84,8 @@ interface CheckoutModalProps {
   resumedDraftOrder?: Order | null;
   onClearResumedDraftOrder?: () => void;
   onRazorpayActiveChange?: (active: boolean) => void;
+  onRazorpayOpened?: (razorpayOrderId: string, storeOrderId: string) => void;
+  onRazorpayDismissed?: (razorpayOrderId: string, storeOrderId: string) => void;
   onViewInvoice?: (order: Order) => void;
 }
 
@@ -97,6 +100,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   resumedDraftOrder = null,
   onClearResumedDraftOrder,
   onRazorpayActiveChange,
+  onRazorpayOpened,
+  onRazorpayDismissed,
   onViewInvoice,
 }) => {
   const {
@@ -1136,14 +1141,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           backdropclose: false,
           ondismiss: () => {
             setIsRazorpayPopupOpen(false);
+            forceCleanupRazorpayOverlay();
             if (paymentHandledRef.current) {
               setPaymentBusy(false);
+              return;
+            }
+            setPaymentBusy(false);
+            // Keep pending_razorpay_order & sca_active_order_id intact when a Razorpay order ID exists,
+            // because mobile UPI apps (e.g. Paytm) can capture payment even if Chrome crashes/dismisses the frame.
+            // Hand off to the parent confirming flow to verify real status with the server before showing retry.
+            if (razorpayOrderId && onRazorpayDismissed) {
+              onRazorpayDismissed(razorpayOrderId, pendingOrderId);
+              return;
+            }
+            if (razorpayOrderId) {
               return;
             }
             activeCheckoutSnapshotRef.current = null;
             clearActiveOrderId();
             clearPendingRazorpayCheckout();
-            setPaymentBusy(false);
             setPaymentError(
               isPartialCod
                 ? '₹150 token advance payment was cancelled. No COD order was placed — please complete the ₹150 token payment or choose Full Prepaid Online.'
@@ -1301,6 +1317,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       clearBeforeUnloadHandlers();
       setIsRazorpayPopupOpen(true);
       rzp.open();
+      onRazorpayOpened?.(razorpayOrderId, pendingOrderId);
     } catch {
       setIsRazorpayPopupOpen(false);
       activeCheckoutSnapshotRef.current = null;

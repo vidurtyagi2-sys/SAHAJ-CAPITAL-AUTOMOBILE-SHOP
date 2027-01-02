@@ -94,6 +94,7 @@ import {
   extractPaymentFailedFromUrl,
   extractPaymentSuccessFromUrl,
   extractRazorpayPaymentIdFromUrl,
+  forceCleanupRazorpayOverlay,
   getActiveOrderId,
   getActiveOrderSnapshot,
   getCompletedOrderIdForPayment,
@@ -149,8 +150,10 @@ function getInitialPaymentSuccessOrder(): Order | null {
 
 type PaymentConfirmStatus = 'idle' | 'confirming' | 'no_payment' | 'unknown';
 
-const PAYMENT_CONFIRM_POLL_INTERVAL_MS = 4000;
+const PAYMENT_CONFIRM_POLL_INTERVAL_MS = 6000;
 const PAYMENT_CONFIRM_MAX_DURATION_MS = 120_000;
+const ACTIVE_RAZORPAY_POLL_MAX_DURATION_MS = 600_000;
+const RECOVERY_MIN_BURST_GAP_MS = 1200;
 const RZP_ORDER_ID_REGEX = /^order_[a-zA-Z0-9]{6,40}$/;
 
 function getInitialPendingConfirmState(): {
@@ -254,6 +257,7 @@ function StorefrontApp() {
   paymentConfirmStatusRef.current = paymentConfirmStatus;
   const pollTimerRef = useRef<number | null>(null);
   const pollStartedAtRef = useRef<number | null>(null);
+  const lastRecoveryCheckAtRef = useRef<number>(0);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -739,20 +743,17 @@ function StorefrontApp() {
         }
       }
 
-      // 1.5. Automatic Mobile Recovery & Polling via Backend Razorpay Orders API:
-      // Whenever `pending_razorpay_order` has a Razorpay `order_id`, NEVER show the home page or
-      // premature retry banner. Show "Confirming your payment, please do not pay again" and poll
-      // `POST /api/razorpay/recover-order` every 4 seconds (up to 2 minutes) and on tab visibility.
-      if (
-        pending &&
-        hasValidPendingRzpOrderId &&
-        !isRazorpayActiveRef.current &&
-        !isCheckoutOpenRef.current
-      ) {
+      // 1.5. Automatic Mobile & Active-Popup Recovery Polling via Backend Razorpay Orders API:
+      // Runs immediately from rzp.open() AND on page load/return, even if a crashed Razorpay iframe
+      // is still sitting on top of our page. Never depends on Razorpay handler or redirect callback.
+      if (pending && hasValidPendingRzpOrderId) {
         const displayStoreOrderId =
           (activeOrderId || pending.pendingOrderId || pending.orderId || '').trim() || null;
+        const isPopupCurrentlyOpen = Boolean(isRazorpayActiveRef.current);
 
-        if (isMountedRef.current) {
+        // Only switch the screen to "Confirming your payment" when the Razorpay popup is NOT actively open.
+        // While status is pending inside an active Razorpay popup, keep checkout open uninterrupted.
+        if (!isPopupCurrentlyOpen && isMountedRef.current) {
           setActiveRecoveryBannerOrder(null);
           setPaymentFailedNotice(null);
           setPaymentConfirmRzpOrderId(pendingRzpOrderId);
@@ -760,9 +761,12 @@ function StorefrontApp() {
           if (paymentConfirmStatusRef.current === 'idle') {
             setPaymentConfirmStatus('confirming');
           }
+        } else if (isMountedRef.current) {
+          setPaymentConfirmRzpOrderId(pendingRzpOrderId);
+          setPaymentConfirmStoreOrderId(displayStoreOrderId);
         }
 
-        if (urlPaymentFailed && isMountedRef.current) {
+        if (urlPaymentFailed && !isPopupCurrentlyOpen && isMountedRef.current) {
           stripRazorpayParamsFromUrl();
         }
 
@@ -776,13 +780,21 @@ function StorefrontApp() {
             window.clearTimeout(pollTimerRef.current);
             pollTimerRef.current = null;
           }
+          const stillOpen = Boolean(isRazorpayActiveRef.current);
           const startedAt = pollStartedAtRef.current ?? Date.now();
           const elapsed = Date.now() - startedAt;
-          if (elapsed >= PAYMENT_CONFIRM_MAX_DURATION_MS) {
-            setPaymentConfirmStatus('unknown');
+          const maxDuration = stillOpen
+            ? ACTIVE_RAZORPAY_POLL_MAX_DURATION_MS
+            : PAYMENT_CONFIRM_MAX_DURATION_MS;
+          if (elapsed >= maxDuration) {
+            if (!stillOpen) {
+              setPaymentConfirmStatus('unknown');
+            }
             return;
           }
-          setPaymentConfirmStatus('confirming');
+          if (!stillOpen) {
+            setPaymentConfirmStatus('confirming');
+          }
           pollTimerRef.current = window.setTimeout(() => {
             pollTimerRef.current = null;
             void checkReturnedPayment(false);
@@ -792,6 +804,12 @@ function StorefrontApp() {
         if (inFlightRecoveryOrderIdRef.current === pendingRzpOrderId) {
           return;
         }
+        const nowMs = Date.now();
+        if (!isInitialLoad && nowMs - lastRecoveryCheckAtRef.current < RECOVERY_MIN_BURST_GAP_MS) {
+          scheduleNextPoll();
+          return;
+        }
+        lastRecoveryCheckAtRef.current = nowMs;
         inFlightRecoveryOrderIdRef.current = pendingRzpOrderId;
 
         try {
@@ -841,10 +859,24 @@ function StorefrontApp() {
                 pending.orderId ||
                 ''
               ).trim();
-              const isPartial = pending.paymentMethod === 'Partial COD';
 
+              // Skip duplicate processing if the success screen is already showing this order/payment
+              if (
+                recoveredOrderRef.current &&
+                (recoveredOrderRef.current.id === resolvedOrderId ||
+                  recoveredOrderRef.current.razorpayPaymentId === recoveredPaymentId ||
+                  recoveredOrderRef.current.razorpay_payment_id === recoveredPaymentId)
+              ) {
+                forceCleanupRazorpayOverlay();
+                return;
+              }
+
+              // Prefer the server-saved order directly so we never trigger duplicate Firestore writes,
+              // duplicate stock deductions, or duplicate emails/SMS. Only fall back to client confirm
+              // when the server confirmed capture without returning the order record.
               let finalSavedOrder: Order | null = recoverData.order || null;
-              if (pending.cart.length > 0) {
+              if (!finalSavedOrder && pending.cart.length > 0) {
+                const isPartial = pending.paymentMethod === 'Partial COD';
                 try {
                   const { order: savedOrder } = await confirmDraftOrderPaymentRef.current({
                     orderId: resolvedOrderId,
@@ -860,11 +892,12 @@ function StorefrontApp() {
                   });
                   finalSavedOrder = savedOrder;
                 } catch (confirmErr) {
-                  console.warn('[CheckoutRecovery] Local/Firestore confirmation fallback to server order:', confirmErr);
+                  console.warn('[CheckoutRecovery] Local/Firestore confirmation fallback failed:', confirmErr);
                 }
               }
 
               if (finalSavedOrder) {
+                forceCleanupRazorpayOverlay();
                 clearActiveOrderId();
                 clearPendingRazorpayCheckout();
                 clearCartRef.current();
@@ -873,19 +906,22 @@ function StorefrontApp() {
 
                 if (isMountedRef.current) {
                   setActiveRecoveryBannerOrder(null);
+                  setPaymentFailedNotice(null);
                   setPaymentConfirmStatus('idle');
                   setPaymentConfirmRzpOrderId(null);
                   setPaymentConfirmStoreOrderId(null);
                   setIsRazorpayActive(false);
-                  setRecoveredOrder(finalSavedOrder);
                   setIsCheckoutOpen(false);
+                  setRecoveredOrder(finalSavedOrder);
                 }
                 return;
               }
             }
 
-            // ONLY show Retry when Razorpay explicitly confirms NO successful AND NO pending payment
+            // ONLY stop polling and show Retry when Razorpay explicitly confirms NO successful AND NO pending payment
+            // AND the Razorpay popup is no longer actively open (otherwise the customer may still be opening Paytm/entering UPI PIN).
             if (
+              !isRazorpayActiveRef.current &&
               recoverData?.captured === false &&
               recoverData?.pending === false &&
               (recoverData?.status === 'failed' || recoverData?.status === 'no_payment')
@@ -902,7 +938,7 @@ function StorefrontApp() {
             }
           }
 
-          // Status is still pending, unknown, or temporary server/network error -> keep polling up to 2 min
+          // Status is still pending, unknown, active popup, or temporary server/network error -> keep polling
           scheduleNextPoll();
           return;
         } catch (recoverErr) {
@@ -994,6 +1030,28 @@ function StorefrontApp() {
   useEffect(() => {
     const applyCurrentPath = () => {
       isApplyingPopStateRef.current = true;
+
+      // Keep the payment success screen visible across browser Back/Forward until the user explicitly closes it
+      const paidSnap = loadLastPaidOrderFromSession();
+      const urlPaid = extractPaymentSuccessFromUrl();
+      if (recoveredOrderRef.current || paidSnap || urlPaid.isSuccess) {
+        const restored =
+          recoveredOrderRef.current ||
+          (paidSnap ? buildOrderFromLastPaidSnapshot(paidSnap) : getInitialPaymentSuccessOrder());
+        if (restored) {
+          forceCleanupRazorpayOverlay();
+          setIsCheckoutOpen(false);
+          setIsRazorpayActive(false);
+          setPaymentConfirmStatus('idle');
+          setRecoveredOrder(restored);
+          setPaymentSuccessUrlParams(restored.id);
+          setTimeout(() => {
+            isApplyingPopStateRef.current = false;
+          }, 0);
+          return;
+        }
+      }
+
       const route = parseStoreRoute(window.location.pathname);
 
       setSelectedProduct(null);
@@ -1227,6 +1285,7 @@ function StorefrontApp() {
   const visitorPage = adminMode && canAccessAdminPanel ? 'admin' : activePage;
 
   const handleCloseConfirmationSlip = () => {
+    forceCleanupRazorpayOverlay();
     clearLastPaidOrderFromSession();
     clearPaymentSuccessUrlParams();
     setIsCheckoutOpen(false);
@@ -1797,6 +1856,27 @@ function StorefrontApp() {
             resumedDraftOrder={resumedDraftOrder}
             onClearResumedDraftOrder={() => setResumedDraftOrder(null)}
             onRazorpayActiveChange={setIsRazorpayActive}
+            onRazorpayOpened={(rzpOrderId, storeOrderId) => {
+              // Start parent-page polling immediately upon rzp.open() without closing checkout
+              pollStartedAtRef.current = Date.now();
+              lastRecoveryCheckAtRef.current = 0;
+              setPaymentConfirmRzpOrderId(rzpOrderId);
+              setPaymentConfirmStoreOrderId(storeOrderId || null);
+              setPaymentConfirmAttemptToken((t) => t + 1);
+            }}
+            onRazorpayDismissed={(rzpOrderId, storeOrderId) => {
+              // User pressed Back or dismissed the (possibly crashed) Razorpay frame:
+              // never show cancelled/retry early — transition to confirming and poll server immediately.
+              forceCleanupRazorpayOverlay();
+              setIsRazorpayActive(false);
+              setIsCheckoutOpen(false);
+              pollStartedAtRef.current = Date.now();
+              lastRecoveryCheckAtRef.current = 0;
+              setPaymentConfirmRzpOrderId(rzpOrderId);
+              setPaymentConfirmStoreOrderId(storeOrderId || null);
+              setPaymentConfirmStatus('confirming');
+              setPaymentConfirmAttemptToken((t) => t + 1);
+            }}
             onViewInvoice={(order) => setInvoiceOrder(order)}
           />
         </Suspense>

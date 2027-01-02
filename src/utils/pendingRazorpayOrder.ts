@@ -453,10 +453,41 @@ export function unlockMobileScrollAfterRazorpay(): void {
   try {
     document.body.style.overflow = '';
     document.body.style.position = '';
+    document.body.style.top = '';
+    document.body.style.width = '';
+    document.body.style.height = '';
+    document.body.style.touchAction = '';
     document.documentElement.style.overflow = '';
+    document.documentElement.style.height = '';
   } catch {
     // ignore
   }
+}
+
+/**
+ * Forcefully removes any lingering/crashed Razorpay overlay, iframe, or backdrop
+ * from the DOM and restores mobile scrolling so the success screen is immediately usable.
+ */
+export function forceCleanupRazorpayOverlay(): void {
+  try {
+    if (typeof document !== 'undefined') {
+      document
+        .querySelectorAll(
+          '.razorpay-container, iframe.razorpay-checkout-frame, .razorpay-backdrop, [class*="razorpay-backdrop"]'
+        )
+        .forEach((el) => {
+          try {
+            el.remove();
+          } catch {
+            // ignore DOM removal errors
+          }
+        });
+      document.body.classList.remove('rzp-checkout-active');
+    }
+  } catch {
+    // ignore
+  }
+  unlockMobileScrollAfterRazorpay();
 }
 
 /**
